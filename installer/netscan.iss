@@ -23,8 +23,7 @@ UninstallDisplayIcon={app}\NetScan.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=..ppssets
-etscan.ico
+SetupIconFile=..\app\assets\netscan.ico
 CloseApplications=force
 RestartApplications=no
 
