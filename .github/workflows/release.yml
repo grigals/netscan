@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches Cargo.toml
+        run: |
+          $meta = cargo metadata --no-deps --format-version 1 --manifest-path app/Cargo.toml | ConvertFrom-Json
+          $version = $meta.packages[0].version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME but Cargo.toml says $version" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+      - name: Test
+        working-directory: app
+        run: cargo test --release --locked
+      - name: Build
+        working-directory: app
+        run: cargo build --release --locked
+      - name: Inno Setup
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction Ignore | Select-Object -First 1
+          if (-not $iscc) { throw "Inno Setup was not installed" }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+      - name: Installer
+        run: |
+          & $env:ISCC "/DAppVersion=$env:VERSION" installer\netscan.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # 0.x is a pre-release: installed copies are not offered it.
+        run: |
+          $pre = if ($env:VERSION.StartsWith("0.")) { "--prerelease" }
+          gh release create $env:GITHUB_REF_NAME "dist/NetScan-Setup-$env:VERSION.exe" --title "NetScan $env:VERSION" --generate-notes --verify-tag $pre
+          if ($LASTEXITCODE -ne 0) { throw "gh failed" }
