@@ -12,7 +12,8 @@ pub const MUTED: Color32 = Color32::from_rgb(0x66, 0x6c, 0x75);
 static SEE_THROUGH: AtomicU8 = AtomicU8::new(0);
 
 pub fn set_glass(cfg: &Config) {
-    let on = win::glass(cfg.glass);
+    let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+    let on = win::glass(cfg.glass, rgb(PAGE), rgb(TEXT));
     SEE_THROUGH.store(if on { cfg.see_through } else { 0 }, Relaxed);
 }
 

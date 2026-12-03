@@ -100,6 +100,8 @@ pub struct Config {
     pub auto_update: bool,
     /// Sounds and tray messages only for the devices in `watch`.
     pub watch_only: bool,
+    /// Only when a device joins that was never seen before. With `watch_only`, both kinds.
+    pub new_only: bool,
     /// MAC or IP addresses.
     pub watch: Vec<String>,
     pub command_new: String,
@@ -133,6 +135,7 @@ impl Default for Config {
             tray: false,
             auto_update: true,
             watch_only: false,
+            new_only: false,
             watch: Vec::new(),
             command_new: String::new(),
             command_gone: String::new(),
@@ -224,6 +227,8 @@ pub struct Device {
     pub seen: u64,
     /// Number of the scan it was asked for its name; 0 = never.
     pub asked: u64,
+    /// Never seen before it joined, and not looked at since.
+    pub fresh: bool,
     pub is_self: bool,
     pub is_router: bool,
     /// Answer time in the scan that is running.
@@ -316,6 +321,7 @@ struct Saved {
     first: u64,
     last: u64,
     count: u32,
+    fresh: bool,
 }
 
 fn dir() -> Option<PathBuf> {
@@ -410,6 +416,7 @@ pub fn load_devices() -> Vec<Device> {
                 active: false,
                 seen: 0,
                 asked: 0,
+                fresh: s.fresh,
                 is_self: false,
                 is_router: false,
                 rtt: None,
@@ -432,6 +439,7 @@ pub fn save_devices(list: &[Device]) -> std::io::Result<()> {
             first: d.first,
             last: d.last,
             count: d.count,
+            fresh: d.fresh,
         })
         .collect();
     write("devices.json", serde_json::to_string(&v).unwrap_or_default())

@@ -2,13 +2,15 @@
 
 use crate::engine::{Order, Shared};
 use crate::net;
-use crate::store::{self, Device};
+use crate::store::{self, Config, Device};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Globalization::*;
-use windows_sys::Win32::Graphics::Dwm::{DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Time::*;
@@ -66,6 +68,14 @@ pub enum Change {
     Gone,
 }
 
+/// Is this one of the changes the settings ask for? With neither choice on, all are.
+fn wanted(cfg: &Config, d: &Device, change: Change) -> bool {
+    if !cfg.watch_only && !cfg.new_only {
+        return true;
+    }
+    (cfg.watch_only && store::watches(&cfg.watch, d)) || (cfg.new_only && change == Change::New)
+}
+
 /// Sound, message and command for a device that came or went.
 pub fn announce(s: &Shared, d: &Device, change: Change) {
     if !s.live {
@@ -74,13 +84,13 @@ pub fn announce(s: &Shared, d: &Device, change: Change) {
     let cfg = s.config().clone();
     let here = change != Change::Gone;
     let (sound, balloon) = if here { (cfg.beep_new, cfg.balloon_new) } else { (cfg.beep_gone, cfg.balloon_gone) };
+    let wanted = wanted(&cfg, d, change);
     // Commands keep running for every device; they have their own settings.
     let command = match change {
         Change::New => cfg.command_new,
         Change::Back => String::new(),
         Change::Gone => cfg.command_gone,
     };
-    let wanted = !cfg.watch_only || store::watches(&cfg.watch, d);
     if sound && wanted {
         beep(here);
     }
@@ -163,21 +173,50 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 static MESSAGES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 
+/// One setting of how Windows draws the frame of the main window; false where it is not known.
+fn frame_attribute(what: u32, v: u32) -> bool {
+    let hwnd = MAIN.load(Ordering::Relaxed) as HWND;
+    // SAFETY: Windows only reads the four bytes of `v`, and refuses a window that is not there.
+    unsafe { DwmSetWindowAttribute(hwnd, what as _, (&raw const v).cast(), 4) >= 0 }
+}
+
+fn light_frame() {
+    frame_attribute(DWMWA_USE_IMMERSIVE_DARK_MODE as u32, 0);
+}
+
+/// winit turns the frame dark with every change of a Windows setting while Windows is in
+/// dark mode; this turns it light again.
+///
+/// # Safety
+/// Only for Windows to call, as installed by `set_main_window`.
+unsafe extern "system" fn keep_light(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    // SAFETY: passes on exactly what Windows handed in.
+    let result = unsafe { DefSubclassProc(h, msg, w, l) };
+    if msg == WM_SETTINGCHANGE {
+        light_frame();
+    }
+    result
+}
+
 /// Blurred glass behind the main window; false where Windows cannot (before 11 22H2).
-pub fn glass(on: bool) -> bool {
-    let set = |what: u32, v: u32| {
-        let hwnd = MAIN.load(Ordering::Relaxed) as HWND;
-        // SAFETY: Windows only reads the four bytes of `v`, and refuses a window that is not there.
-        unsafe { DwmSetWindowAttribute(hwnd, what as _, (&raw const v).cast(), 4) >= 0 }
-    };
+/// The title bar takes the colours of the window (red, green, blue), or the glass.
+pub fn glass(on: bool, page: [u8; 3], text: [u8; 3]) -> bool {
     const NONE: u32 = 1;
     const ACRYLIC: u32 = 3;
-    set(DWMWA_USE_IMMERSIVE_DARK_MODE as u32, 0);
-    set(DWMWA_SYSTEMBACKDROP_TYPE as u32, if on { ACRYLIC } else { NONE }) && on
+    light_frame();
+    let set = frame_attribute;
+    let glass = set(DWMWA_SYSTEMBACKDROP_TYPE as u32, if on { ACRYLIC } else { NONE }) && on;
+    const NO_COLOUR: u32 = 0xffff_fffe;
+    let colour = |[r, g, b]: [u8; 3]| u32::from_le_bytes([r, g, b, 0]);
+    set(DWMWA_CAPTION_COLOR as u32, if glass { NO_COLOUR } else { colour(page) });
+    set(DWMWA_TEXT_COLOR as u32, colour(text));
+    glass
 }
 
 pub fn set_main_window(hwnd: isize) {
     MAIN.store(hwnd, Ordering::Relaxed);
+    // SAFETY: called on the window's own thread; `keep_light` lives as long as the program.
+    unsafe { SetWindowSubclass(hwnd as HWND, Some(keep_light), 1, 0) };
 }
 
 /// Starts the tray's own small message loop.
@@ -355,6 +394,25 @@ mod tests {
     fn times() {
         assert_eq!(super::format_time(0), "");
         assert!(super::format_time(1_700_000_000).contains("2023") || super::format_time(1_700_000_000).contains("23"));
+    }
+
+    #[test]
+    fn alerts_can_be_limited_to_new_and_watched_devices() {
+        use super::{Change::*, wanted};
+        let s = crate::engine::start_demo();
+        let devices = s.state().devices.clone();
+        let mut cfg = s.config().clone();
+        let is_watched = |d: &&crate::store::Device| crate::store::watches(&cfg.watch, d);
+        let (mine, other) = (devices.iter().find(is_watched).unwrap().clone(), devices.iter().find(|d| !is_watched(d)).unwrap().clone());
+        assert!(wanted(&cfg, &other, Gone) && wanted(&cfg, &other, New));
+        cfg.new_only = true;
+        assert!(wanted(&cfg, &other, New));
+        assert!(!wanted(&cfg, &other, Gone) && !wanted(&cfg, &mine, Back) && !wanted(&cfg, &mine, Gone));
+        cfg.watch_only = true;
+        assert!(wanted(&cfg, &other, New) && wanted(&cfg, &mine, Back) && wanted(&cfg, &mine, Gone));
+        assert!(!wanted(&cfg, &other, Gone));
+        cfg.new_only = false;
+        assert!(!wanted(&cfg, &other, New) && wanted(&cfg, &mine, Gone));
     }
 
     /// Draws assets/netscan.ico anew: cargo test write_icon -- --ignored

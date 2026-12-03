@@ -23,6 +23,7 @@ appears or drops off.
 - **Live ping:** double-click a device for a graph with average, best, worst, jitter and lost answers
 - **Alerts** (beta): sounds, tray messages or your own commands when a device appears or leaves
 - **Watch list** (beta): star the devices you care about, and get alerts only for those
+- **New devices** (beta): a filter for devices never seen before, and alerts only for those
 - **Glass window** (beta): the blurred desktop shows through, on Windows 11 22H2 or newer
 - **Export:** text, CSV, tab-separated, HTML, XML or JSON
 - **Self-updating** (beta): installs new releases from GitHub

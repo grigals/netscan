@@ -257,7 +257,14 @@ impl App {
         });
         section(ui, "Which devices");
         card(ui, |ui| {
-            d |= switch_row(ui, "Only devices on the watch list", "Otherwise every device on the network", &mut self.cfg.watch_only);
+            d |= switch_row(ui, "Only devices on the watch list", "When one disconnects or comes back", &mut self.cfg.watch_only);
+            divider(ui);
+            d |= switch_row(
+                ui,
+                "Only devices never seen before",
+                "When one joins; not when a known device comes back",
+                &mut self.cfg.new_only,
+            );
             divider(ui);
             row(ui, "Watch list", &format!("{} address(es)", self.cfg.watch.len()), |ui| {
                 if ui.button("Edit").clicked() {
@@ -265,12 +272,16 @@ impl App {
                 }
             });
         });
-        let c = &self.cfg;
         ui.add_space(6.0);
+        muted(ui, "With both off, every device is announced. With both on, watched devices and new ones are.");
+        let c = &self.cfg;
         if !c.background && c.alerts_on() {
             ui.colored_label(DARK_AMBER, "Background scanning is off, so changes are only noticed when you scan.");
         }
-        if c.watch_only && c.watch.is_empty() {
+        if c.new_only && !c.beep_new && !c.balloon_new {
+            ui.colored_label(DARK_AMBER, "New devices are only announced with a tray message or sound for new devices on.");
+        }
+        if c.watch_only && !c.new_only && c.watch.is_empty() {
             ui.colored_label(DARK_AMBER, "The watch list is empty, so nothing will be announced.");
         }
         d
@@ -283,12 +294,17 @@ impl App {
         muted(ui, "2.  Switch alerts on here. NetScan then tells you when one of them disconnects or comes back.");
         ui.add_space(8.0);
         card(ui, |ui| {
-            let mut on = self.cfg.balloon_new && self.cfg.balloon_gone;
+            let covered = self.cfg.watch_only || !self.cfg.new_only;
+            let mut on = covered && self.cfg.balloon_new && self.cfg.balloon_gone;
             if switch_row(ui, "Alert me about watched devices", "A tray message when one disconnects or comes back", &mut on) {
-                (self.cfg.balloon_new, self.cfg.balloon_gone) = (on, on);
                 if on {
+                    (self.cfg.balloon_new, self.cfg.balloon_gone) = (true, true);
                     self.cfg.watch_only = true;
                     self.cfg.background = true;
+                } else if self.cfg.new_only {
+                    self.cfg.watch_only = false; // new devices are still announced
+                } else {
+                    (self.cfg.balloon_new, self.cfg.balloon_gone) = (false, false);
                 }
                 d = true;
             }
