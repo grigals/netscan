@@ -356,4 +356,39 @@ mod tests {
         assert_eq!(super::format_time(0), "");
         assert!(super::format_time(1_700_000_000).contains("2023") || super::format_time(1_700_000_000).contains("23"));
     }
+
+    /// Draws assets/netscan.ico anew: cargo test write_icon -- --ignored
+    #[test]
+    #[ignore = "writes a file"]
+    fn write_icon() {
+        let sizes = [16usize, 20, 24, 32, 40, 48, 64, 256];
+        let mut head = vec![0, 0, 1, 0, sizes.len() as u8, 0];
+        let mut body = Vec::new();
+        for n in sizes {
+            let px = super::icon_rgba(n);
+            let mut pic = Vec::new();
+            if n == 256 {
+                let mut e = png::Encoder::new(&mut pic, n as u32, n as u32);
+                e.set_color(png::ColorType::Rgba);
+                e.set_depth(png::BitDepth::Eight);
+                e.write_header().unwrap().write_image_data(&px).unwrap();
+            } else {
+                // A bitmap, bottom row first, then a mask that is not used.
+                for v in [40, n as u32, 2 * n as u32, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
+                    pic.extend(v.to_le_bytes());
+                }
+                for line in px.chunks(n * 4).rev() {
+                    line.as_chunks::<4>().0.iter().for_each(|p| pic.extend([p[2], p[1], p[0], p[3]]));
+                }
+                pic.resize(pic.len() + n * n.div_ceil(32) * 4, 0);
+            }
+            let place = 6 + 16 * sizes.len() + body.len();
+            head.extend([n as u8, n as u8, 0, 0, 1, 0, 32, 0]); // 256 is written as 0
+            head.extend((pic.len() as u32).to_le_bytes());
+            head.extend((place as u32).to_le_bytes());
+            body.extend(pic);
+        }
+        head.extend(body);
+        std::fs::write("assets/netscan.ico", head).unwrap();
+    }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "netscan"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Fast network device watcher for Windows"
 repository = "https://github.com/grigals/netscan"

@@ -43,5 +43,6 @@ __pycache__/
 .claude/
 Thumbs.db
 
-# Private notes
+# Private notes and assistant instructions
 /TODO.md
+CLAUDE.md
