@@ -98,9 +98,9 @@ cargo test
    ```
 
 [The workflow](.github/workflows/release.yml) tests, builds and publishes
-[the installer](installer/netscan.iss). Versions 0.x become pre-releases, which
-self-update ignores. Update checks use no credentials, so
-self-update only works from a public repository (`REPO` in `app/src/update.rs`).
+[the installer](installer/netscan.iss) with its checksum. Self-update takes the newest
+release that is not a pre-release. It uses no credentials, so the repository must be
+public (`REPO` in `app/src/update.rs`).
 
 ## Licence
 
