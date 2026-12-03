@@ -1,0 +1,29 @@
+[package]
+name = "netscan"
+version = "0.1.0"
+edition = "2024"
+description = "Fast network device watcher for Windows"
+repository = "https://github.com/grigals/netscan"
+license = "MIT"
+publish = false
+
+[dependencies]
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "accesskit", "clipboard"] }
+png = "0.18.1"
+raw-window-handle = "0.6.2"
+rfd = { version = "0.18.0", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_Debug", "Win32_Globalization", "Win32_System_Time", "Win32_System_Console", "Win32_System_IO", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm"] }
+
+# Speed first, also for a plain `cargo build`.
+[profile.dev]
+opt-level = 3
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

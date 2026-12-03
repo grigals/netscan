@@ -1,0 +1,554 @@
+//! Talking to the network: adapters, ARP probes and device names.
+
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
+use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::NetworkManagement::IpHelper::*;
+use windows_sys::Win32::Networking::WinSock::*;
+
+pub type Mac = [u8; 6];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Adapter {
+    /// Stable id (the adapter's GUID), used in the settings.
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub if_index: u32,
+    pub mac: Mac,
+    pub ip: u32,
+    pub prefix: u8,
+    pub gateway: Option<u32>,
+    pub metric: u32,
+}
+
+impl Adapter {
+    /// First and last usable address of the adapter's subnet.
+    pub fn subnet(&self) -> (u32, u32) {
+        let mask = if self.prefix == 0 { 0 } else { u32::MAX << (32 - self.prefix) };
+        let base = self.ip & mask;
+        let top = base | !mask;
+        if self.prefix >= 31 { (base, top) } else { (base + 1, top - 1) }
+    }
+}
+
+unsafe fn wide(p: *const u16) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    let mut n = 0;
+    unsafe {
+        while *p.add(n) != 0 {
+            n += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
+    }
+}
+
+unsafe fn sockaddr_v4(sa: *const SOCKADDR) -> Option<u32> {
+    if sa.is_null() {
+        return None;
+    }
+    unsafe {
+        if (*sa).sa_family as u32 != AF_INET as u32 {
+            return None;
+        }
+        // Layout: family (2), port (2), address (4, network order).
+        let b = std::slice::from_raw_parts((sa as *const u8).add(4), 4);
+        Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    }
+}
+
+/// All connected adapters with an IPv4 address, best candidate first.
+pub fn adapters() -> Vec<Adapter> {
+    let mut size: u32 = 32 * 1024;
+    let mut buf: Vec<u64> = Vec::new();
+    let mut ok = false;
+    for _ in 0..4 {
+        buf.resize(size as usize / 8 + 1, 0);
+        let rc = unsafe {
+            GetAdaptersAddresses(AF_INET as _, GAA_FLAG_INCLUDE_GATEWAYS as _, std::ptr::null(), buf.as_mut_ptr().cast(), &mut size)
+        };
+        match rc {
+            0 => {
+                ok = true;
+                break;
+            }
+            111 => continue, // ERROR_BUFFER_OVERFLOW: size now holds what is needed
+            _ => return Vec::new(),
+        }
+    }
+    if !ok {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    unsafe {
+        let mut p = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+        while !p.is_null() {
+            let a = &*p;
+            p = a.Next;
+            // Up, and not loopback (24) or tunnel (131).
+            if a.OperStatus != 1 || a.IfType == 24 || a.IfType == 131 || a.PhysicalAddressLength != 6 {
+                continue;
+            }
+            let mut mac = [0u8; 6];
+            mac.copy_from_slice(&a.PhysicalAddress[..6]);
+            let mut gateway = None;
+            let mut g = a.FirstGatewayAddress as *const IP_ADAPTER_GATEWAY_ADDRESS_LH;
+            while !g.is_null() && gateway.is_none() {
+                gateway = sockaddr_v4((*g).Address.lpSockaddr as _);
+                g = (*g).Next;
+            }
+            let mut u = a.FirstUnicastAddress as *const IP_ADAPTER_UNICAST_ADDRESS_LH;
+            while !u.is_null() {
+                if let Some(ip) = sockaddr_v4((*u).Address.lpSockaddr as _) {
+                    out.push(Adapter {
+                        id: std::ffi::CStr::from_ptr(a.AdapterName as _).to_string_lossy().into_owned(),
+                        name: wide(a.FriendlyName),
+                        description: wide(a.Description),
+                        if_index: a.Anonymous1.Anonymous.IfIndex,
+                        mac,
+                        ip,
+                        prefix: (*u).OnLinkPrefixLength,
+                        gateway,
+                        metric: a.Ipv4Metric,
+                    });
+                    break;
+                }
+                u = (*u).Next;
+            }
+        }
+    }
+    out.sort_by_key(|a| (a.gateway.is_none(), a.ip >> 16 == 0xA9FE, a.metric));
+    out
+}
+
+fn inet(ip: u32) -> SOCKADDR_INET {
+    let mut s: SOCKADDR_INET = unsafe { std::mem::zeroed() };
+    unsafe {
+        let b = std::slice::from_raw_parts_mut(&mut s as *mut _ as *mut u8, 8);
+        b[..2].copy_from_slice(&AF_INET.to_ne_bytes());
+        b[4..8].copy_from_slice(&ip.to_be_bytes());
+    }
+    s
+}
+
+fn six(b: &[u8], len: u32) -> Option<Mac> {
+    if len != 6 {
+        return None;
+    }
+    let m: Mac = b[..6].try_into().ok()?;
+    (m != [0; 6] && m != [0xff; 6]).then_some(m)
+}
+
+/// Fresh ARP question to one address. Drops a stale cached answer first, so a
+/// device that left is never reported as still here.
+pub fn arp(ip: u32, adapter: &Adapter) -> Option<Mac> {
+    let mut row: MIB_IPNET_ROW2 = unsafe { std::mem::zeroed() };
+    row.Address = inet(ip);
+    row.InterfaceIndex = adapter.if_index;
+    let src = inet(adapter.ip);
+    let rc = unsafe { ResolveIpNetEntry2(&mut row, &src) };
+    if rc as u32 == 0 { six(&row.PhysicalAddress, row.PhysicalAddressLength) } else { None }
+}
+
+/// Milliseconds an address takes to answer an echo request. Unlike `arp` it keeps the cached
+/// hardware address, so it also reaches Wi-Fi devices that miss broadcasts.
+pub fn echo(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<u32> {
+    unsafe {
+        let h = IcmpCreateFile();
+        if h as isize == -1 {
+            return None;
+        }
+        let data = [0u8; 16];
+        // u64s keep the reply structure aligned.
+        let mut buf = [0u64; 32];
+        let n = IcmpSendEcho2Ex(
+            h,
+            null_mut(),
+            None,
+            null(),
+            adapter.ip.to_be(),
+            ip.to_be(),
+            data.as_ptr() as _,
+            data.len() as u16,
+            null(),
+            buf.as_mut_ptr() as _,
+            std::mem::size_of_val(&buf) as u32,
+            timeout_ms,
+        );
+        let reply = &*(buf.as_ptr() as *const ICMP_ECHO_REPLY);
+        // "Unreachable" also counts as a reply, sent by this computer or a router.
+        let ok = n > 0 && reply.Status == 0 && reply.Address == ip.to_be();
+        let ms = reply.RoundTripTime;
+        IcmpCloseHandle(h);
+        ok.then_some(ms)
+    }
+}
+
+/// Echo request to a device that was seen before; also says who answered.
+pub fn ping(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<(Mac, u32)> {
+    let ms = echo(ip, adapter, timeout_ms)?;
+    let mut row: MIB_IPNET_ROW2 = unsafe { std::mem::zeroed() };
+    row.Address = inet(ip);
+    row.InterfaceIndex = adapter.if_index;
+    if unsafe { GetIpNetEntry2(&mut row) } as u32 != 0 {
+        return None;
+    }
+    Some((six(&row.PhysicalAddress, row.PhysicalAddressLength)?, ms))
+}
+
+pub fn ip_str(ip: u32) -> String {
+    Ipv4Addr::from(ip).to_string()
+}
+
+pub fn parse_ip(s: &str) -> Option<u32> {
+    s.trim().parse::<Ipv4Addr>().ok().map(u32::from)
+}
+
+pub fn mac_str(m: &Mac) -> String {
+    format!("{:02X}-{:02X}-{:02X}-{:02X}-{:02X}-{:02X}", m[0], m[1], m[2], m[3], m[4], m[5])
+}
+
+pub fn parse_mac(s: &str) -> Option<Mac> {
+    let mut m = [0u8; 6];
+    let mut it = s.split('-');
+    for b in &mut m {
+        *b = u8::from_str_radix(it.next()?, 16).ok()?;
+    }
+    it.next().is_none().then_some(m)
+}
+
+// ---------------------------------------------------------------- makers
+
+static OUI: &[u8] = include_bytes!("../assets/oui.bin");
+
+/// Company that owns the first half of a hardware address (public IEEE list).
+pub fn vendor(m: &Mac) -> &'static str {
+    if m[0] & 0x02 != 0 {
+        return "(private / randomized address)";
+    }
+    let u32_at = |o: usize| u32::from_le_bytes(OUI[o..o + 4].try_into().unwrap()) as usize;
+    let (n, names) = (u32_at(0), u32_at(4));
+    let keys = &OUI[8..8 + n * 3];
+    let want = &m[..3];
+    let (mut lo, mut hi) = (0, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let k = &keys[mid * 3..mid * 3 + 3];
+        match k.cmp(want) {
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+            std::cmp::Ordering::Equal => {
+                let o = 8 + n * 3 + mid * 2;
+                let idx = u16::from_le_bytes([OUI[o], OUI[o + 1]]) as usize;
+                let offs = 8 + n * 5;
+                let blob = offs + (names + 1) * 4;
+                let (a, b) = (u32_at(offs + idx * 4), u32_at(offs + idx * 4 + 4));
+                return match std::str::from_utf8(&OUI[blob + a..blob + b]).unwrap_or("") {
+                    // Blocks split among small makers; the list doesn't say which one.
+                    "IEEE Registration Authority" => "(small maker, not listed)",
+                    name => name,
+                };
+            }
+        }
+    }
+    ""
+}
+
+// ---------------------------------------------------------------- names
+
+/// Text that came from the network: no control characters, sensible length.
+fn clean(s: &str) -> String {
+    let t: String = s
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(*c, '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .take(64)
+        .collect();
+    t.trim().to_owned()
+}
+
+#[derive(Default, Debug)]
+pub struct Identity {
+    pub name: String,
+    pub info: String,
+}
+
+/// A connected socket only accepts replies from that one device, so Windows never
+/// has to ask about letting the app through the firewall.
+fn connected(from: u32, to: u32, port: u16) -> Option<UdpSocket> {
+    let s = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::from(from), 0)).ok()?;
+    s.connect(SocketAddrV4::new(Ipv4Addr::from(to), port)).ok()?;
+    s.set_nonblocking(true).ok()?;
+    Some(s)
+}
+
+/// Asks one device who it is, four ways at once: NetBIOS, mDNS, UPnP and DNS.
+pub fn identify(from: u32, ip: u32) -> Identity {
+    std::thread::scope(|s| {
+        let dns = s.spawn(|| dns_name(ip));
+        let mut id = ask(from, ip);
+        if id.name.is_empty() {
+            id.name = dns.join().ok().flatten().unwrap_or_default();
+        }
+        id
+    })
+}
+
+fn ask(from: u32, ip: u32) -> Identity {
+    let nb = connected(from, ip, 137);
+    let md = connected(from, ip, 5353);
+    let up = connected(from, ip, 1900);
+    let mut id = Identity::default();
+    let start = Instant::now();
+    let mut location = None;
+    let mut server = String::new();
+    let mut sent = 0;
+    while start.elapsed() < Duration::from_millis(1400) {
+        if sent == 0 || (sent == 1 && start.elapsed() > Duration::from_millis(500)) {
+            sent += 1;
+            if let Some(s) = &nb {
+                let _ = s.send(&netbios_query());
+            }
+            if let Some(s) = &md {
+                let _ = s.send(&ptr_query(ip));
+            }
+            if let Some(s) = &up {
+                let _ = s.send(ssdp_query(ip).as_bytes());
+            }
+        }
+        let mut buf = [0u8; 2048];
+        if id.name.is_empty()
+            && let Some(n) = nb.as_ref().and_then(|s| s.recv(&mut buf).ok())
+        {
+            id.name = netbios_name(&buf[..n]).unwrap_or_default();
+        }
+        if id.name.is_empty()
+            && let Some(n) = md.as_ref().and_then(|s| s.recv(&mut buf).ok())
+        {
+            id.name = ptr_answer(&buf[..n]).unwrap_or_default();
+        }
+        if location.is_none()
+            && let Some(n) = up.as_ref().and_then(|s| s.recv(&mut buf).ok())
+        {
+            let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+            location = header(&text, "location");
+            server = header(&text, "server").map(|s| clean(&s)).unwrap_or_default();
+        }
+        if !id.name.is_empty() && location.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    if let Some(xml) = location.and_then(|l| fetch_description(&l, ip)) {
+        let friendly = tag(&xml, "friendlyName");
+        let model = tag(&xml, "modelName");
+        id.info = match (friendly.is_empty(), model.is_empty() || friendly.contains(&model)) {
+            (true, _) => model,
+            (false, true) => friendly,
+            (false, false) => format!("{friendly} ({model})"),
+        };
+    }
+    if id.info.is_empty() {
+        id.info = server;
+    }
+    id
+}
+
+fn netbios_query() -> Vec<u8> {
+    let mut q = vec![0x4e, 0x53, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0x20];
+    q.extend(b"CK");
+    q.extend([b'A'; 30]);
+    q.extend([0, 0, 0x21, 0, 1]);
+    q
+}
+
+fn netbios_name(b: &[u8]) -> Option<String> {
+    // 12 header + 34 name + 2 type + 2 class + 4 ttl + 2 length, then the count.
+    let n = *b.get(56)? as usize;
+    for i in 0..n {
+        let e = b.get(57 + i * 18..57 + i * 18 + 18)?;
+        let group = e[16] & 0x80 != 0;
+        if e[15] == 0 && !group {
+            let s = clean(&String::from_utf8_lossy(&e[..15]));
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+fn ptr_query(ip: u32) -> Vec<u8> {
+    let o = ip.to_be_bytes();
+    let mut q = vec![0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+    for part in [o[3].to_string(), o[2].to_string(), o[1].to_string(), o[0].to_string(), "in-addr".into(), "arpa".into()] {
+        q.push(part.len() as u8);
+        q.extend(part.as_bytes());
+    }
+    q.extend([0, 0, 12, 0x80, 1]); // PTR, unicast reply please
+    q
+}
+
+/// Reads a DNS name at `pos`; returns it and the position after it.
+fn dns_read(b: &[u8], mut pos: usize) -> Option<(String, usize)> {
+    let mut out = String::new();
+    let mut after = None;
+    for _ in 0..64 {
+        let l = *b.get(pos)? as usize;
+        if l & 0xc0 == 0xc0 {
+            after.get_or_insert(pos + 2);
+            pos = (l & 0x3f) << 8 | *b.get(pos + 1)? as usize;
+        } else if l == 0 {
+            return Some((out, after.unwrap_or(pos + 1)));
+        } else {
+            if !out.is_empty() {
+                out.push('.');
+            }
+            out.push_str(&String::from_utf8_lossy(b.get(pos + 1..pos + 1 + l)?));
+            pos += 1 + l;
+        }
+    }
+    None
+}
+
+fn ptr_answer(b: &[u8]) -> Option<String> {
+    let be = |o: usize| Some(u16::from_be_bytes([*b.get(o)?, *b.get(o + 1)?]) as usize);
+    let (qd, an) = (be(4)?, be(6)?);
+    let mut pos = 12;
+    for _ in 0..qd {
+        pos = dns_read(b, pos)?.1 + 4;
+    }
+    for _ in 0..an {
+        pos = dns_read(b, pos)?.1;
+        let (kind, len) = (be(pos)?, be(pos + 8)?);
+        pos += 10;
+        if kind == 12 {
+            let n = clean(&dns_read(b, pos)?.0);
+            let n = n.trim_end_matches(".local").to_owned();
+            return (!n.is_empty()).then_some(n);
+        }
+        pos += len;
+    }
+    None
+}
+
+fn ssdp_query(ip: u32) -> String {
+    format!("M-SEARCH * HTTP/1.1\r\nHOST: {}:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: upnp:rootdevice\r\n\r\n", ip_str(ip))
+}
+
+fn header(text: &str, name: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_owned())
+    })
+}
+
+/// Reads a device's own description page. Only from that very device.
+fn fetch_description(url: &str, ip: u32) -> Option<String> {
+    let rest = url.strip_prefix("http://")?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let (h, port) = host.split_once(':').unwrap_or((host, "80"));
+    if parse_ip(h)? != ip || path.chars().any(|c| c.is_control() || c == ' ') {
+        return None;
+    }
+    let addr = SocketAddr::from((Ipv4Addr::from(ip), port.parse().ok()?));
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).ok()?;
+    s.set_read_timeout(Some(Duration::from_millis(800))).ok()?;
+    write!(s, "GET /{path} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n").ok()?;
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    let start = Instant::now();
+    while out.len() < 64 * 1024 && start.elapsed() < Duration::from_secs(2) {
+        match s.read(&mut buf) {
+            Ok(n) if n > 0 => out.extend_from_slice(&buf[..n]),
+            _ => break,
+        }
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+fn tag(xml: &str, name: &str) -> String {
+    let open = format!("<{name}>");
+    let Some(a) = xml.find(&open) else { return String::new() };
+    let rest = &xml[a + open.len()..];
+    let Some(b) = rest.find("</") else { return String::new() };
+    let t = rest[..b].replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
+    clean(&t)
+}
+
+/// Name from the network's DNS server (Windows also tries LLMNR here).
+fn dns_name(ip: u32) -> Option<String> {
+    let sa = inet(ip);
+    let mut host = [0u16; 256];
+    let rc = unsafe {
+        GetNameInfoW(
+            &sa as *const _ as *const SOCKADDR,
+            std::mem::size_of::<SOCKADDR_IN>() as _,
+            host.as_mut_ptr(),
+            host.len() as u32,
+            std::ptr::null_mut(),
+            0,
+            NI_NAMEREQD as _,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let n = host.iter().position(|c| *c == 0).unwrap_or(0);
+    let s = clean(&String::from_utf16_lossy(&host[..n]));
+    (!s.is_empty()).then_some(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mac_roundtrip() {
+        let m = [0x28, 0x6f, 0xb9, 1, 2, 3];
+        assert_eq!(parse_mac(&mac_str(&m)), Some(m));
+        assert!(vendor(&m).starts_with("Nokia Shanghai Bell"));
+        assert!(vendor(&[0x02, 0, 0, 0, 0, 0]).contains("private"));
+    }
+
+    #[test]
+    fn subnet_range() {
+        let a = Adapter { ip: parse_ip("192.168.1.77").unwrap(), prefix: 24, ..Default::default() };
+        let (lo, hi) = a.subnet();
+        assert_eq!((ip_str(lo), ip_str(hi)), ("192.168.1.1".into(), "192.168.1.254".into()));
+    }
+
+    #[test]
+    fn mdns_answer() {
+        let mut b = ptr_query(parse_ip("10.0.0.9").unwrap());
+        b[7] = 1; // one answer
+        b.extend([0xc0, 12, 0, 12, 0, 1, 0, 0, 0, 9, 0, 13, 5]);
+        b.extend(b"phone");
+        b.push(5);
+        b.extend(b"local");
+        b.push(0);
+        assert_eq!(ptr_answer(&b).as_deref(), Some("phone"));
+        assert!(ptr_answer(&b[..20]).is_none());
+        // A name that points at itself must not hang.
+        assert!(dns_read(&[0xc0, 0], 0).is_none());
+    }
+
+    #[test]
+    fn netbios_answer() {
+        let mut b = vec![0u8; 56];
+        b.push(1);
+        b.extend(b"MYPC           \0");
+        b.extend([4, 0]);
+        assert_eq!(netbios_name(&b).as_deref(), Some("MYPC"));
+        assert!(netbios_name(&b[..60]).is_none());
+    }
+
+    #[test]
+    fn description_stays_on_device() {
+        assert!(fetch_description("http://example.com/x", 0x0a000001).is_none());
+        assert_eq!(tag("<a><friendlyName>TV &amp; Box</friendlyName></a>", "friendlyName"), "TV & Box");
+    }
+}
