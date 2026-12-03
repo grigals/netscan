@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering as Atomic};
 
-const POINTS: usize = 60;
+pub const POINTS: usize = 60;
 
 type Samples = Mutex<VecDeque<Option<u32>>>;
 
@@ -17,7 +17,7 @@ pub struct Live {
 }
 
 impl Live {
-    fn start(ip: u32, s: &Arc<Shared>, ctx: &egui::Context) -> Self {
+    pub(super) fn start(ip: u32, s: &Arc<Shared>, ctx: &egui::Context, window: egui::ViewportId) -> Self {
         let live = Live { samples: Arc::default(), stop: Arc::default() };
         let (samples, stop, s, ctx) = (live.samples.clone(), live.stop.clone(), s.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -29,7 +29,7 @@ impl Live {
                     return;
                 }
                 push(&samples, ms);
-                ctx.request_repaint();
+                ctx.request_repaint_of(window);
                 std::thread::sleep(Duration::from_secs(1).saturating_sub(start.elapsed()));
             }
         });
@@ -37,13 +37,17 @@ impl Live {
     }
 
     /// Made-up answers for pictures.
-    fn demo() -> Self {
+    pub(super) fn demo() -> Self {
         let live = Live { samples: Arc::default(), stop: Arc::default() };
         for i in 0..POINTS as u32 {
             let ms = 9 + (i * 37 + i * i * 11) % 13 + if i % 17 == 9 { 34 } else { 0 };
             push(&live.samples, (i != 22 && i != 47).then_some(ms));
         }
         live
+    }
+
+    pub(super) fn samples(&self) -> Vec<Option<u32>> {
+        self.samples.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().collect()
     }
 }
 
@@ -100,7 +104,7 @@ pub fn name_of(d: &Device) -> String {
 
 impl Properties {
     pub fn new(d: &Device, s: &Arc<Shared>, ctx: &egui::Context) -> Self {
-        let live = if s.demo { Live::demo() } else { Live::start(d.ip, s, ctx) };
+        let live = if s.demo { Live::demo() } else { Live::start(d.ip, s, ctx, egui::ViewportId::ROOT) };
         Properties { key: d.key(), user: d.user.clone(), live }
     }
 }
@@ -110,16 +114,16 @@ impl App {
         let Some(mut p) = self.properties.take() else { return };
         let dev = self.s.state().devices.iter().find(|d| d.key() == p.key).cloned();
         let Some(dev) = dev else { return };
-        let v: Vec<Option<u32>> = p.live.samples.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().collect();
+        let v: Vec<Option<u32>> = p.live.samples();
         let (mut done, mut left, mut watch) = (false, false, false);
-        let frame = egui::Frame::window(&ctx.global_style()).fill(PAGE).inner_margin(egui::Margin::same(14));
-        dialog("Device").title_bar(false).frame(frame).show(ctx, |ui| {
+        let frame = egui::Frame::window(&ctx.global_style()).fill(pal::solid()).inner_margin(egui::Margin::same(14));
+        dialog(ctx, "Device").title_bar(false).frame(frame).show(ctx, |ui| {
             let room = ctx.content_rect().size();
             ui.set_width((room.x - 60.0).clamp(320.0, 720.0));
             ScrollArea::vertical().max_height((room.y - 60.0).max(120.0)).min_scrolled_height((room.y - 60.0).max(120.0)).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(18.0, 28.0), Sense::hover());
-                    status_light(ui.painter(), r.center(), &dev);
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+                    tile(ui.painter(), r, &dev);
                     heading(ui, &name_of(&dev), 18.0);
                     let state = if !dev.active {
                         "Offline"
@@ -128,7 +132,7 @@ impl App {
                     } else {
                         "Online"
                     };
-                    muted(ui, state);
+                    ui.label(RichText::new(state).color(state_colour(&dev)).size(12.5));
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                         done = close_button(ui);
                         watch = star_button(ui, store::watches(&self.cfg.watch, &dev));
@@ -202,7 +206,7 @@ impl App {
 
 fn detail(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 29.0), Sense::hover());
-    ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, title, FontId::proportional(FONT), MUTED);
+    ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, title, FontId::proportional(FONT), pal::muted());
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(Align::Center)));
     right(&mut child);
 }
@@ -212,13 +216,16 @@ fn value(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(text).selectable(true).truncate());
 }
 
-fn ping_card(ui: &mut Ui, v: &[Option<u32>], active: bool) {
-    let s = summary(v);
-    let ms = |x: Option<u32>| match x {
+pub fn ms(x: Option<u32>) -> String {
+    match x {
         None => "\u{2013}".to_owned(),
         Some(0) => "<1 ms".to_owned(),
         Some(x) => format!("{x} ms"),
-    };
+    }
+}
+
+fn ping_card(ui: &mut Ui, v: &[Option<u32>], active: bool) {
+    let s = summary(v);
     ui.horizontal(|ui| {
         heading(ui, "Live ping", 13.0);
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| muted(ui, "last 60 pings"));
@@ -226,24 +233,24 @@ fn ping_card(ui: &mut Ui, v: &[Option<u32>], active: bool) {
     graph(ui, v, active);
     ui.add_space(4.0);
     let tiles = [
-        ("Now", ms(s.now), BLUE),
-        ("Average", ms(s.average), TEXT),
-        ("Best", ms(s.best), TEXT),
-        ("Worst", ms(s.worst), TEXT),
-        ("Jitter", ms(s.jitter), TEXT),
-        ("Lost", format!("{}%", s.loss), if s.loss > 0 { RED } else { TEXT }),
+        ("Now", ms(s.now), pal::blue()),
+        ("Average", ms(s.average), pal::text()),
+        ("Best", ms(s.best), pal::text()),
+        ("Worst", ms(s.worst), pal::text()),
+        ("Jitter", ms(s.jitter), pal::text()),
+        ("Lost", format!("{}%", s.loss), if s.loss > 0 { pal::red() } else { pal::text() }),
     ];
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
     let w = r.width() / tiles.len() as f32;
     for (i, (name, text, color)) in tiles.iter().enumerate() {
         let x = r.min.x + i as f32 * w;
-        ui.painter().text(pos2(x, r.min.y + 8.0), Align2::LEFT_CENTER, name, FontId::proportional(11.0), MUTED);
+        ui.painter().text(pos2(x, r.min.y + 8.0), Align2::LEFT_CENTER, name, FontId::proportional(11.0), pal::muted());
         ui.painter().text(pos2(x, r.min.y + 27.0), Align2::LEFT_CENTER, text, semibold(16.0), *color);
     }
 }
 
 /// The top of the scale: a round number a little above the slowest answer.
-fn scale(worst: u32) -> u32 {
+pub fn scale(worst: u32) -> u32 {
     let need = (worst as f32 * 1.15) as u32;
     [10, 20, 50, 100, 200, 500, 1000].into_iter().find(|t| *t >= need).unwrap_or(2000)
 }
@@ -255,9 +262,9 @@ fn graph(ui: &mut Ui, v: &[Option<u32>], active: bool) {
     let top = scale(v.iter().flatten().max().copied().unwrap_or(0));
     for k in 0..3 {
         let y = plot.min.y + plot.height() * k as f32 / 2.0;
-        p.hline(plot.x_range(), y, Stroke::new(1.0, CARD_EDGE));
+        p.hline(plot.x_range(), y, Stroke::new(1.0, pal::line()));
         let t = format!("{}", top * (2 - k) / 2);
-        p.text(pos2(plot.min.x - 8.0, y), Align2::RIGHT_CENTER, t, FontId::proportional(10.5), MUTED);
+        p.text(pos2(plot.min.x - 8.0, y), Align2::RIGHT_CENTER, t, FontId::proportional(10.5), pal::muted());
     }
     if v.iter().flatten().next().is_none() {
         let t = match (v.len() < 4, active) {
@@ -265,7 +272,7 @@ fn graph(ui: &mut Ui, v: &[Option<u32>], active: bool) {
             (_, true) => "This device does not answer ping",
             _ => "No answer",
         };
-        p.text(plot.center(), Align2::CENTER_CENTER, t, FontId::proportional(13.0), MUTED);
+        p.text(plot.center(), Align2::CENTER_CENTER, t, FontId::proportional(13.0), pal::muted());
         return;
     }
     let step = plot.width() / (POINTS - 1) as f32;
@@ -274,7 +281,7 @@ fn graph(ui: &mut Ui, v: &[Option<u32>], active: bool) {
     // Lost answers: a soft red band.
     for (i, _) in v.iter().enumerate().filter(|(_, s)| s.is_none()) {
         let band = Rect::from_center_size(pos2(x(i), plot.center().y), vec2(step.max(3.0), plot.height()));
-        p.rect_filled(band.intersect(plot), 0.0, Color32::from_rgba_unmultiplied(0xd0, 0x3f, 0x3a, 46));
+        p.rect_filled(band.intersect(plot), 0.0, pal::red().gamma_multiply(0.18));
     }
     // Each unbroken run: a filled area and a line.
     let mut run: Vec<Pos2> = Vec::new();
@@ -285,7 +292,7 @@ fn graph(ui: &mut Ui, v: &[Option<u32>], active: bool) {
         }
         if run.len() > 1 {
             let mut mesh = egui::Mesh::default();
-            let shade = |alpha| Color32::from_rgba_unmultiplied(0x1f, 0x6f, 0xc4, alpha);
+            let shade = |alpha| pal::blue().gamma_multiply_u8(alpha);
             for (k, a) in run.iter().enumerate() {
                 mesh.colored_vertex(*a, shade(64));
                 mesh.colored_vertex(pos2(a.x, plot.max.y), shade(6));
@@ -296,20 +303,20 @@ fn graph(ui: &mut Ui, v: &[Option<u32>], active: bool) {
                 }
             }
             p.add(egui::Shape::mesh(mesh));
-            p.add(egui::Shape::line(std::mem::take(&mut run), Stroke::new(1.8, BLUE)));
+            p.add(egui::Shape::line(std::mem::take(&mut run), Stroke::new(1.8, pal::blue())));
         } else if let Some(a) = run.pop() {
-            p.circle_filled(a, 1.8, BLUE);
+            p.circle_filled(a, 1.8, pal::blue());
         }
     }
     if let Some(Some(ms)) = v.last() {
         let c = pos2(x(v.len() - 1), y(*ms));
-        p.circle_filled(c, 6.0, Color32::from_rgba_unmultiplied(0x1f, 0x6f, 0xc4, 50));
-        p.circle_filled(c, 3.2, BLUE);
+        p.circle_filled(c, 6.0, pal::blue().gamma_multiply(0.2));
+        p.circle_filled(c, 3.2, pal::blue());
     }
     if let Some(h) = resp.hover_pos().filter(|h| plot.contains(*h)) {
         let back = ((plot.max.x - h.x) / step).round() as usize;
         if let Some(i) = (v.len() - 1).checked_sub(back) {
-            p.vline(x(i), plot.y_range(), Stroke::new(1.0, FAINT));
+            p.vline(x(i), plot.y_range(), Stroke::new(1.0, pal::faint()));
             let t = v[i].map_or("No answer".to_owned(), |ms| format!("{ms} ms"));
             resp.on_hover_text_at_pointer(format!("{t}, {back} pings ago"));
         }

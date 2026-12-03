@@ -13,22 +13,14 @@ use eframe::egui::{
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-const ROW: f32 = 30.0;
-const HEAD: f32 = 34.0;
-const FONT: f32 = 13.0;
-const LINE: Color32 = Color32::from_rgb(0xe6, 0xe8, 0xec);
-const TEXT: Color32 = Color32::from_rgb(0x1b, 0x1d, 0x21);
-const FAINT: Color32 = Color32::from_rgb(0x8b, 0x91, 0x9a);
-const BLUE: Color32 = Color32::from_rgb(0x1f, 0x6f, 0xc4);
-const GREEN: Color32 = Color32::from_rgb(0x2f, 0xa3, 0x4a);
-const DARK_AMBER: Color32 = Color32::from_rgb(0xa8, 0x62, 0x00);
-const AMBER: Color32 = Color32::from_rgb(0xe8, 0x9b, 0x12);
-const RED: Color32 = Color32::from_rgb(0xd0, 0x3f, 0x3a);
+const FONT: f32 = 13.5;
 
 mod device;
+mod mini;
+mod pal;
 mod settings;
 mod top;
 mod widgets;
@@ -36,7 +28,7 @@ mod widgets;
 use device::Properties;
 use settings::{Page, Settings};
 use top::Show;
-use widgets::{CARD_EDGE, MUTED, PAGE, card_fill, page_fill, semibold, star};
+use widgets::{semibold, star, tile};
 
 type RowKey = (Mac, u32);
 
@@ -67,10 +59,18 @@ enum Cmd {
     AutoSize,
     About,
     CheckUpdate,
+    DownloadUpdate,
     InstallUpdate,
     Watch,
     WatchMac,
     WatchIp,
+    Star,
+    Mini,
+    Side,
+    Compact,
+    Bigger,
+    Smaller,
+    UsualSize,
     AllSeen,
     Exit,
 }
@@ -105,6 +105,15 @@ pub struct App {
     note: String,
     about: bool,
     hidden: bool,
+    /// The look has changed and is applied with the next frame.
+    repaint_look: bool,
+    /// Whether Windows is light or dark.
+    system: Option<egui::Theme>,
+    /// Part of a step of the wheel.
+    wheel: f32,
+    mini: Option<Arc<mini::Mini>>,
+    /// Settings someone changed in the file.
+    edited: mpsc::Receiver<Config>,
     shot: Option<Shot>,
 }
 
@@ -149,9 +158,17 @@ fn look(ctx: &egui::Context) {
         fonts.font_data.insert("segoe-semibold".into(), Arc::new(FontData::from_owned(bytes)));
         bold.insert(0, "segoe-semibold".into());
     }
+    let mut icons = bold.clone();
     fonts.families.insert(FontFamily::Name("semibold".into()), bold);
+    // Windows 11 has the first, Windows 10 only the second; both use the same numbers.
+    if let Some(bytes) = ["SegoeIcons.ttf", "segmdl2.ttf"].iter().find_map(|f| std::fs::read(dir.join(f)).ok()) {
+        fonts.font_data.insert("icons".into(), Arc::new(FontData::from_owned(bytes)));
+        icons.insert(0, "icons".into());
+    }
+    fonts.families.insert(FontFamily::Name("icons".into()), icons);
     ctx.set_fonts(fonts);
-    ctx.set_theme(egui::Theme::Light);
+    // These keys change the text of the list instead.
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
     ctx.all_styles_mut(|st| {
         for id in st.text_styles.values_mut() {
             id.size = FONT;
@@ -161,27 +178,89 @@ fn look(ctx: &egui::Context) {
         st.spacing.scroll.bar_inner_margin = 0.0;
         st.spacing.scroll.bar_width = 9.0;
         st.spacing.scroll.fade.strength = 0.0;
-        st.spacing.item_spacing = vec2(6.0, 4.0);
-        st.spacing.button_padding = vec2(8.0, 3.0);
+        st.spacing.item_spacing = vec2(8.0, 6.0);
+        st.spacing.button_padding = vec2(12.0, 5.0);
+        st.spacing.interact_size = vec2(36.0, 28.0);
+        st.spacing.menu_margin = egui::Margin::same(8);
+        st.spacing.window_margin = egui::Margin::same(16);
         st.interaction.selectable_labels = false;
         st.animation_time = 0.0;
+    });
+}
+
+/// Applies the look of the settings. A picture has no desktop behind it, so it gets no glass.
+fn use_look(ctx: &egui::Context, cfg: &Config, picture: bool) {
+    let dark = match cfg.theme {
+        store::Theme::System => ctx.system_theme() == Some(egui::Theme::Dark),
+        theme => theme == store::Theme::Dark,
+    };
+    let glass = !picture && win::glass(cfg.glass, dark);
+    pal::set(cfg, dark, glass);
+    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+    paint(ctx);
+}
+
+/// Tells when someone else changes the settings file.
+fn watch_settings(ctx: egui::Context, tell: mpsc::Sender<Config>) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if let Some(c) = store::edited_config() {
+                if tell.send(c).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+        }
+    });
+}
+
+/// Colours of egui's own parts, for the light or the dark look.
+fn paint(ctx: &egui::Context) {
+    ctx.all_styles_mut(|st| {
+        st.visuals = if pal::is_dark() { egui::Visuals::dark() } else { egui::Visuals::light() };
         let v = &mut st.visuals;
-        v.panel_fill = Color32::WHITE;
-        v.window_fill = Color32::WHITE;
-        v.override_text_color = Some(TEXT);
-        v.selection.bg_fill = Color32::from_rgb(0xcc, 0xe4, 0xfb);
-        v.selection.stroke = Stroke::new(1.0, BLUE);
-        // Fields and buttons need an outline on a white window.
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0xc3, 0xc8, 0xcf));
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xf3, 0xf4, 0xf6);
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, BLUE);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0xe4, 0xee, 0xf9);
-        v.text_edit_bg_color = Some(Color32::WHITE);
+        v.panel_fill = Color32::TRANSPARENT;
+        v.window_fill = pal::solid();
+        v.window_stroke = Stroke::new(1.0, pal::line());
+        v.window_corner_radius = 14.0.into();
+        v.menu_corner_radius = 10.0.into();
+        let shadow = |down, blur| egui::Shadow { offset: [0, down], blur, spread: 0, color: Color32::from_black_alpha(90) };
+        v.window_shadow = shadow(10, 32);
+        v.popup_shadow = shadow(6, 22);
+        v.extreme_bg_color = pal::field();
+        v.text_edit_bg_color = Some(pal::field());
+        v.faint_bg_color = pal::row_striped();
+        v.override_text_color = Some(pal::text());
+        v.selection.bg_fill = pal::alpha(pal::accent(), 110);
+        v.selection.stroke = Stroke::new(1.0, pal::text());
+        v.hyperlink_color = pal::blue();
+        v.slider_trailing_fill = true;
+        let w = &mut v.widgets;
+        w.noninteractive.bg_stroke = Stroke::new(1.0, pal::line());
+        for (state, fill, edge) in [
+            (&mut w.inactive, pal::button(), pal::line()),
+            (&mut w.hovered, pal::hover(), pal::accent_edge()),
+            (&mut w.active, pal::accent_soft(), pal::accent()),
+            (&mut w.open, pal::hover(), pal::accent_edge()),
+        ] {
+            state.bg_fill = fill;
+            state.weak_bg_fill = fill;
+            state.bg_stroke = Stroke::new(1.0, edge);
+            state.corner_radius = 8.0.into();
+            state.expansion = 0.0;
+        }
     });
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, s: Arc<Shared>, shot: Option<PathBuf>, open: Option<String>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        s: Arc<Shared>,
+        shot: Option<PathBuf>,
+        open: Option<String>,
+        typed: Option<String>,
+    ) -> Self {
         look(&cc.egui_ctx);
         let _ = s.ctx.set(cc.egui_ctx.clone());
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -189,12 +268,14 @@ impl App {
             win::set_main_window(h.hwnd.get());
         }
         let cfg = s.config().clone();
-        widgets::set_glass(&cfg);
+        use_look(&cc.egui_ctx, &cfg, shot.is_some());
+        let (tell, edited) = mpsc::channel();
         if shot.is_none() {
             win::start_tray(&s);
             win::tray_show(cfg.tray);
+            watch_settings(cc.egui_ctx.clone(), tell);
             let shared = s.clone();
-            update::start(cc.egui_ctx.clone(), move || shared.config().auto_update);
+            update::start(cc.egui_ctx.clone(), move || shared.config().auto_update && store::update_check_due());
         } else {
             // Never hangs a check, whatever happens.
             std::thread::spawn(|| {
@@ -219,10 +300,15 @@ impl App {
             show: Show::All,
             counts: [0; 6],
             find_focus: false,
-            find: String::new(),
+            find: typed.unwrap_or_default(),
             note: String::new(),
             about: false,
             hidden: false,
+            wheel: 0.0,
+            mini: None,
+            repaint_look: false,
+            system: cc.egui_ctx.system_theme(),
+            edited,
             shot: shot.map(|file| Shot { file, frames: 0, since: Instant::now(), taken: false, open }),
         };
         // `--open` shows one dialog in the picture of a check.
@@ -235,6 +321,7 @@ impl App {
             Some("look") => app.open_settings(Page::List),
             Some("watch") => app.run(&cc.egui_ctx, Cmd::Watch),
             Some("about") => app.run(&cc.egui_ctx, Cmd::About),
+            Some("mini") => app.run(&cc.egui_ctx, Cmd::Mini),
             _ => {}
         }
         app
@@ -242,9 +329,11 @@ impl App {
 
     /// Passes changed settings on to the scanner.
     fn push(&mut self) {
+        // The small window notes itself where it is.
+        self.cfg.mini_at = self.s.config().mini_at.or(self.cfg.mini_at);
         *self.s.config() = self.cfg.clone();
         self.built = None;
-        widgets::set_glass(&self.cfg);
+        self.repaint_look = true;
         if self.s.live {
             let _ = store::save_config(&self.cfg);
             win::tray_show(self.cfg.tray);
@@ -380,14 +469,38 @@ impl App {
                 }
                 self.push();
             }
+            Cmd::Star => {
+                for d in self.picked() {
+                    self.toggle_watch(&d);
+                }
+            }
+            Cmd::Mini => self.toggle_mini(ctx),
+            Cmd::Compact => {
+                self.cfg.compact = !self.cfg.compact;
+                self.push();
+            }
+            Cmd::Bigger => self.set_text_size(self.cfg.text_size + 0.5),
+            Cmd::Smaller => self.set_text_size(self.cfg.text_size - 0.5),
+            Cmd::UsualSize => self.set_text_size(store::TEXT_SIZE),
+            Cmd::Side => {
+                self.cfg.side_small = !self.cfg.side_small;
+                self.push();
+            }
             Cmd::AllSeen => self.mark_seen(|_| true),
             Cmd::CheckUpdate => update::check_now(ctx.clone()),
+            Cmd::DownloadUpdate if update::installed() => update::download_now(ctx.clone()),
+            Cmd::DownloadUpdate => win::open(&update::releases_page()),
             Cmd::InstallUpdate => {
                 update::relaunch();
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             Cmd::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
+    }
+
+    fn set_text_size(&mut self, size: f32) {
+        self.cfg.text_size = size.clamp(*store::TEXT_SIZES.start(), *store::TEXT_SIZES.end());
+        self.push();
     }
 
     /// These devices are no longer new.
@@ -469,13 +582,22 @@ impl App {
             (none, Key::F8, Cmd::Stop),
             (none, Key::F9, Cmd::Options),
             (ctrl, Key::F, Cmd::Find),
+            (ctrl, Key::M, Cmd::Mini),
             (ctrl, Key::S, Cmd::Save),
             (Modifiers::ALT, Key::Enter, Cmd::Properties),
-            (ctrl, Key::Plus, Cmd::AutoSize),
+            (ctrl, Key::E, Cmd::AutoSize),
+            (ctrl, Key::L, Cmd::Compact),
+            (ctrl, Key::Plus, Cmd::Bigger),
+            (ctrl, Key::Equals, Cmd::Bigger),
+            (ctrl, Key::Minus, Cmd::Smaller),
+            (ctrl, Key::Num0, Cmd::UsualSize),
         ] {
             if !dialog && hit(m, k) {
                 cmds.push(c);
             }
+        }
+        if hit(ctrl, Key::B) {
+            cmds.push(Cmd::Side);
         }
         if dialog || ctx.text_edit_focused() {
             return;
@@ -483,6 +605,7 @@ impl App {
         for (m, k, c) in [
             (ctrl, Key::A, Cmd::SelectAll),
             (ctrl, Key::D, Cmd::SelectNone),
+            (ctrl, Key::T, Cmd::Star),
             (none, Key::Enter, Cmd::Properties),
             (none, Key::F2, Cmd::Properties),
         ] {
@@ -520,7 +643,8 @@ impl App {
     }
 
     fn table(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
-        let font = FontId::proportional(FONT);
+        let z = Sizes::of(&self.cfg);
+        let font = FontId::proportional(z.font);
         if self.auto_size {
             self.auto_size = false;
             for k in 0..self.cfg.columns.len() {
@@ -529,9 +653,9 @@ impl App {
             self.push();
         }
         let shown: Vec<usize> = (0..self.cfg.columns.len()).filter(|i| self.cfg.columns[*i].shown).collect();
-        let total: f32 = shown.iter().map(|i| self.cfg.columns[*i].width).sum();
+        let total: f32 = shown.iter().map(|i| self.cfg.columns[*i].width * z.wide).sum();
         let full = ui.available_rect_before_wrap();
-        let head = Rect::from_min_size(full.min, vec2(full.width(), HEAD));
+        let head = Rect::from_min_size(full.min, vec2(full.width(), z.head));
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.allocate_rect(head, Sense::hover());
 
@@ -547,14 +671,14 @@ impl App {
         let out = ScrollArea::both().auto_shrink(false).id_salt("devices").show_viewport(ui, |ui, view| {
             let width = total.max(view.width());
             ui.set_width(width);
-            ui.set_height((n as f32 * ROW).max(view.height()));
+            ui.set_height((n as f32 * z.row).max(view.height()));
             let origin = ui.min_rect().min;
-            let rect_of = |i: usize| Rect::from_min_size(pos2(origin.x, origin.y + i as f32 * ROW), vec2(width, ROW));
+            let rect_of = |i: usize| Rect::from_min_size(pos2(origin.x, origin.y + i as f32 * z.row), vec2(width, z.row));
             let visible_rect = view.translate(origin.to_vec2());
             let bg = ui.interact(visible_rect, ui.scope_id().with("background"), Sense::click());
             empty_click = bg.clicked();
-            let first = (view.min.y / ROW).floor().max(0.0) as usize;
-            let last = ((view.max.y / ROW).ceil().max(0.0) as usize).min(n);
+            let first = (view.min.y / z.row).floor().max(0.0) as usize;
+            let last = ((view.max.y / z.row).ceil().max(0.0) as usize).min(n);
             for i in first..last {
                 let row = &self.rows[i];
                 let r = rect_of(i);
@@ -563,37 +687,44 @@ impl App {
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Row, true, picked, row.cells.join(", ")));
                 let painter = ui.painter();
                 let fill = if picked {
-                    if focused { Color32::from_rgb(0xe1, 0xee, 0xfb) } else { Color32::from_rgb(0xea, 0xec, 0xf0) }
+                    pal::accent_soft()
                 } else if resp.contains_pointer() {
-                    Color32::from_rgb(0xf3, 0xf5, 0xf8)
+                    pal::row_hover()
                 } else if self.cfg.shade_rows && i % 2 == 1 {
-                    Color32::from_rgb(0xf4, 0xf7, 0xfb)
+                    pal::row_striped()
                 } else {
                     Color32::TRANSPARENT
                 };
-                painter.rect_filled(r, 4.0, fill);
-                if picked {
-                    let mark = Rect::from_center_size(pos2(visible_rect.min.x + 1.5, r.center().y), vec2(3.0, 16.0));
-                    painter.rect_filled(mark, 1.5, BLUE);
+                let slab = Rect::from_x_y_ranges(visible_rect.x_range(), r.shrink2(vec2(0.0, 1.0)).y_range());
+                painter.rect_filled(slab, 10.0, fill);
+                if picked || (cursor == Some(i) && focused) {
+                    painter.rect_stroke(slab, 10.0, Stroke::new(1.0, pal::accent_edge()), StrokeKind::Inside);
                 }
                 let mut x = r.min.x;
                 for (k, ci) in shown.iter().enumerate() {
                     let c = &self.cfg.columns[*ci];
-                    let cell = Rect::from_min_size(pos2(x, r.min.y), vec2(c.width, ROW));
-                    x += c.width;
+                    let cell = Rect::from_min_size(pos2(x, r.min.y), vec2(c.width * z.wide, z.row));
+                    x += c.width * z.wide;
                     if cell.max.x < visible_rect.min.x || cell.min.x > visible_rect.max.x {
                         continue;
                     }
                     let mut left = 7.0;
                     if k == 0 {
-                        status_light(painter, pos2(cell.min.x + 16.0, cell.center().y), &row.dev);
-                        left = 50.0;
+                        tile(
+                            painter,
+                            Rect::from_center_size(pos2(cell.min.x + 8.0 + z.tile / 2.0, cell.center().y), Vec2::splat(z.tile)),
+                            &row.dev,
+                        );
+                        left = z.first;
                         let on = store::watches(&self.cfg.watch, &row.dev);
-                        let spot = Rect::from_center_size(pos2(cell.min.x + 37.0, cell.center().y), Vec2::splat(22.0));
+                        let spot = Rect::from_center_size(
+                            pos2(cell.min.x + 8.0 + z.tile + 11.0 + z.star / 2.0, cell.center().y),
+                            Vec2::splat(z.star + 8.0),
+                        );
                         let tip = if on { "Watched; click to stop" } else { "Watch this device" };
                         let hit = ui.interact(spot, ui.scope_id().with((row.dev.key(), "star")), Sense::CLICK);
                         hit.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Watch"));
-                        star(painter, spot.center(), 6.5, on, hit.hovered());
+                        star(painter, spot.center(), z.star, on, hit.hovered());
                         if hit.on_hover_text(tip).clicked() {
                             starred = Some(i);
                         }
@@ -607,22 +738,19 @@ impl App {
                         continue;
                     }
                     let color = match c.col {
-                        Col::Ip if row.dev.fresh => BLUE,
-                        _ if !row.dev.active => FAINT,
+                        Col::Ip if row.dev.fresh => pal::blue(),
+                        _ if !row.dev.active => pal::faint(),
                         Col::Ping => ping_color(&row.dev),
-                        Col::Reliability if row.dev.unstable() => DARK_AMBER,
-                        Col::Mac | Col::First | Col::Last | Col::Count | Col::Active => MUTED,
-                        _ => TEXT,
+                        Col::Reliability if row.dev.unstable() => pal::dark_amber(),
+                        Col::Mac | Col::First | Col::Last | Col::Count | Col::Active => pal::muted(),
+                        _ => pal::text(),
                     };
-                    let bold = semibold(FONT);
+                    let bold = semibold(z.font);
                     let font = if c.col == Col::Ip && row.dev.fresh { &bold } else { &font };
                     cell_text(painter, cell, left, &row.cells[c.col as usize], font, color);
                 }
                 if self.cfg.grid_lines {
-                    painter.hline(r.x_range(), r.max.y - 0.5, Stroke::new(1.0, LINE));
-                }
-                if cursor == Some(i) && focused {
-                    painter.rect_stroke(r.shrink(0.5), 4.0, Stroke::new(1.0, Color32::from_rgb(0xb4, 0xd3, 0xf2)), StrokeKind::Inside);
+                    painter.hline(r.x_range(), r.max.y - 0.5, Stroke::new(1.0, pal::line()));
                 }
                 if resp.clicked() {
                     clicked = Some((i, ui.input(|s| s.modifiers)));
@@ -645,7 +773,7 @@ impl App {
             }
             if scroll_to && let Some(i) = cursor {
                 let r = rect_of(i);
-                ui.scroll_to_rect(Rect::from_min_size(pos2(visible_rect.min.x, r.min.y), vec2(1.0, ROW)), None);
+                ui.scroll_to_rect(Rect::from_min_size(pos2(visible_rect.min.x, r.min.y), vec2(1.0, z.row)), None);
             }
         });
         if n == 0 {
@@ -660,7 +788,16 @@ impl App {
             } else {
                 "No devices found yet."
             };
-            ui.painter().text(pos2(full.center().x, full.min.y + 90.0), Align2::CENTER_CENTER, t, FontId::proportional(14.0), FAINT);
+            ui.painter().text(pos2(full.center().x, full.min.y + 90.0), Align2::CENTER_CENTER, t, FontId::proportional(14.0), pal::faint());
+        }
+        // Ctrl and the wheel.
+        let zoom = ui.input(|i| i.zoom_delta());
+        if zoom != 1.0 && ui.rect_contains_pointer(full) {
+            self.wheel += (zoom - 1.0) * 10.0;
+            if self.wheel.abs() >= 1.0 {
+                cmds.push(if self.wheel > 0.0 { Cmd::Bigger } else { Cmd::Smaller });
+                self.wheel = 0.0;
+            }
         }
         self.header(ui, head, &shown, out.state.clamped_offset().x, &font);
 
@@ -686,37 +823,37 @@ impl App {
     }
 
     fn header(&mut self, ui: &mut Ui, head: Rect, shown: &[usize], offset: f32, font: &FontId) {
+        let z = Sizes::of(&self.cfg);
         let painter = ui.painter_at(head);
-        painter.hline(head.x_range(), head.max.y - 0.5, Stroke::new(1.0, CARD_EDGE));
+        painter.hline(head.x_range(), head.max.y - 0.5, Stroke::new(1.0, pal::line()));
         let mut x = head.min.x - offset;
         let mut grips = Vec::new();
         let mut sort = None;
         for ci in shown {
             let c = &self.cfg.columns[*ci];
-            let r = Rect::from_min_size(pos2(x, head.min.y), vec2(c.width, HEAD));
-            x += c.width;
+            let r = Rect::from_min_size(pos2(x, head.min.y), vec2(c.width * z.wide, z.head));
+            x += c.width * z.wide;
             let resp = ui.interact(r.intersect(head), ui.scope_id().with(("head", c.col)), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, c.col.title()));
             if resp.hovered() {
-                painter.rect_filled(r.shrink(3.0), 4.0, Color32::from_rgb(0xee, 0xf0, 0xf3));
+                painter.rect_filled(r.shrink(3.0), 4.0, pal::row_hover());
             }
             if resp.clicked() {
                 sort = Some(c.col);
             }
             let on = self.cfg.sort == c.col;
-            let (f, color) = if on { (semibold(12.0), TEXT) } else { (FontId::proportional(12.0), MUTED) };
+            let (f, color) = if on { (semibold(z.font - 1.5), pal::text()) } else { (FontId::proportional(z.font - 1.5), pal::muted()) };
             cell_text(&painter, r, 7.0, c.col.title(), &f, color);
             if self.cfg.sort == c.col {
                 let p = pos2(r.center().x, r.min.y + 5.0);
                 let dy = if self.cfg.sort_desc { -2.0 } else { 2.0 };
-                painter.line(vec![p + vec2(-3.5, dy), p + vec2(0.0, -dy), p + vec2(3.5, dy)], Stroke::new(1.2, MUTED));
+                painter.line(vec![p + vec2(-3.5, dy), p + vec2(0.0, -dy), p + vec2(3.5, dy)], Stroke::new(1.2, pal::muted()));
             }
-            painter.vline(r.max.x - 0.5, r.shrink2(vec2(0.0, 10.0)).y_range(), Stroke::new(1.0, CARD_EDGE));
             grips.push((*ci, r.max.x));
         }
         let mut dirty = false;
         for (ci, gx) in grips {
-            let r = Rect::from_center_size(pos2(gx, head.center().y), vec2(8.0, HEAD)).intersect(head);
+            let r = Rect::from_center_size(pos2(gx, head.center().y), vec2(8.0, z.head)).intersect(head);
             if !r.is_positive() {
                 continue;
             }
@@ -725,7 +862,7 @@ impl App {
                 .on_hover_cursor(CursorIcon::ResizeHorizontal);
             if resp.dragged() {
                 let w = &mut self.cfg.columns[ci].width;
-                *w = (*w + resp.drag_delta().x).clamp(24.0, 1200.0);
+                *w = (*w + resp.drag_delta().x / z.wide).clamp(24.0, 1200.0);
             }
             if resp.double_clicked() {
                 self.fit(ui, ci, font);
@@ -749,15 +886,16 @@ impl App {
 
     /// Makes a column as wide as its longest text.
     fn fit(&mut self, ui: &Ui, ci: usize, font: &FontId) {
+        let z = Sizes::of(&self.cfg);
         let col = self.cfg.columns[ci].col;
         if col == Col::History {
             self.cfg.columns[ci].width = col.default_width();
             return;
         }
-        let measure = |t: &str| ui.painter().layout_no_wrap(t.to_owned(), font.clone(), TEXT).size().x;
+        let measure = |t: &str| ui.painter().layout_no_wrap(t.to_owned(), font.clone(), pal::text()).size().x;
         let first = self.cfg.columns.iter().position(|c| c.shown) == Some(ci);
         let widest = self.rows.iter().map(|r| measure(&r.cells[col as usize])).fold(measure(col.title()), f32::max);
-        self.cfg.columns[ci].width = (widest + if first { 62.0 } else { 20.0 }).clamp(24.0, 600.0);
+        self.cfg.columns[ci].width = ((widest + if first { z.first + 12.0 } else { 20.0 }) / z.wide).clamp(24.0, 600.0);
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
@@ -765,7 +903,7 @@ impl App {
         self.columns_dialog(ctx);
         if self.about {
             let mut open = true;
-            dialog("About").open(&mut open).show(ctx, |ui| {
+            dialog(ctx, "About").open(&mut open).show(ctx, |ui| {
                 ui.strong("NetScan");
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                 ui.add_space(6.0);
@@ -783,7 +921,7 @@ impl App {
     fn columns_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut cols) = self.columns.take() else { return };
         let (mut open, mut done, mut ok) = (true, false, false);
-        dialog("Choose Columns").open(&mut open).show(ctx, |ui| {
+        dialog(ctx, "Choose Columns").open(&mut open).show(ctx, |ui| {
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     for (i, c) in cols.iter_mut().enumerate() {
@@ -885,6 +1023,20 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(16));
             return;
         }
+        let system = ctx.system_theme();
+        if std::mem::take(&mut self.repaint_look) | (system != self.system) {
+            self.system = system;
+            use_look(ctx, &self.cfg, false);
+        }
+        win::tidy_frame();
+        if let Some(c) = self.edited.try_iter().last() {
+            self.cfg = c;
+            self.push();
+            self.s.order(Order::Changed);
+            self.reopen_settings();
+            self.note = "Settings read again from the file".to_owned();
+        }
+        self.mini_wishes(ctx);
         // With the tray icon on, minimizing means going to the tray.
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
         if minimized && self.cfg.tray && !self.hidden {
@@ -893,9 +1045,16 @@ impl eframe::App for App {
         self.hidden = minimized;
     }
 
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        // The pointer may happen to be where a picture is taken.
+        if self.shot.is_some() {
+            input.events.retain(|e| !matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. }));
+        }
+    }
+
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        // The panels cover all of it, with more or less colour.
-        if widgets::is_glass() { [0.0; 4] } else { PAGE.to_normalized_gamma_f32() }
+        // The backdrop covers all of it, with more or less colour.
+        [0.0; 4]
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -912,24 +1071,19 @@ impl eframe::App for App {
                 self.s.config().window = self.cfg.window;
             }
         }
+        let rect = ui.max_rect();
+        let [bar, side, main] = layout(rect, self.cfg.side_small);
+        let maximized = ctx.input(|i| i.viewport().maximized == Some(true));
+        widgets::backdrop(ui.painter(), rect, if maximized { 0.0 } else { CORNER });
+        title_bar(ui, bar);
         if self.settings.is_some() {
-            self.settings_page(ui, &mut cmds);
+            self.settings_page(ui, side, main, &mut cmds);
         } else {
-            let page = |x: i8, y: i8| egui::Frame::new().fill(page_fill()).inner_margin(egui::Margin::symmetric(x, y));
-            egui::Panel::top("commands")
-                .frame(page(12, 10))
-                .show_separator_line(false)
-                .show(ui, |ui| self.command_bar(ui, &mut cmds, &snap));
-            egui::Panel::bottom("status")
-                .frame(page(16, 2))
-                .exact_size(28.0)
-                .show_separator_line(false)
-                .show(ui, |ui| self.status(ui, &snap, &mut cmds));
-            egui::CentralPanel::default().frame(page(12, 0)).show(ui, |ui| {
-                let card = egui::Frame::new().fill(card_fill()).stroke(Stroke::new(1.0, CARD_EDGE)).corner_radius(8.0);
-                card.inner_margin(egui::Margin::same(2)).show(ui, |ui| self.table(ui, &mut cmds));
-            });
+            self.side(ui, side, &mut cmds, &snap);
+            self.content(ui, main, &mut cmds, &snap);
         }
+        widgets::resize_edges(&ctx, rect);
+        self.mini_window(ui);
         self.dialogs(&ctx);
         for c in cmds {
             self.run(&ctx, c);
@@ -939,6 +1093,54 @@ impl eframe::App for App {
         }
         self.take_picture(&ctx, snap.busy);
     }
+}
+
+/// The sizes of the list, by text size and compactness.
+#[derive(Clone, Copy)]
+struct Sizes {
+    font: f32,
+    row: f32,
+    head: f32,
+    tile: f32,
+    star: f32,
+    /// Where the text of the first column begins, after tile and star.
+    first: f32,
+    /// Columns are kept as they are at the usual text size.
+    wide: f32,
+}
+
+impl Sizes {
+    fn of(cfg: &Config) -> Self {
+        const USUAL_GAP: f32 = 28.5;
+        const COMPACT_GAP: f32 = 9.0;
+        let font = if cfg.compact { cfg.text_size - 1.0 } else { cfg.text_size };
+        let row = (font + if cfg.compact { COMPACT_GAP } else { USUAL_GAP }).round();
+        let tile = if cfg.compact { row - 4.0 } else { row * 2.0 / 3.0 }.round();
+        let star = font - 0.5;
+        Sizes { font, row, head: (font + 20.5).round().min(row.max(26.0)), tile, star, first: 8.0 + tile + star + 22.0, wide: font / FONT }
+    }
+}
+
+/// How round Windows 11 makes a window.
+const CORNER: f32 = 8.0;
+
+/// Where the title bar, the side list and the rest lie.
+fn layout(all: Rect, small: bool) -> [Rect; 3] {
+    const BAR: f32 = 44.0;
+    const SIDE: f32 = 216.0;
+    const SMALL: f32 = 64.0;
+    let (top, split) = (all.min.y + BAR, all.min.x + if small { SMALL } else { SIDE });
+    [
+        Rect::from_min_max(all.min, pos2(all.max.x, top)),
+        Rect::from_min_max(pos2(all.min.x + 12.0, top), pos2(split - 8.0, all.max.y - 12.0)),
+        Rect::from_min_max(pos2(split + 4.0, top), all.max - vec2(12.0, 12.0)),
+    ]
+}
+
+fn title_bar(ui: &mut Ui, bar: Rect) {
+    widgets::caption_buttons(ui, bar.shrink(4.0));
+    widgets::logo(ui.painter(), Rect::from_center_size(pos2(bar.min.x + 27.0, bar.center().y), Vec2::splat(22.0)));
+    ui.painter().text(pos2(bar.min.x + 47.0, bar.center().y), Align2::LEFT_CENTER, "NetScan", semibold(14.5), pal::text());
 }
 
 fn update_note(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
@@ -953,8 +1155,8 @@ fn update_note(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         }
         Status::Available(v) => {
             ui.separator();
-            if ui.link(format!("{v} is available")).clicked() {
-                win::open(&update::releases_page());
+            if ui.link(format!("{v} is available - get it")).clicked() {
+                cmds.push(Cmd::DownloadUpdate);
             }
             return;
         }
@@ -971,8 +1173,8 @@ fn update_note(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
     ui.label(text);
 }
 
-fn dialog(title: &str) -> egui::Window<'_> {
-    egui::Window::new(title).collapsible(false).resizable(false).pivot(Align2::CENTER_CENTER).default_pos(pos2(590.0, 300.0))
+fn dialog<'a>(ctx: &egui::Context, title: &'a str) -> egui::Window<'a> {
+    egui::Window::new(title).collapsible(false).resizable(false).pivot(Align2::CENTER_CENTER).default_pos(ctx.content_rect().center())
 }
 
 fn row_menu(ui: &mut Ui, active: bool, mac_on: bool, ip_on: bool, cmds: &mut Vec<Cmd>) {
@@ -1015,11 +1217,12 @@ fn cell_text(p: &Painter, cell: Rect, left: f32, text: &str, font: &FontId, colo
 /// One bar per scan, the newest on the right.
 fn history_strip(p: &Painter, cell: Rect, d: &Device) {
     let clip = p.with_clip_rect(cell.intersect(p.clip_rect()));
-    let right = cell.min.x + 7.0 + store::HISTORY as f32 * 4.0;
+    let step = (cell.width() - 18.0) / store::HISTORY as f32;
+    let (right, half) = (cell.max.x - 11.0, (cell.height() / 6.0).clamp(5.0, 10.0));
     for (k, s) in d.history.iter().rev().enumerate() {
-        let x = right - 4.0 * (k + 1) as f32;
-        let (top, color) = if *s == Sample::Miss { (cell.center().y + 1.0, RED) } else { (cell.center().y - 6.0, GREEN) };
-        clip.rect_filled(Rect::from_min_max(pos2(x, top), pos2(x + 3.0, cell.center().y + 6.0)), 0.0, color);
+        let x = right - step * (k + 1) as f32;
+        let (top, color) = if *s == Sample::Miss { (cell.center().y + 2.0, pal::red()) } else { (cell.center().y - half, pal::green()) };
+        clip.rect_filled(Rect::from_min_max(pos2(x, top), pos2(x + step * 0.75, cell.center().y + half)), 1.5, color);
     }
 }
 
@@ -1027,9 +1230,9 @@ fn history_strip(p: &Painter, cell: Rect, d: &Device) {
 fn ping_color(d: &Device) -> Color32 {
     let v = d.pings();
     match v.get(v.len() / 2) {
-        Some(ms) if *ms >= 200 => RED,
-        Some(ms) if *ms >= 80 => DARK_AMBER,
-        _ => TEXT,
+        Some(ms) if *ms >= 200 => pal::red(),
+        Some(ms) if *ms >= 80 => pal::dark_amber(),
+        _ => pal::text(),
     }
 }
 
@@ -1046,80 +1249,6 @@ fn connection_text(d: &Device) -> String {
     t
 }
 
-fn status_light(p: &Painter, c: Pos2, d: &Device) {
-    let col = if !d.active {
-        RED
-    } else if d.unstable() {
-        AMBER
-    } else {
-        GREEN
-    };
-    p.circle_filled(c, 4.5, col);
-    if d.is_self || d.is_router {
-        p.circle_stroke(c, 7.2, Stroke::new(1.2, BLUE));
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Icon {
-    Save,
-    Copy,
-    Report,
-    Gear,
-    More,
-}
-
-fn icon_button(ui: &mut Ui, on: bool, icon: Icon, tip: &str) -> Response {
-    let (r, resp) = ui.allocate_exact_size(Vec2::splat(32.0), if on { Sense::click() } else { Sense::hover() });
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, tip));
-    let p = ui.painter();
-    let back = if on && resp.is_pointer_button_down_on() {
-        Color32::from_rgb(0xdd, 0xdf, 0xe3)
-    } else if on && (resp.hovered() || resp.has_focus()) {
-        Color32::from_rgb(0xe7, 0xe9, 0xec)
-    } else {
-        Color32::TRANSPARENT
-    };
-    p.rect_filled(r, 6.0, back);
-    let c = r.center();
-    let ink = if on { Color32::from_rgb(0x3b, 0x42, 0x4c) } else { Color32::from_rgb(0xb9, 0xbe, 0xc6) };
-    let line = Stroke::new(1.4, ink);
-    let boxed = |a: Vec2, b: Vec2| p.rect_stroke(Rect::from_min_max(c + a, c + b), 2.0, line, StrokeKind::Middle);
-    match icon {
-        Icon::Save => {
-            p.line_segment([c + vec2(0.0, -7.0), c + vec2(0.0, 2.5)], line);
-            p.line(vec![c + vec2(-3.8, -1.0), c + vec2(0.0, 2.8), c + vec2(3.8, -1.0)], line);
-            p.line(vec![c + vec2(-7.0, 3.0), c + vec2(-7.0, 6.5), c + vec2(7.0, 6.5), c + vec2(7.0, 3.0)], line);
-        }
-        Icon::Copy => {
-            let behind = [(-2.5, 3.5), (-6.0, 3.5), (-6.0, -7.0), (3.0, -7.0), (3.0, -3.5)];
-            p.line(behind.map(|(x, y)| c + vec2(x, y)).to_vec(), line);
-            boxed(vec2(-2.5, -3.5), vec2(6.5, 7.0));
-        }
-        Icon::Report => {
-            boxed(vec2(-6.0, -7.0), vec2(6.0, 7.0));
-            for (y, w) in [(-3.0, 6.0), (0.5, 6.0), (4.0, 3.5)] {
-                p.line_segment([c + vec2(-3.0, y), c + vec2(-3.0 + w, y)], line);
-            }
-        }
-        Icon::Gear => {
-            for k in 0..8 {
-                let a = k as f32 * std::f32::consts::TAU / 8.0;
-                let d = vec2(a.cos(), a.sin());
-                p.line_segment([c + d * 5.2, c + d * 7.4], Stroke::new(2.2, ink));
-            }
-            p.circle_stroke(c, 5.0, line);
-            p.circle_stroke(c, 2.0, line);
-        }
-        Icon::More => {
-            for x in [-5.0, 0.0, 5.0] {
-                p.circle_filled(c + vec2(x, 0.0), 1.6, ink);
-            }
-        }
-    }
-    resp.on_hover_text(tip)
-}
-
 fn write_png(file: &std::path::Path, img: &egui::ColorImage) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(d) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d)?;
@@ -1131,4 +1260,27 @@ fn write_png(file: &std::path::Path, img: &egui::ColorImage) -> Result<(), Box<d
     let data: Vec<u8> = img.pixels().iter().flat_map(|p| [p.r(), p.g(), p.b()]).collect();
     enc.write_header()?.write_image_data(&data)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_compact_list_shows_far_more_rows() {
+        let usual = Sizes::of(&Config::default());
+        let compact = Sizes::of(&Config { compact: true, ..Config::default() });
+        assert!(compact.row * 1.8 < usual.row);
+        assert_eq!(usual.wide, 1.0);
+    }
+
+    #[test]
+    fn rows_and_columns_grow_with_the_text() {
+        for compact in [false, true] {
+            let at = |text_size| Sizes::of(&Config { compact, text_size, ..Config::default() });
+            let (small, large) = (at(*store::TEXT_SIZES.start()), at(*store::TEXT_SIZES.end()));
+            assert!(small.row < large.row && small.wide < large.wide);
+            assert!(small.row > small.font && small.tile < small.row && large.tile < large.row);
+        }
+    }
 }

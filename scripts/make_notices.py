@@ -1,12 +1,13 @@
 """Writes THIRD-PARTY-NOTICES.txt: the licences of everything the Windows build contains.
-usage (in app/): python tools/make_notices.py ../THIRD-PARTY-NOTICES.txt"""
+usage: python scripts/make_notices.py THIRD-PARTY-NOTICES.txt"""
 import json, pathlib, re, subprocess, sys
 
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 TARGET = "x86_64-pc-windows-msvc"
 
 
 def cargo(*args):
-    return subprocess.run(["cargo", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    return subprocess.run(["cargo", *args], cwd=ROOT / "app", check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
 used = set()
@@ -27,7 +28,7 @@ for p in packages:
     if not found:
         missing.append(p)
 
-MIT = pathlib.Path(__file__).resolve().parents[2].joinpath("LICENSE").read_text("utf-8").split("\n\n", 2)[2].strip()
+MIT = ROOT.joinpath("LICENSE").read_text("utf-8").split("\n\n", 2)[2].strip()
 out = [
     "NetScan contains the software listed here, under the licences below.",
     "It also contains parts of the Rust standard library (MIT OR Apache-2.0, The Rust Project Developers)",

@@ -1,4 +1,4 @@
-//! The command bar, the filter chips and the status bar of the main view.
+//! The side list, the command bar and the status bar of the main view.
 
 use super::widgets::*;
 use super::*;
@@ -37,63 +37,104 @@ impl Show {
 }
 
 impl App {
-    pub(super) fn command_bar(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>, snap: &Snap) {
-        let any = !self.selected.is_empty();
-        let rows = !self.rows.is_empty();
-        ui.horizontal(|ui| {
-            ui.set_height(34.0);
-            if scan_button(ui, snap) {
-                cmds.push(if snap.scanning { Cmd::Stop } else { Cmd::Start });
+    pub(super) fn side(&mut self, ui: &mut Ui, r: Rect, cmds: &mut Vec<Cmd>, snap: &Snap) {
+        const FOOT: f32 = 128.0;
+        let list = Rect::from_min_max(r.min, pos2(r.max.x, r.max.y - FOOT));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if side_head(ui, "Devices") {
+                cmds.push(Cmd::Side);
             }
-            ui.add_space(4.0);
-            self.search(ui);
-            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let more = icon_button(ui, true, Icon::More, "More");
-                egui::Popup::menu(&more).show(|ui| self.more_menu(ui, cmds, snap.scanning));
-                let mut tool = |ui: &mut Ui, on: bool, icon: Icon, tip: &str, c: Cmd| {
-                    if icon_button(ui, on, icon, tip).clicked() {
-                        cmds.push(c);
-                    }
-                };
-                tool(ui, true, Icon::Gear, "Settings (F9)", Cmd::Options);
-                ui.add_space(6.0);
-                tool(ui, rows, Icon::Report, "Report of the list", Cmd::Report);
-                tool(ui, any, Icon::Save, "Save selected (Ctrl+S)", Cmd::Save);
-                tool(ui, any, Icon::Copy, "Copy selected (Ctrl+C)", Cmd::Copy);
-            });
+            self.filters(ui, cmds);
         });
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            for (i, (show, name)) in Show::EVERY.into_iter().enumerate() {
-                let dot = [None, Some(GREEN), Some(AMBER), Some(RED), Some(BLUE), Some(BLUE)][i];
-                if chip(ui, name, self.counts[i], dot, show == Show::Watched, self.show == show) {
-                    self.show = show;
-                    self.built = None;
-                }
+        let foot = Rect::from_min_max(pos2(r.min.x, list.max.y), r.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if nav(ui, ic::MINI, "Mini monitor", Tail::Beta, self.cfg.mini, None) {
+                cmds.push(Cmd::Mini);
             }
-            if self.show == Show::New && self.counts[Show::New as usize] > 0 && ui.button("Mark all as seen").clicked() {
-                cmds.push(Cmd::AllSeen);
+            let waiting = matches!(update::status(), Status::Available(_) | Status::Ready(..));
+            if nav(ui, ic::SETTINGS, "Settings", if waiting { Tail::Dot } else { Tail::Nothing }, false, None) {
+                cmds.push(Cmd::Options);
             }
+            ui.add_space(8.0);
+            network(ui, &snap.network);
         });
     }
 
-    fn search(&mut self, ui: &mut Ui) {
-        let width = (ui.available_width() - 210.0).clamp(80.0, 340.0);
-        let edit = TextEdit::singleline(&mut self.find)
-            .desired_width(width - 40.0)
-            .hint_text("Search name, address, maker...")
-            .margin(egui::Margin { left: 30, right: 8, top: 7, bottom: 7 });
-        let r = ui.add(edit);
-        if std::mem::take(&mut self.find_focus) {
-            r.request_focus();
+    fn filters(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
+        for (i, (show, name)) in Show::EVERY.into_iter().enumerate() {
+            let (glyph, tint) = match show {
+                Show::All => (ic::ALL, None),
+                Show::Online => (ic::ONLINE, Some(pal::green())),
+                Show::Unstable => (ic::WARN, Some(pal::amber())),
+                Show::Offline => (ic::OFFLINE, Some(pal::red())),
+                Show::Watched => (ic::STAR_ON, Some(pal::gold())),
+                Show::New => (ic::NEW, Some(pal::blue())),
+            };
+            if nav(ui, glyph, name, Tail::Count(self.counts[i]), self.show == show, tint) {
+                self.show = show;
+                self.built = None;
+            }
         }
-        if r.changed() {
-            self.built = None;
+        if self.show == Show::New && self.counts[Show::New as usize] > 0 {
+            ui.add_space(6.0);
+            if nav(ui, ic::SEEN, "Mark all as seen", Tail::Nothing, false, None) {
+                cmds.push(Cmd::AllSeen);
+            }
         }
-        let c = pos2(r.rect.min.x + 16.0, r.rect.center().y);
-        ui.painter().circle_stroke(c + vec2(-1.0, -1.0), 4.2, Stroke::new(1.4, MUTED));
-        ui.painter().line_segment([c + vec2(2.2, 2.2), c + vec2(5.2, 5.2)], Stroke::new(1.4, MUTED));
+    }
+
+    pub(super) fn content(&mut self, ui: &mut Ui, r: Rect, cmds: &mut Vec<Cmd>, snap: &Snap) {
+        let status = if self.cfg.compact { 26.0 } else { 34.0 };
+        panel(ui.painter(), r);
+        let head = Rect::from_min_size(r.min + vec2(12.0, 12.0), vec2(r.width() - 24.0, 36.0));
+        let foot = Rect::from_min_max(pos2(r.min.x + 16.0, r.max.y - status), pos2(r.max.x - 16.0, r.max.y));
+        let list =
+            Rect::from_min_max(pos2(r.min.x + 8.0, head.max.y + if self.cfg.compact { 2.0 } else { 8.0 }), pos2(r.max.x - 8.0, foot.min.y));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(head), |ui| self.command_bar(ui, cmds, snap));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| self.table(ui, cmds));
+        ui.painter().hline(r.x_range(), foot.min.y, Stroke::new(1.0, pal::line()));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| self.status(ui, snap, cmds));
+    }
+
+    fn command_bar(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>, snap: &Snap) {
+        let any = !self.selected.is_empty();
+        let rows = !self.rows.is_empty();
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let (glyph, text, tip) =
+                if snap.scanning { (ic::STOP, "Stop", "Stop scanning (F8)") } else { (ic::PLAY, "Scan", "Scan now (F5)") };
+            let filled = snap.scanning.then(|| snap.done as f32 / snap.total.max(1) as f32);
+            if primary(ui, glyph, text, filled).on_hover_text(tip).clicked() {
+                cmds.push(if snap.scanning { Cmd::Stop } else { Cmd::Start });
+            }
+            ui.add_space(4.0);
+            let more = icon_button(ui, true, ic::MORE, "More");
+            egui::Popup::menu(&more).show(|ui| self.more_menu(ui, cmds, snap.scanning));
+            let tip = if self.cfg.compact { "Roomy list (Ctrl+L)" } else { "Compact list (Ctrl+L)" };
+            let rows_glyph = if self.cfg.compact { ic::ROOMY } else { ic::COMPACT };
+            if icon_button(ui, true, rows_glyph, tip).clicked() {
+                cmds.push(Cmd::Compact);
+            }
+            for (on, glyph, tip, c) in [
+                (rows, ic::REPORT, "Report of the list", Cmd::Report),
+                (any, ic::SAVE, "Save selected (Ctrl+S)", Cmd::Save),
+                (any, ic::COPY, "Copy selected (Ctrl+C)", Cmd::Copy),
+            ] {
+                if icon_button(ui, on, glyph, tip).clicked() {
+                    cmds.push(c);
+                }
+            }
+            ui.add_space(4.0);
+            let id = egui::Id::unique("search");
+            if std::mem::take(&mut self.find_focus) {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            if search_field(ui, &mut self.find, "Search name, address, maker...", id).changed() {
+                self.built = None;
+            }
+        });
     }
 
     fn more_menu(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>, scanning: bool) {
@@ -110,6 +151,7 @@ impl App {
         item(ui, scanning, "Stop scanning", "F8", Cmd::Stop);
         ui.separator();
         item(ui, any, "Device details", "Enter", Cmd::Properties);
+        item(ui, any, "Watch or stop watching", "Ctrl+T", Cmd::Star);
         item(ui, any, "Copy selected", "Ctrl+C", Cmd::Copy);
         item(ui, rows, "Select all", "Ctrl+A", Cmd::SelectAll);
         item(ui, any, "Deselect all", "Ctrl+D", Cmd::SelectNone);
@@ -122,8 +164,14 @@ impl App {
         item(ui, any, "Report of selected", "", Cmd::ReportSelected);
         ui.separator();
         item(ui, true, "Choose columns...", "", Cmd::Columns);
-        item(ui, rows, "Fit columns", "Ctrl+Plus", Cmd::AutoSize);
+        item(ui, rows, "Fit columns", "Ctrl+E", Cmd::AutoSize);
+        item(ui, true, if self.cfg.compact { "Roomy list" } else { "Compact list" }, "Ctrl+L", Cmd::Compact);
+        item(ui, true, "Larger text", "Ctrl+Plus", Cmd::Bigger);
+        item(ui, true, "Smaller text", "Ctrl+Minus", Cmd::Smaller);
+        item(ui, true, "Usual text size", "Ctrl+0", Cmd::UsualSize);
         ui.separator();
+        item(ui, true, "Small or wide side list", "Ctrl+B", Cmd::Side);
+        item(ui, true, "Mini monitor", "Ctrl+M", Cmd::Mini);
         item(ui, true, "Watch list", "", Cmd::Watch);
         item(ui, true, "Settings", "F9", Cmd::Options);
         item(ui, true, "Check for updates", "", Cmd::CheckUpdate);
@@ -134,7 +182,8 @@ impl App {
 
     pub(super) fn status(&self, ui: &mut Ui, snap: &Snap, cmds: &mut Vec<Cmd>) {
         ui.horizontal_centered(|ui| {
-            ui.style_mut().visuals.override_text_color = Some(MUTED);
+            ui.style_mut().visuals.override_text_color = Some(pal::faint());
+            ui.style_mut().override_font_id = Some(FontId::proportional(12.5));
             let mut t = format!("{} shown", self.rows.len());
             if !self.selected.is_empty() {
                 t += &format!(", {} selected", self.selected.len());
@@ -146,10 +195,8 @@ impl App {
             }
             update_note(ui, cmds);
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                ui.label(&snap.network);
-                ui.separator();
                 if !snap.error.is_empty() {
-                    ui.colored_label(RED, &snap.error);
+                    ui.colored_label(pal::red(), &snap.error);
                     return;
                 }
                 let mut t = match (snap.scanning, snap.last_ms) {
@@ -166,62 +213,19 @@ impl App {
     }
 }
 
-/// The main button; while scanning it stops, and fills up.
-fn scan_button(ui: &mut Ui, snap: &Snap) -> bool {
-    let (r, resp) = ui.allocate_exact_size(vec2(104.0, 32.0), Sense::click());
-    let text = if snap.scanning { "Stop" } else { "Scan" };
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
-    let p = ui.painter();
-    let dark = Color32::from_rgb(0x17, 0x58, 0x9e);
-    p.rect_filled(r, 6.0, if resp.is_pointer_button_down_on() || snap.scanning { dark } else { BLUE });
-    if snap.scanning {
-        let f = snap.done as f32 / snap.total.max(1) as f32;
-        let clip = Rect::from_min_size(r.min, vec2(r.width() * f, r.height()));
-        p.with_clip_rect(clip.intersect(p.clip_rect())).rect_filled(r, 6.0, BLUE);
-    } else if resp.hovered() {
-        p.rect_filled(r, 6.0, Color32::from_white_alpha(22));
+/// Which network is scanned, below the side list.
+fn network(ui: &mut Ui, name_and_address: &str) {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let (name, address) = name_and_address.split_once("  ").unwrap_or(("No network", ""));
+    if r.width() < ICONS_ONLY {
+        icon_at(ui.painter(), r.center(), ic::NETWORK, 15.0, pal::faint());
+        resp.on_hover_text(name_and_address);
+        return;
     }
-    if resp.has_focus() {
-        p.rect_stroke(r.expand(2.0), 8.0, Stroke::new(1.5, BLUE), StrokeKind::Inside);
-    }
-    let c = pos2(r.min.x + 28.0, r.center().y);
-    if snap.scanning {
-        p.rect_filled(Rect::from_center_size(c, Vec2::splat(10.0)), 1.5, Color32::WHITE);
-    } else {
-        let pts = vec![c + vec2(-4.0, -6.0), c + vec2(6.0, 0.0), c + vec2(-4.0, 6.0)];
-        p.add(egui::Shape::convex_polygon(pts, Color32::WHITE, Stroke::NONE));
-    }
-    p.text(pos2(r.min.x + 44.0, r.center().y), Align2::LEFT_CENTER, text, semibold(13.0), Color32::WHITE);
-    resp.on_hover_text(if snap.scanning { "Stop scanning (F8)" } else { "Scan now (F5)" }).clicked()
-}
-
-fn chip(ui: &mut Ui, name: &str, count: usize, dot: Option<Color32>, starred: bool, on: bool) -> bool {
-    let font = FontId::proportional(12.5);
-    let text = ui.painter().layout_no_wrap(format!("{name}  {count}"), font, if on { BLUE } else { TEXT });
-    let lead = if dot.is_some() { 26.0 } else { 14.0 };
-    let (r, resp) = ui.allocate_exact_size(vec2(lead + text.size().x + 14.0, 28.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
-    let (fill, edge) = match (on, resp.hovered()) {
-        (true, _) => (Color32::from_rgb(0xe3, 0xef, 0xfb), BLUE),
-        (_, true) => (Color32::WHITE, FAINT),
-        _ => (card_fill(), CARD_EDGE),
-    };
-    let p = ui.painter();
-    p.rect_filled(r, 14.0, fill);
-    p.rect_stroke(r, 14.0, Stroke::new(1.0, edge), StrokeKind::Inside);
-    if resp.has_focus() {
-        p.rect_stroke(r.expand(2.0), 16.0, Stroke::new(1.5, BLUE), StrokeKind::Inside);
-    }
-    if let Some(c) = dot {
-        let at = pos2(r.min.x + 16.0, r.center().y);
-        if starred {
-            star(p, at, 5.5, true, false);
-        } else {
-            p.circle_filled(at, 4.0, c);
-        }
-    }
-    p.galley(pos2(r.min.x + lead, r.center().y - text.size().y / 2.0), text, TEXT);
-    resp.clicked()
+    let (p, x, width) = (ui.painter(), r.min.x + 40.0, r.width() - 44.0);
+    icon_at(p, pos2(r.min.x + 22.0, r.center().y), ic::NETWORK, 15.0, pal::faint());
+    one_line(p, pos2(x, r.center().y - 8.0), name, semibold(12.0), pal::muted(), width);
+    one_line(p, pos2(x, r.center().y + 8.0), address, FontId::proportional(11.5), pal::faint(), width);
 }
 
 #[cfg(test)]

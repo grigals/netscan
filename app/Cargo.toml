@@ -1,12 +1,24 @@
 [package]
 name = "netscan"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Fast network device watcher for Windows"
 repository = "https://github.com/grigals/netscan"
 license = "MIT"
 publish = false
+
+[features]
+default = ["self-update"]
+# Looks for new releases and installs them.
+self-update = ["dep:ureq"]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+unwrap_used = "warn"
 
 [dependencies]
 eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "accesskit", "clipboard"] }
@@ -15,16 +27,19 @@ raw-window-handle = "0.6.2"
 rfd = { version = "0.18.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-ureq = { version = "3", default-features = false, features = ["native-tls"] }
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_Debug", "Win32_Globalization", "Win32_System_Time", "Win32_System_Console", "Win32_System_IO", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm"] }
+ureq = { version = "3", default-features = false, features = ["native-tls"], optional = true }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_Debug", "Win32_Globalization", "Win32_System_Time", "Win32_System_Console", "Win32_System_IO", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Security_Cryptography", "Win32_UI_Controls"] }
 
 # Speed first, also for a plain `cargo build`.
 [profile.dev]
 opt-level = 3
 debug = false
+overflow-checks = true
+debug-assertions = true
 
 [profile.release]
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+panic = "abort"
 strip = true

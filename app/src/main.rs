@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
 
+mod bench;
+mod crash;
 mod engine;
 mod export;
 mod net;
@@ -13,6 +15,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 fn main() -> eframe::Result {
+    win::safe_libraries();
+    crash::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
 
@@ -24,16 +28,25 @@ fn main() -> eframe::Result {
         }
     }
 
+    if args.iter().any(|a| a == "--bench") {
+        bench::run(args.iter().any(|a| a == "scan"));
+        return Ok(());
+    }
+
     let shot = value("--screenshot").map(PathBuf::from);
-    let open = value("--open");
+    let open = value("--dialog").or_else(|| value("--open"));
+    let typed = value("--type");
     // Made-up devices, only for pictures.
     let demo = shot.is_some() && args.iter().any(|a| a == "--demo");
-    let config = if demo { store::Config::default() } else { store::load_config() };
+    let theme = if args.iter().any(|a| a == "--dark") { store::Theme::Dark } else { store::Theme::Light };
+    let compact = args.iter().any(|a| a == "--compact");
+    let config = if demo { store::Config { theme, compact, ..Default::default() } } else { store::load_config() };
     let mut viewport = ViewportBuilder::default()
         .with_title("NetScan")
-        .with_transparent(true) // for the glass option
+        .with_decorations(false)
+        .with_transparent(true)
         .with_inner_size(config.window)
-        .with_min_inner_size([420.0, 240.0])
+        .with_min_inner_size([760.0, 420.0])
         .with_icon(egui::IconData { rgba: win::icon_rgba(64), width: 64, height: 64 });
     if shot.is_some() {
         viewport = viewport.with_active(false);
@@ -43,9 +56,9 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions { viewport, persist_window: false, ..Default::default() };
     // The scan starts before the window does: the list is filling by the time it opens.
-    let shared = if demo { engine::start_demo() } else { engine::start(config, shot.is_none(), true) };
+    let shared = if demo { engine::start_demo_with(config) } else { engine::start(config, shot.is_none(), true) };
     let keep = shared.clone();
-    let result = eframe::run_native("NetScan", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, shared, shot, open)))));
+    let result = eframe::run_native("NetScan", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, shared, shot, open, typed)))));
     win::tray_remove();
     keep.save();
     update::apply_on_exit();
