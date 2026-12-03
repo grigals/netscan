@@ -11,15 +11,17 @@ pub enum Show {
     Unstable,
     Offline,
     Watched,
+    New,
 }
 
 impl Show {
-    pub const EVERY: [(Show, &str); 5] = [
+    pub const EVERY: [(Show, &str); 6] = [
         (Show::All, "All"),
         (Show::Online, "Online"),
         (Show::Unstable, "Unstable"),
         (Show::Offline, "Offline"),
         (Show::Watched, "Watched"),
+        (Show::New, "New"),
     ];
 
     pub fn takes(self, d: &Device, watch: &[String]) -> bool {
@@ -29,6 +31,7 @@ impl Show {
             Show::Unstable => d.unstable(),
             Show::Offline => !d.active,
             Show::Watched => store::watches(watch, d),
+            Show::New => d.fresh,
         }
     }
 }
@@ -61,13 +64,16 @@ impl App {
             });
         });
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (i, (show, name)) in Show::EVERY.into_iter().enumerate() {
-                let dot = [None, Some(GREEN), Some(AMBER), Some(RED), Some(BLUE)][i];
+                let dot = [None, Some(GREEN), Some(AMBER), Some(RED), Some(BLUE), Some(BLUE)][i];
                 if chip(ui, name, self.counts[i], dot, show == Show::Watched, self.show == show) {
                     self.show = show;
                     self.built = None;
                 }
+            }
+            if self.show == Show::New && self.counts[Show::New as usize] > 0 && ui.button("Mark all as seen").clicked() {
+                cmds.push(Cmd::AllSeen);
             }
         });
     }
@@ -108,6 +114,7 @@ impl App {
         item(ui, rows, "Select all", "Ctrl+A", Cmd::SelectAll);
         item(ui, any, "Deselect all", "Ctrl+D", Cmd::SelectNone);
         item(ui, any, "Forget disconnected", "", Cmd::Forget);
+        item(ui, self.counts[Show::New as usize] > 0, "Mark new devices as seen", "", Cmd::AllSeen);
         ui.separator();
         item(ui, any, "Save selected...", "Ctrl+S", Cmd::Save);
         item(ui, rows, "Save list...", "", Cmd::SaveAll);
@@ -227,6 +234,6 @@ mod tests {
         let cfg = s.config().clone();
         let list = visible(&s.state(), &cfg);
         let count = |show: Show| list.iter().filter(|d| show.takes(d, &cfg.watch)).count();
-        assert_eq!(Show::EVERY.map(|(show, _)| count(show)), [11, 10, 2, 1, 2]);
+        assert_eq!(Show::EVERY.map(|(show, _)| count(show)), [11, 10, 2, 1, 2, 1]);
     }
 }

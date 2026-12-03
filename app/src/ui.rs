@@ -71,6 +71,7 @@ enum Cmd {
     Watch,
     WatchMac,
     WatchIp,
+    AllSeen,
     Exit,
 }
 
@@ -98,7 +99,7 @@ pub struct App {
     column_pick: usize,
     show: Show,
     /// How many devices each filter has.
-    counts: [usize; 5],
+    counts: [usize; 6],
     find_focus: bool,
     find: String,
     note: String,
@@ -216,7 +217,7 @@ impl App {
             columns: None,
             column_pick: 0,
             show: Show::All,
-            counts: [0; 5],
+            counts: [0; 6],
             find_focus: false,
             find: String::new(),
             note: String::new(),
@@ -343,8 +344,9 @@ impl App {
                 let cur = self.index(self.cursor).filter(|i| self.selected.contains(&self.rows[*i].dev.key()));
                 let i = cur.or_else(|| self.rows.iter().position(|r| self.selected.contains(&r.dev.key())));
                 if let Some(i) = i {
-                    let d = &self.rows[i].dev;
-                    self.properties = Some(Properties::new(d, &self.s, ctx));
+                    let d = self.rows[i].dev.clone();
+                    self.mark_seen(|o| o.key() == d.key());
+                    self.properties = Some(Properties::new(&d, &self.s, ctx));
                 }
             }
             Cmd::Browser => {
@@ -378,12 +380,26 @@ impl App {
                 }
                 self.push();
             }
+            Cmd::AllSeen => self.mark_seen(|_| true),
             Cmd::CheckUpdate => update::check_now(ctx.clone()),
             Cmd::InstallUpdate => {
                 update::relaunch();
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             Cmd::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
+        }
+    }
+
+    /// These devices are no longer new.
+    fn mark_seen(&self, which: impl Fn(&Device) -> bool) {
+        let mut any = false;
+        for d in self.s.state().devices.iter_mut().filter(|d| d.fresh && which(d)) {
+            d.fresh = false;
+            any = true;
+        }
+        if any {
+            self.s.changed();
+            self.s.save();
         }
     }
 
@@ -591,13 +607,16 @@ impl App {
                         continue;
                     }
                     let color = match c.col {
+                        Col::Ip if row.dev.fresh => BLUE,
                         _ if !row.dev.active => FAINT,
                         Col::Ping => ping_color(&row.dev),
                         Col::Reliability if row.dev.unstable() => DARK_AMBER,
                         Col::Mac | Col::First | Col::Last | Col::Count | Col::Active => MUTED,
                         _ => TEXT,
                     };
-                    cell_text(painter, cell, left, &row.cells[c.col as usize], &font, color);
+                    let bold = semibold(FONT);
+                    let font = if c.col == Col::Ip && row.dev.fresh { &bold } else { &font };
+                    cell_text(painter, cell, left, &row.cells[c.col as usize], font, color);
                 }
                 if self.cfg.grid_lines {
                     painter.hline(r.x_range(), r.max.y - 0.5, Stroke::new(1.0, LINE));
@@ -632,6 +651,8 @@ impl App {
         if n == 0 {
             let t = if self.show == Show::Watched && self.cfg.watch.is_empty() {
                 "Nothing is watched yet. Click the star next to a device."
+            } else if self.show == Show::New && self.find.trim().is_empty() {
+                "No new devices. One that was never seen before shows up here until you open it."
             } else if self.show != Show::All || !self.find.trim().is_empty() {
                 "Nothing matches."
             } else if self.s.state().scanning {

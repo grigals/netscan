@@ -154,6 +154,7 @@ pub fn start_demo() -> Arc<Shared> {
             active: !gone,
             seen: 1,
             asked: 1,
+            fresh: host == 31,
             is_self: host == 10,
             is_router: host == 1,
             rtt: None,
@@ -267,6 +268,10 @@ pub fn scan(s: &Arc<Shared>) {
     let (n, targets, known, adapter) = {
         let mut st = s.state();
         st.adapter = adapter.clone();
+        if st.range != (lo, hi) {
+            // On another network everything is unknown at first; that is not news.
+            st.baseline = st.devices.iter().any(|d| (lo..=hi).contains(&d.ip));
+        }
         st.range = (lo, hi);
         st.error = error;
         let Some(adapter) = adapter.filter(|_| st.error.is_empty()) else {
@@ -391,6 +396,7 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
                     active: true,
                     seen: 0,
                     asked: 0,
+                    fresh: false,
                     is_self: false,
                     is_router: false,
                     rtt: None,
@@ -398,7 +404,8 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
                     history: Vec::new(),
                 });
                 let i = st.devices.len() - 1;
-                if st.baseline && !moved {
+                if st.baseline && !moved && mac != adapter.mac {
+                    st.devices[i].fresh = true;
                     new = Some(i);
                 }
                 i
@@ -487,6 +494,7 @@ fn merge_moved(list: &mut Vec<Device>, n: u64) {
         let old = list.remove(i);
         let d = &mut list[if t > i { t - 1 } else { t }];
         d.first = d.first.min(old.first);
+        d.fresh |= old.fresh;
         d.count = d.count.saturating_add(old.count);
         if d.history.is_empty() {
             d.history = old.history;
@@ -544,6 +552,7 @@ mod tests {
             active: true,
             seen,
             asked: 1,
+            fresh: false,
             is_self: false,
             is_router: false,
             rtt: None,
@@ -558,6 +567,14 @@ mod tests {
         merge_moved(&mut v, 2);
         assert_eq!(v.len(), 1);
         assert_eq!((v[0].ip, v[0].count, v[0].user.as_str(), v[0].first), (2, 6, "Tablet", 11));
+    }
+
+    #[test]
+    fn a_new_device_stays_new_when_it_moves() {
+        let mut v = vec![dev(1, 1, 5, ""), dev(2, 2, 1, "")];
+        v[0].fresh = true;
+        merge_moved(&mut v, 2);
+        assert!(v.len() == 1 && v[0].fresh);
     }
 
     #[test]
