@@ -10,13 +10,14 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults:
       run:
         shell: pwsh
     env:
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check that the tag matches Cargo.toml
         run: |
           $meta = cargo metadata --no-deps --format-version 1 --manifest-path app/Cargo.toml | ConvertFrom-Json
@@ -46,8 +47,9 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        # 0.x is a pre-release: installed copies are not offered it.
         run: |
-          $pre = if ($env:VERSION.StartsWith("0.")) { "--prerelease" }
-          gh release create $env:GITHUB_REF_NAME "dist/NetScan-Setup-$env:VERSION.exe" --title "NetScan $env:VERSION" --generate-notes --verify-tag $pre
+          $setup = "dist/NetScan-Setup-$env:VERSION.exe"
+          $hash = (Get-FileHash $setup).Hash.ToLower()
+          "$hash  NetScan-Setup-$env:VERSION.exe" | Set-Content dist/SHA256SUMS.txt
+          gh release create $env:GITHUB_REF_NAME $setup dist/SHA256SUMS.txt --title "NetScan $env:VERSION" --generate-notes --verify-tag
           if ($LASTEXITCODE -ne 0) { throw "gh failed" }
