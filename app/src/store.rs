@@ -2,7 +2,9 @@
 
 use crate::net::{self, Mac};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Col {
@@ -59,9 +61,9 @@ impl Col {
 
     pub fn default_width(self) -> f32 {
         match self {
-            Col::Ip => 146.0,
+            Col::Ip => 176.0,
             Col::Name => 140.0,
-            Col::Mac => 128.0,
+            Col::Mac => 142.0,
             Col::Company => 190.0,
             Col::Info => 130.0,
             Col::User => 90.0,
@@ -80,6 +82,29 @@ pub struct ColumnSetup {
     pub col: Col,
     pub shown: bool,
     pub width: f32,
+}
+
+/// Of the list, as it is at first and as it can be.
+pub const TEXT_SIZE: f32 = 13.5;
+pub const TEXT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=20.0;
+
+/// What shows through the window. Files of older versions hold true or false here.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Glass {
+    Acrylic,
+    Mica,
+    Deep,
+    Off,
+}
+
+/// Light or dark.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -109,9 +134,21 @@ pub struct Config {
     pub grid_lines: bool,
     pub shade_rows: bool,
     pub only_active: bool,
-    /// The desktop shows through the window, `see_through` percent of it.
-    pub glass: bool,
-    pub see_through: u8,
+    /// Low rows, so more of them fit.
+    pub compact: bool,
+    /// Of the list.
+    pub text_size: f32,
+    pub glass: Glass,
+    /// 0 is the clearest glass, 100 nearly solid.
+    pub tint: u8,
+    /// Such as "#5B8CFF".
+    pub accent: String,
+    pub theme: Theme,
+    /// The side list shows only its icons.
+    pub side_small: bool,
+    /// The small window in a corner, and where it is.
+    pub mini: bool,
+    pub mini_at: Option<[f32; 2]>,
     pub columns: Vec<ColumnSetup>,
     pub sort: Col,
     pub sort_desc: bool,
@@ -139,15 +176,22 @@ impl Default for Config {
             watch: Vec::new(),
             command_new: String::new(),
             command_gone: String::new(),
-            grid_lines: true,
+            grid_lines: false,
             shade_rows: false,
             only_active: false,
-            glass: false,
-            see_through: 50,
+            compact: false,
+            text_size: TEXT_SIZE,
+            glass: Glass::Acrylic,
+            tint: 42,
+            accent: "#5B8CFF".to_owned(),
+            theme: Theme::System,
+            side_small: false,
+            mini: false,
+            mini_at: None,
             columns: default_columns(),
             sort: Col::Ip,
             sort_desc: false,
-            window: [1230.0, 600.0],
+            window: [1320.0, 740.0],
         }
     }
 }
@@ -324,7 +368,7 @@ struct Saved {
     fresh: bool,
 }
 
-fn dir() -> Option<PathBuf> {
+pub fn dir() -> Option<PathBuf> {
     static MOVED: std::sync::Once = std::sync::Once::new();
     let base = PathBuf::from(std::env::var_os("APPDATA")?);
     let d = base.join("NetScan");
@@ -351,11 +395,52 @@ fn write(name: &str, text: String) -> std::io::Result<()> {
     std::fs::rename(tmp, d.join(name))
 }
 
+/// What settings.json holds as far as this program knows: what it last read or wrote.
+static KNOWN: Mutex<Option<String>> = Mutex::new(None);
+
+fn known() -> MutexGuard<'static, Option<String>> {
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn settings_file() -> Option<PathBuf> {
+    Some(dir()?.join("settings.json"))
+}
+
 pub fn load_config() -> Config {
-    let mut c: Config = dir()
-        .and_then(|d| std::fs::read_to_string(d.join("settings.json")).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+    let text = settings_file().and_then(|f| std::fs::read_to_string(f).ok());
+    let c = text.as_deref().and_then(parse_config).unwrap_or_default();
+    *known() = text;
+    tidy(c)
+}
+
+/// The settings, when someone else changed the file since it was last read or written.
+pub fn edited_config() -> Option<Config> {
+    let text = std::fs::read_to_string(settings_file()?).ok()?;
+    let mut known = known();
+    if known.as_ref() == Some(&text) {
+        return None;
+    }
+    let c = parse_config(&text)?; // half-written files are looked at again later
+    *known = Some(text);
+    Some(tidy(c))
+}
+
+/// Takes every value that makes sense and leaves the others as they are by default.
+fn parse_config(text: &str) -> Option<Config> {
+    let Ok(Value::Object(given)) = serde_json::from_str(text) else { return None };
+    let mut all = serde_json::to_value(Config::default()).ok()?;
+    for (key, value) in given {
+        let Some(slot) = all.get_mut(&key) else { continue };
+        let old = std::mem::replace(slot, value);
+        if Config::deserialize(&all).is_err() {
+            all[&key] = old;
+        }
+    }
+    Config::deserialize(all).ok()
+}
+
+/// Brings everything into its allowed range.
+fn tidy(mut c: Config) -> Config {
     // Every column exactly once, whatever the file says.
     let mut seen = Vec::new();
     c.columns.retain(|s| {
@@ -369,8 +454,11 @@ pub fn load_config() -> Config {
         }
     }
     for s in &mut c.columns {
-        // The old width had no room for the star.
-        if s.col == Col::Ip && s.width == 118.0 {
+        // The old widths had no room for the star and the icon.
+        if s.col == Col::Ip && [118.0, 146.0].contains(&s.width) {
+            s.width = s.col.default_width();
+        }
+        if s.col == Col::Mac && s.width == 128.0 {
             s.width = s.col.default_width();
         }
         s.width = if s.width.is_finite() { s.width.clamp(24.0, 1200.0) } else { s.col.default_width() };
@@ -385,7 +473,9 @@ pub fn load_config() -> Config {
         }
     }
     c.watch = watch;
-    c.see_through = c.see_through.min(80);
+    c.tint = c.tint.min(100);
+    c.mini_at = c.mini_at.filter(|at| at.iter().all(|v| v.is_finite()));
+    c.text_size = if c.text_size.is_finite() { c.text_size.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end()) } else { TEXT_SIZE };
     c.interval_secs = c.interval_secs.clamp(5, 86_400);
     for v in &mut c.window {
         *v = if v.is_finite() { v.clamp(300.0, 6000.0) } else { 800.0 };
@@ -393,8 +483,40 @@ pub fn load_config() -> Config {
     c
 }
 
+/// Does not overwrite changes someone else made to the file; `edited_config` brings them in.
 pub fn save_config(c: &Config) -> std::io::Result<()> {
-    write("settings.json", serde_json::to_string_pretty(c).unwrap_or_default())
+    let text = serde_json::to_string_pretty(c).unwrap_or_default();
+    let mut known = known();
+    let file = settings_file().and_then(|f| Some((std::fs::read_to_string(&f).ok()?, f)));
+    if let Some((now, file)) = file {
+        if now == text {
+            *known = Some(text);
+            return Ok(());
+        }
+        if known.as_ref() != Some(&now) {
+            if parse_config(&now).is_some() {
+                return Ok(());
+            }
+            // Damaged: kept beside the new file.
+            std::fs::rename(&file, file.with_extension("damaged.json"))?;
+        }
+    }
+    write("settings.json", text.clone())?;
+    *known = Some(text);
+    Ok(())
+}
+
+/// Is it a day since the last update check? Notes that one is made now.
+pub fn update_check_due() -> bool {
+    const DAY: u64 = 86_400;
+    const FILE: &str = "last-update-check";
+    let now = crate::win::now();
+    let last = dir().and_then(|d| std::fs::read_to_string(d.join(FILE)).ok()).and_then(|t| t.trim().parse().ok());
+    // A time in the future is wrong.
+    if last.is_some_and(|t: u64| t <= now && now - t < DAY) {
+        return false;
+    }
+    write(FILE, now.to_string()).is_ok()
 }
 
 pub fn load_devices() -> Vec<Device> {
@@ -443,4 +565,25 @@ pub fn save_devices(list: &[Device]) -> std::io::Result<()> {
         })
         .collect();
     write("devices.json", serde_json::to_string(&v).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_damaged_value_leaves_the_others_alone() {
+        let c = parse_config(r#"{"grid_lines": true, "interval_secs": "soon", "theme": "dark", "unknown": 1}"#).unwrap();
+        assert!(c.grid_lines && c.theme == Theme::Dark);
+        assert_eq!(c.interval_secs, Config::default().interval_secs);
+        assert!(parse_config("{\"grid_lines\": fal").is_none());
+    }
+
+    #[test]
+    fn settings_of_version_0_3_still_load() {
+        let c = parse_config(r#"{"auto_update": false, "watch": ["192.168.1.2"], "tint": 200, "glass": true}"#).unwrap();
+        let c = tidy(c);
+        assert!(!c.auto_update && c.glass == Glass::Acrylic && c.mini_at.is_none());
+        assert_eq!((c.watch.len(), c.tint), (1, 100));
+    }
 }

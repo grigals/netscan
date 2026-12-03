@@ -2,14 +2,14 @@
 
 use crate::engine::{Order, Shared};
 use crate::net;
-use crate::store::{self, Config, Device};
+use crate::store::{self, Config, Device, Glass};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Globalization::*;
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -19,6 +19,33 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 fn w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
+}
+
+/// Lets `--bench` print where it was started.
+pub fn use_console() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: takes no pointers.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+/// Windows must not look for libraries in the folder the program was started from.
+pub fn safe_libraries() {
+    use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
+    // SAFETY: an empty text that ends in a zero.
+    unsafe {
+        SetDllDirectoryW(w("").as_ptr());
+    }
+}
+
+pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
+    use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+    let mut out = [0; 32];
+    let size = u32::try_from(data.len()).ok()?;
+    // SAFETY: both buffers have the lengths given, and the input is only read.
+    let rc = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, null_mut(), 0, data.as_ptr() as _, size, out.as_mut_ptr(), 32) };
+    (rc >= 0).then_some(out)
 }
 
 /// Seconds since 1970.
@@ -32,6 +59,7 @@ pub fn format_time(t: u64) -> String {
         return String::new();
     }
     let ticks = (t + 11_644_473_600) * 10_000_000;
+    // SAFETY: every pointer is to a local of the right type, and buffer lengths are true.
     unsafe {
         let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
         let mut utc: SYSTEMTIME = std::mem::zeroed();
@@ -48,6 +76,7 @@ pub fn format_time(t: u64) -> String {
 }
 
 pub fn beep(good: bool) {
+    // SAFETY: takes no pointers.
     unsafe {
         MessageBeep(if good { 0x40 } else { 0x30 } as _);
     }
@@ -55,6 +84,7 @@ pub fn beep(good: bool) {
 
 /// Opens a file or web address with its usual program.
 pub fn open(target: &str) {
+    // SAFETY: both texts end in a zero and live through the call.
     unsafe {
         ShellExecuteW(null_mut(), w("open").as_ptr(), w(target).as_ptr(), null(), null(), SW_SHOWNORMAL as _);
     }
@@ -159,6 +189,7 @@ fn hicon() -> HICON {
         p.swap(0, 2);
     }
     let mask = [0u8; 128];
+    // SAFETY: the pictures have the bytes that 32 by 32 pixels need (4 bytes and 1 bit each).
     unsafe { CreateIcon(null_mut(), 32, 32, 1, 32, mask.as_ptr(), px.as_ptr()) }
 }
 
@@ -169,6 +200,8 @@ const MSG_UPDATE: u32 = WM_APP + 2;
 
 static TRAY: AtomicIsize = AtomicIsize::new(0);
 static MAIN: AtomicIsize = AtomicIsize::new(0);
+static DARK: AtomicBool = AtomicBool::new(false);
+static MINI_WISH: AtomicBool = AtomicBool::new(false);
 static WANTED: AtomicBool = AtomicBool::new(false);
 static MESSAGES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
@@ -180,49 +213,78 @@ fn frame_attribute(what: u32, v: u32) -> bool {
     unsafe { DwmSetWindowAttribute(hwnd, what as _, (&raw const v).cast(), 4) >= 0 }
 }
 
-fn light_frame() {
-    frame_attribute(DWMWA_USE_IMMERSIVE_DARK_MODE as u32, 0);
+fn match_frame() {
+    frame_attribute(DWMWA_USE_IMMERSIVE_DARK_MODE as u32, DARK.load(Ordering::Relaxed) as u32);
 }
 
-/// winit turns the frame dark with every change of a Windows setting while Windows is in
-/// dark mode; this turns it light again.
+/// With every change of a Windows setting winit paints the frame like Windows, not like
+/// this program; this puts it right again.
 ///
 /// # Safety
 /// Only for Windows to call, as installed by `set_main_window`.
-unsafe extern "system" fn keep_light(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
+unsafe extern "system" fn keep_frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
     // SAFETY: passes on exactly what Windows handed in.
     let result = unsafe { DefSubclassProc(h, msg, w, l) };
     if msg == WM_SETTINGCHANGE {
-        light_frame();
+        match_frame();
     }
     result
 }
 
-/// Blurred glass behind the main window; false where Windows cannot (before 11 22H2).
-/// The title bar takes the colours of the window (red, green, blue), or the glass.
-pub fn glass(on: bool, page: [u8; 3], text: [u8; 3]) -> bool {
-    const NONE: u32 = 1;
-    const ACRYLIC: u32 = 3;
-    light_frame();
-    let set = frame_attribute;
-    let glass = set(DWMWA_SYSTEMBACKDROP_TYPE as u32, if on { ACRYLIC } else { NONE }) && on;
-    const NO_COLOUR: u32 = 0xffff_fffe;
-    let colour = |[r, g, b]: [u8; 3]| u32::from_le_bytes([r, g, b, 0]);
-    set(DWMWA_CAPTION_COLOR as u32, if glass { NO_COLOUR } else { colour(page) });
-    set(DWMWA_TEXT_COLOR as u32, colour(text));
-    glass
+/// What shows through the main window; false where Windows cannot (before 11 22H2).
+pub fn glass(kind: Glass, dark: bool) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+    use windows_sys::Win32::UI::Controls::MARGINS;
+    DARK.store(dark, Ordering::Relaxed);
+    match_frame();
+    tidy_frame();
+    frame_attribute(DWMWA_WINDOW_CORNER_PREFERENCE as u32, DWMWCP_ROUND as u32);
+    let what = match kind {
+        Glass::Off => 1,
+        Glass::Mica => 2,
+        Glass::Acrylic => 3,
+        Glass::Deep => 4,
+    };
+    if !frame_attribute(DWMWA_SYSTEMBACKDROP_TYPE as u32, what) {
+        return false;
+    }
+    let hwnd = MAIN.load(Ordering::Relaxed) as HWND;
+    let all = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+    // SAFETY: Windows only reads `all`, and refuses a window that is not there.
+    unsafe { DwmExtendFrameIntoClientArea(hwnd, &all) };
+    kind != Glass::Off
+}
+
+/// Windows would draw its own title buttons into the glass unless the system menu is off.
+pub fn tidy_frame() {
+    let h = MAIN.load(Ordering::Relaxed) as HWND;
+    // SAFETY: takes no pointers; a window that is gone is refused.
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        if style & WS_SYSMENU as isize != 0 {
+            SetWindowLongPtrW(h, GWL_STYLE, style & !(WS_SYSMENU as isize));
+            let only_frame = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+            SetWindowPos(h, null_mut(), 0, 0, 0, 0, only_frame);
+        }
+    }
 }
 
 pub fn set_main_window(hwnd: isize) {
     MAIN.store(hwnd, Ordering::Relaxed);
-    // SAFETY: called on the window's own thread; `keep_light` lives as long as the program.
-    unsafe { SetWindowSubclass(hwnd as HWND, Some(keep_light), 1, 0) };
+    // SAFETY: called on the window's own thread; `keep_frame` lives as long as the program.
+    unsafe { SetWindowSubclass(hwnd as HWND, Some(keep_frame), 1, 0) };
 }
 
 /// Starts the tray's own small message loop.
 pub fn start_tray(s: &Arc<Shared>) {
     let _ = SHARED.set(s.clone());
-    std::thread::spawn(|| unsafe {
+    std::thread::spawn(tray_loop);
+}
+
+fn tray_loop() {
+    // SAFETY: the class name outlives the window; the window belongs to this thread, which
+    // handles its messages until the program ends.
+    unsafe {
         let class = w("NetScanTray");
         let inst = GetModuleHandleW(null());
         let mut wc: WNDCLASSW = std::mem::zeroed();
@@ -240,7 +302,7 @@ pub fn start_tray(s: &Arc<Shared>) {
         while GetMessageW(&mut m, null_mut(), 0, 0) as i32 > 0 {
             DispatchMessageW(&m);
         }
-    });
+    }
 }
 
 /// Shows or hides the tray icon.
@@ -257,6 +319,7 @@ pub fn tray_message(title: &str, text: &str) {
 fn poke() {
     let h = TRAY.load(Ordering::Relaxed);
     if h != 0 {
+        // SAFETY: takes no pointers; a window that is gone is refused.
         unsafe {
             PostMessageW(h as _, MSG_UPDATE as _, 0 as _, 0 as _);
         }
@@ -267,6 +330,7 @@ fn poke() {
 pub fn tray_remove() {
     let h = TRAY.load(Ordering::Relaxed);
     if h != 0 {
+        // SAFETY: the structure is complete and only read.
         unsafe {
             let d = data(h as _);
             Shell_NotifyIconW(NIM_DELETE as _, &d);
@@ -274,7 +338,8 @@ pub fn tray_remove() {
     }
 }
 
-unsafe fn data(h: HWND) -> NOTIFYICONDATAW {
+fn data(h: HWND) -> NOTIFYICONDATAW {
+    // SAFETY: plain data; all zeroes is a valid value.
     let mut d: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     d.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
     d.hWnd = h;
@@ -289,9 +354,10 @@ fn put(to: &mut [u16], s: &str) {
     }
 }
 
-unsafe fn update(h: HWND) {
+fn update(h: HWND) {
     static ICON: OnceLock<usize> = OnceLock::new();
     let messages = std::mem::take(&mut *MESSAGES.lock().unwrap_or_else(|e| e.into_inner()));
+    // SAFETY: the structure is complete and only read.
     unsafe {
         let mut d = data(h);
         // Alerts need the icon too, even when it's otherwise switched off.
@@ -321,15 +387,29 @@ unsafe fn update(h: HWND) {
 pub fn hide_main() {
     let h = MAIN.load(Ordering::Relaxed);
     if h != 0 {
+        // SAFETY: takes no pointers; a window that is gone is refused.
         unsafe {
             ShowWindow(h as _, SW_HIDE as _);
         }
     }
 }
 
-fn show_main() {
+/// Was the mini monitor asked for in the tray menu since the last call?
+pub fn mini_wish() -> bool {
+    MINI_WISH.swap(false, Ordering::Relaxed)
+}
+
+/// Is there a screen at this place (in pixels)?
+pub fn on_screen(x: f32, y: f32) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
+    // SAFETY: takes no pointers.
+    unsafe { !MonitorFromPoint(POINT { x: x as i32, y: y as i32 }, MONITOR_DEFAULTTONULL).is_null() }
+}
+
+pub fn show_main() {
     let h = MAIN.load(Ordering::Relaxed);
     if h != 0 {
+        // SAFETY: takes no pointers; a window that is gone is refused.
         unsafe {
             ShowWindow(h as _, SW_SHOW as _);
             ShowWindow(h as _, SW_RESTORE as _);
@@ -341,7 +421,10 @@ fn show_main() {
     }
 }
 
+/// # Safety
+/// Only for Windows to call, as the procedure of the tray window.
 unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: passes on exactly what Windows handed in.
     unsafe {
         match msg {
             MSG_UPDATE => {
@@ -361,10 +444,11 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
     }
 }
 
-unsafe fn menu(h: HWND) {
+fn menu(h: HWND) {
+    // SAFETY: the texts live through each call, and the menu is destroyed once.
     unsafe {
         let m = CreatePopupMenu();
-        for (id, text) in [(1usize, "Open"), (2, "Scan now"), (3, "Exit")] {
+        for (id, text) in [(1usize, "Open"), (2, "Scan now"), (4, "Mini monitor"), (3, "Exit")] {
             AppendMenuW(m, MF_STRING as _, id, w(text).as_ptr());
         }
         let mut p: POINT = std::mem::zeroed();
@@ -379,6 +463,12 @@ unsafe fn menu(h: HWND) {
                     s.order(Order::Scan);
                 }
             }
+            4 => {
+                MINI_WISH.store(true, Ordering::Relaxed);
+                if let Some(s) = SHARED.get() {
+                    s.changed();
+                }
+            }
             3 => {
                 show_main();
                 PostMessageW(MAIN.load(Ordering::Relaxed) as _, WM_CLOSE as _, 0 as _, 0 as _);
@@ -391,7 +481,7 @@ unsafe fn menu(h: HWND) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn times() {
+    fn times_are_written_like_this_computer_does() {
         assert_eq!(super::format_time(0), "");
         assert!(super::format_time(1_700_000_000).contains("2023") || super::format_time(1_700_000_000).contains("23"));
     }

@@ -34,11 +34,14 @@ impl Adapter {
     }
 }
 
+/// # Safety
+/// `p` is null or points to text that ends in a zero.
 unsafe fn wide(p: *const u16) -> String {
     if p.is_null() {
         return String::new();
     }
     let mut n = 0;
+    // SAFETY: the caller promises a closing zero; nothing past it is read.
     unsafe {
         while *p.add(n) != 0 {
             n += 1;
@@ -47,10 +50,13 @@ unsafe fn wide(p: *const u16) -> String {
     }
 }
 
+/// # Safety
+/// `sa` is null or points to a whole address of the family it names.
 unsafe fn sockaddr_v4(sa: *const SOCKADDR) -> Option<u32> {
     if sa.is_null() {
         return None;
     }
+    // SAFETY: not null, and an IPv4 address is longer than the eight bytes read.
     unsafe {
         if (*sa).sa_family as u32 != AF_INET as u32 {
             return None;
@@ -68,6 +74,7 @@ pub fn adapters() -> Vec<Adapter> {
     let mut ok = false;
     for _ in 0..4 {
         buf.resize(size as usize / 8 + 1, 0);
+        // SAFETY: Windows writes at most `size` bytes, and `buf` has that many.
         let rc = unsafe {
             GetAdaptersAddresses(AF_INET as _, GAA_FLAG_INCLUDE_GATEWAYS as _, std::ptr::null(), buf.as_mut_ptr().cast(), &mut size)
         };
@@ -84,6 +91,7 @@ pub fn adapters() -> Vec<Adapter> {
         return Vec::new();
     }
     let mut out = Vec::new();
+    // SAFETY: Windows filled `buf` with linked lists that point into it and end in null.
     unsafe {
         let mut p = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
         while !p.is_null() {
@@ -126,7 +134,9 @@ pub fn adapters() -> Vec<Adapter> {
 }
 
 fn inet(ip: u32) -> SOCKADDR_INET {
+    // SAFETY: plain data; all zeroes is a valid value.
     let mut s: SOCKADDR_INET = unsafe { std::mem::zeroed() };
+    // SAFETY: the structure is longer than eight bytes, and any bytes are valid in it.
     unsafe {
         let b = std::slice::from_raw_parts_mut(&mut s as *mut _ as *mut u8, 8);
         b[..2].copy_from_slice(&AF_INET.to_ne_bytes());
@@ -146,10 +156,12 @@ fn six(b: &[u8], len: u32) -> Option<Mac> {
 /// Fresh ARP question to one address. Drops a stale cached answer first, so a
 /// device that left is never reported as still here.
 pub fn arp(ip: u32, adapter: &Adapter) -> Option<Mac> {
+    // SAFETY: plain data; all zeroes is a valid value.
     let mut row: MIB_IPNET_ROW2 = unsafe { std::mem::zeroed() };
     row.Address = inet(ip);
     row.InterfaceIndex = adapter.if_index;
     let src = inet(adapter.ip);
+    // SAFETY: both structures live through the call.
     let rc = unsafe { ResolveIpNetEntry2(&mut row, &src) };
     if rc as u32 == 0 { six(&row.PhysicalAddress, row.PhysicalAddressLength) } else { None }
 }
@@ -157,6 +169,8 @@ pub fn arp(ip: u32, adapter: &Adapter) -> Option<Mac> {
 /// Milliseconds an address takes to answer an echo request. Unlike `arp` it keeps the cached
 /// hardware address, so it also reaches Wi-Fi devices that miss broadcasts.
 pub fn echo(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<u32> {
+    // SAFETY: the buffers outlive the waiting call and their true sizes are given; the reply
+    // is aligned, and all zeroes when there was none. The handle is closed once.
     unsafe {
         let h = IcmpCreateFile();
         if h as isize == -1 {
@@ -191,9 +205,11 @@ pub fn echo(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<u32> {
 /// Echo request to a device that was seen before; also says who answered.
 pub fn ping(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<(Mac, u32)> {
     let ms = echo(ip, adapter, timeout_ms)?;
+    // SAFETY: plain data; all zeroes is a valid value.
     let mut row: MIB_IPNET_ROW2 = unsafe { std::mem::zeroed() };
     row.Address = inet(ip);
     row.InterfaceIndex = adapter.if_index;
+    // SAFETY: `row` lives through the call.
     if unsafe { GetIpNetEntry2(&mut row) } as u32 != 0 {
         return None;
     }
@@ -230,7 +246,7 @@ pub fn vendor(m: &Mac) -> &'static str {
     if m[0] & 0x02 != 0 {
         return "(private / randomized address)";
     }
-    let u32_at = |o: usize| u32::from_le_bytes(OUI[o..o + 4].try_into().unwrap()) as usize;
+    let u32_at = |o: usize| u32::from_le_bytes([OUI[o], OUI[o + 1], OUI[o + 2], OUI[o + 3]]) as usize;
     let (n, names) = (u32_at(0), u32_at(4));
     let keys = &OUI[8..8 + n * 3];
     let want = &m[..3];
@@ -483,6 +499,7 @@ fn tag(xml: &str, name: &str) -> String {
 fn dns_name(ip: u32) -> Option<String> {
     let sa = inet(ip);
     let mut host = [0u16; 256];
+    // SAFETY: the address and the buffer live through the call, with their true sizes.
     let rc = unsafe {
         GetNameInfoW(
             &sa as *const _ as *const SOCKADDR,

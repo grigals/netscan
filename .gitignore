@@ -35,6 +35,11 @@ rustc-ice-*.txt
 
 # Scan output and pictures: they list real devices of a private network
 /app/shots/
+*.png
+*.gif
+*.jpg
+!/docs/*.png
+!/docs/*.gif
 
 # Python, editors, OS
 __pycache__/

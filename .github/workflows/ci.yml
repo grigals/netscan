@@ -25,4 +25,14 @@ jobs:
           rustup component add clippy rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo clippy --all-targets --locked --no-default-features -- -D warnings
       - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Inno Setup
+        working-directory: .
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction Ignore | Select-Object -First 1
+          if (-not $iscc) { throw "Inno Setup was not installed" }
+          & $iscc /DAppVersion=0.0.0 installer\netscan.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }

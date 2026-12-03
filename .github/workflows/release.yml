@@ -6,6 +6,9 @@ on:
 
 permissions:
   contents: write
+  # For the provenance.
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -44,6 +47,10 @@ jobs:
         run: |
           & $env:ISCC "/DAppVersion=$env:VERSION" installer\netscan.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+      - name: Provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/NetScan-Setup-*.exe
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -51,5 +58,5 @@ jobs:
           $setup = "dist/NetScan-Setup-$env:VERSION.exe"
           $hash = (Get-FileHash $setup).Hash.ToLower()
           "$hash  NetScan-Setup-$env:VERSION.exe" | Set-Content dist/SHA256SUMS.txt
-          gh release create $env:GITHUB_REF_NAME $setup dist/SHA256SUMS.txt --title "NetScan $env:VERSION" --generate-notes --verify-tag
+          gh release create $env:GITHUB_REF_NAME $setup dist/SHA256SUMS.txt --title "NetScan $env:VERSION" --generate-notes --verify-tag --prerelease
           if ($LASTEXITCODE -ne 0) { throw "gh failed" }

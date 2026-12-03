@@ -120,6 +120,10 @@ pub fn start(config: Config, live: bool, looping: bool) -> Arc<Shared> {
 
 /// A made-up network for pictures: nothing is scanned, loaded or saved.
 pub fn start_demo() -> Arc<Shared> {
+    start_demo_with(Config::default())
+}
+
+pub fn start_demo_with(config: Config) -> Arc<Shared> {
     let (orders, _) = mpsc::channel();
     let (names, _) = mpsc::channel();
     let base = net::parse_ip("192.168.1.0").unwrap_or_default();
@@ -172,7 +176,7 @@ pub fn start_demo() -> Arc<Shared> {
     let st = State { devices, adapter: Some(adapter), range, scans: 20, total: 254, last_ms: Some(2100), ..Default::default() };
     Arc::new(Shared {
         state: Mutex::new(st),
-        config: Mutex::new(Config { watch, ..Config::default() }),
+        config: Mutex::new(Config { watch, ..config }),
         generation: AtomicU64::new(1),
         stop: AtomicBool::new(false),
         ctx: OnceLock::new(),
@@ -585,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn history_and_amber() {
+    fn a_device_that_misses_scans_turns_amber() {
         let mut v = vec![dev(1, 1, 1, ""), dev(2, 1, 1, "")];
         for n in 1..=10 {
             v[0].seen = n;
