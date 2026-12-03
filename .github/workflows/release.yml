@@ -34,12 +34,20 @@ jobs:
         working-directory: app
         run: cargo build --release --locked
       - name: Inno Setup
-        run: choco install innosetup -y --no-progress
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction Ignore | Select-Object -First 1
+          if (-not $iscc) { throw "Inno Setup was not installed" }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
       - name: Installer
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" installer\netscan.iss
+          & $env:ISCC "/DAppVersion=$env:VERSION" installer\netscan.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME "dist/NetScan-Setup-$env:VERSION.exe" --title "NetScan $env:VERSION" --generate-notes --verify-tag
+        # 0.x is a pre-release: installed copies are not offered it.
+        run: |
+          $pre = if ($env:VERSION.StartsWith("0.")) { "--prerelease" }
+          gh release create $env:GITHUB_REF_NAME "dist/NetScan-Setup-$env:VERSION.exe" --title "NetScan $env:VERSION" --generate-notes --verify-tag $pre
+          if ($LASTEXITCODE -ne 0) { throw "gh failed" }

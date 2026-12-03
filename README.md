@@ -30,7 +30,7 @@ appears or drops off.
 ## Install
 
 Run `NetScan-Setup-x.y.z.exe` from the
-[latest release](https://github.com/grigals/netscan/releases/latest). It installs for the
+[newest release](https://github.com/grigals/netscan/releases). It installs for the
 current user and needs no administrator rights. The installer is not code-signed, so
 Windows SmartScreen may warn about it.
 
@@ -98,7 +98,8 @@ cargo test
    ```
 
 [The workflow](.github/workflows/release.yml) tests, builds and publishes
-[the installer](installer/netscan.iss). Update checks use no credentials, so
+[the installer](installer/netscan.iss). Versions 0.x become pre-releases, which
+self-update ignores. Update checks use no credentials, so
 self-update only works from a public repository (`REPO` in `app/src/update.rs`).
 
 ## Licence
