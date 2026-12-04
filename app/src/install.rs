@@ -9,10 +9,11 @@ const EXE: &str = "NetScan.exe";
 const UNINSTALL: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\";
 /// Up to 0.4.0 the installer was made with Inno Setup; its entry and files are taken over.
 const OLD_ENTRY: &str = "{6F1B7A52-3C0E-4E0B-9D55-7A2C41E8B390}_is1";
-const OLD_FILES: [&str; 2] = ["unins000.exe", "unins000.dat"];
+/// Up to 0.6.0 the third-party licences were called notices.
+const OLD_FILES: [&str; 3] = ["unins000.exe", "unins000.dat", "THIRD-PARTY-NOTICES.txt"];
 /// Installed beside the program.
 const LICENCES: [(&str, &str); 2] =
-    [("LICENSE.txt", include_str!("../../LICENSE")), ("THIRD-PARTY-NOTICES.txt", include_str!("../../THIRD-PARTY-NOTICES.txt"))];
+    [("LICENSE.txt", include_str!("../../LICENSE")), ("THIRD-PARTY-LICENSES.txt", include_str!("../../THIRD-PARTY-LICENSES.txt"))];
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -176,6 +177,10 @@ pub fn uninstall(places: &Places, with_data: bool) -> Result<(), String> {
     }
     win::delete_key(&places.entry());
     win::delete_key(&format!("{}{OLD_ENTRY}", places.list));
+    // Only when it starts this copy: tests and portable copies leave it alone.
+    if win::started_with_windows().is_some_and(|exe| same_file(&exe, &places.program.join(EXE))) {
+        win::start_with_windows(false);
+    }
     if let (true, Some(data)) = (with_data, &places.data) {
         remove_data(data);
     }
@@ -297,13 +302,13 @@ mod tests {
         std::fs::write(&setup, b"one").unwrap();
         // As the old installer left it.
         std::fs::create_dir_all(&p.program).unwrap();
-        for name in [EXE, "unins000.exe", "unins000.dat"] {
+        for name in [EXE, "unins000.exe", "unins000.dat", "THIRD-PARTY-NOTICES.txt"] {
             std::fs::write(p.program.join(name), b"old").unwrap();
         }
         win::write_string(&format!("{}{OLD_ENTRY}", p.list), "DisplayName", "NetScan");
         let exe = install(&setup, &p, Options { desktop: true, launch: false }).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"one");
-        assert_eq!(files(&p.program), ["LICENSE.txt", EXE, "THIRD-PARTY-NOTICES.txt"]);
+        assert_eq!(files(&p.program), ["LICENSE.txt", EXE, "THIRD-PARTY-LICENSES.txt"]);
         assert!(p.start_link.exists() && p.desktop_link.exists());
         assert_eq!(win::read_string(&p.entry(), "DisplayVersion").as_deref(), Some(env!("CARGO_PKG_VERSION")));
         assert_eq!(win::read_string(&format!("{}{OLD_ENTRY}", p.list), "DisplayName"), None);

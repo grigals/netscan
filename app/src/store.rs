@@ -125,6 +125,8 @@ pub struct Config {
     pub balloon_new: bool,
     pub balloon_gone: bool,
     pub tray: bool,
+    /// Opens hidden in the tray; needs `tray`.
+    pub start_in_tray: bool,
     pub auto_update: bool,
     /// Also pre-releases.
     pub test_versions: bool,
@@ -180,6 +182,7 @@ impl Default for Config {
             balloon_new: false,
             balloon_gone: false,
             tray: false,
+            start_in_tray: false,
             auto_update: true,
             test_versions: false,
             repository: crate::update::REPO.to_owned(),
@@ -416,7 +419,7 @@ fn known() -> MutexGuard<'static, Option<String>> {
     KNOWN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn settings_file() -> Option<PathBuf> {
+pub fn settings_file() -> Option<PathBuf> {
     Some(dir()?.join("settings.json"))
 }
 

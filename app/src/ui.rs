@@ -279,6 +279,10 @@ impl App {
         if shot.is_none() {
             win::start_tray(&s);
             win::tray_show(cfg.tray);
+            if cfg.tray && cfg.start_in_tray {
+                // A minimized window goes to the tray (see `logic`), and the tray icon brings it back.
+                cc.egui_ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+            }
             watch_settings(cc.egui_ctx.clone(), tell);
             let shared = s.clone();
             update::start(cc.egui_ctx.clone(), move || {
@@ -329,6 +333,8 @@ impl App {
             Some("find") => app.run(&cc.egui_ctx, Cmd::Find),
             Some("look") => app.open_settings(Page::List),
             Some("updates") => app.open_settings(Page::Updates),
+            Some("shortcuts") => app.open_settings(Page::Keys),
+            Some("files") => app.open_settings(Page::Files),
             Some("setting") => {
                 app.open_settings(Page::General);
                 if let Some(set) = &mut app.settings {
@@ -602,6 +608,7 @@ impl App {
             (none, Key::F5, Cmd::Start),
             (none, Key::F8, Cmd::Stop),
             (none, Key::F9, Cmd::Options),
+            (ctrl, Key::Comma, Cmd::Options),
             (ctrl, Key::F, Cmd::Find),
             (ctrl, Key::M, Cmd::Mini),
             (ctrl, Key::S, Cmd::Save),

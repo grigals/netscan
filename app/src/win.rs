@@ -170,6 +170,44 @@ pub fn icon_data() -> eframe::egui::IconData {
     read().unwrap_or_default()
 }
 
+// ---------------------------------------------------------------- start with Windows
+
+const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const RUN_NAME: &str = "NetScan";
+
+/// Does Windows start NetScan when the user signs in?
+pub fn starts_with_windows() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    // SAFETY: the names end in a zero; no data is asked for, so no buffer is needed.
+    let rc = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, w(RUN).as_ptr(), w(RUN_NAME).as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut())
+    };
+    rc == 0
+}
+
+/// Starts this copy of NetScan with Windows, or no copy at all. Says whether that worked.
+pub fn start_with_windows(on: bool) -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
+    let rc = if on {
+        let Ok(exe) = std::env::current_exe() else { return false };
+        let text = w(&format!("\"{}\"", exe.display()));
+        let bytes = std::mem::size_of_val(&text[..]) as u32;
+        // SAFETY: the texts end in a zero, and the length is that of the value in bytes.
+        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, w(RUN).as_ptr(), w(RUN_NAME).as_ptr(), REG_SZ, text.as_ptr().cast(), bytes) }
+    } else {
+        // SAFETY: the texts end in a zero.
+        let rc = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, w(RUN).as_ptr(), w(RUN_NAME).as_ptr()) };
+        if rc == ERROR_FILE_NOT_FOUND { 0 } else { rc }
+    };
+    rc == 0
+}
+
+/// The program Windows starts as NetScan, if any.
+#[cfg(feature = "installer")]
+pub fn started_with_windows() -> Option<std::path::PathBuf> {
+    read_string(RUN, RUN_NAME).map(|v| v.trim().trim_matches('"').into())
+}
+
 // ---------------------------------------------------------------- setup
 
 #[cfg(feature = "installer")]

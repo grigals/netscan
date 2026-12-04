@@ -38,6 +38,8 @@ pub mod ic {
     pub const SYNC: char = '\u{E895}';
     pub const DOWNLOAD: char = '\u{E896}';
     pub const OPEN: char = '\u{E8A7}';
+    pub const KEYBOARD: char = '\u{E765}';
+    pub const FOLDER: char = '\u{E8B7}';
     #[cfg(feature = "installer")]
     pub const DELETE: char = '\u{E74D}';
     pub const SEEN: char = '\u{E7B3}';

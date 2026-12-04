@@ -56,7 +56,7 @@ jobs:
           $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\NetScan.lnk"
           foreach ($time in 1..2) {
             Run ".\NetScan-Setup-0.0.0.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=0"
-            foreach ($made in "$dir\NetScan.exe", "$dir\THIRD-PARTY-NOTICES.txt", $key, $link) {
+            foreach ($made in "$dir\NetScan.exe", "$dir\THIRD-PARTY-LICENSES.txt", $key, $link) {
               if (-not (Test-Path $made)) { throw "$made is missing" }
             }
           }
