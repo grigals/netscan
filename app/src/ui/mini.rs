@@ -76,7 +76,7 @@ impl Mini {
         let p = ui.painter();
         let middle = rect.min.y + HEAD_HEIGHT / 2.0 + 2.0;
         logo(p, Rect::from_center_size(pos2(rect.min.x + 20.0, middle), Vec2::splat(16.0)));
-        p.text(pos2(rect.min.x + 36.0, middle), Align2::LEFT_CENTER, "Watched devices", semibold(12.5), pal::muted());
+        p.text(pos2(rect.min.x + 36.0, middle), Align2::LEFT_CENTER, "Monitored devices", semibold(12.5), pal::muted());
         let corner = Rect::from_center_size(pos2(rect.max.x - 22.0, middle), Vec2::splat(34.0));
         let mut top = ui.new_child(egui::UiBuilder::new().max_rect(corner));
         if icon_button(&mut top, true, ic::CLOSE, "Close").clicked() || ui.input(|i| i.viewport().close_requested()) {
