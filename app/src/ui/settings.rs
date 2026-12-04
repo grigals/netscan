@@ -26,11 +26,11 @@ const PAGES: [(Page, char, &str, &str, bool); 10] = [
     (Page::List, ic::BRUSH, "Appearance", "Glass, colours and the list", false),
     (Page::Scanning, ic::NETWORK, "Scanning", "Which network, and how often", false),
     (Page::Notifications, ic::BELL, "Notifications", "Sounds and tray messages", true),
-    (Page::Watch, ic::STAR, "Watch list", "The devices you care about", true),
+    (Page::Watch, ic::STAR, "Monitored devices", "The devices you care about", true),
     (Page::Commands, ic::COMMAND, "Commands", "Run something when a device comes or goes", true),
     (Page::Keys, ic::KEYBOARD, "Shortcuts", "Keys for everything", false),
     (Page::Files, ic::FOLDER, "Backup and files", "Where settings are kept, and starting over", false),
-    (Page::Updates, ic::SYNC, "Updates", "New versions from GitHub", true),
+    (Page::Updates, ic::SYNC, "Updates", "New versions from GitHub", false),
     (Page::About, ic::INFO, "About", "Version and licences", false),
 ];
 
@@ -60,8 +60,8 @@ const TITLES: [(Page, &[&str]); 10] = [
         Page::Scanning,
         &["Network adapter", "Addresses", "Scan when NetScan starts", "Keep scanning in the background", "Time between scans"],
     ),
-    (Page::Notifications, &["Tray message", "Sound", "Only devices on the watch list", "Only devices never seen before"]),
-    (Page::Watch, &["Alert me about watched devices", "IP or MAC address"]),
+    (Page::Notifications, &["Tray message", "Sound", "Only monitored devices", "Only devices never seen before"]),
+    (Page::Watch, &["Alert me about monitored devices", "IP or MAC address"]),
     (Page::Commands, &["A new device appears", "A device disconnects"]),
     (Page::Keys, &[]),
     (Page::Files, &["Settings file", "Data folder", "Reset all settings"]),
@@ -74,7 +74,7 @@ const KEYS: [(&str, &str); 19] = [
     ("Devices", ""),
     ("Scan / stop", "F5 / F8"),
     ("Open a device", "Enter, F2 or Alt+Enter"),
-    ("Watch a device", "Ctrl+T"),
+    ("Monitor a device", "Ctrl+T"),
     ("Select all / none", "Ctrl+A / Ctrl+D"),
     ("Copy whole rows", "Ctrl+C"),
     ("Save the selected devices", "Ctrl+S"),
@@ -308,7 +308,7 @@ impl App {
         });
         muted(ui, "Changes saved to the settings file apply at once, so a copy of it is a backup.");
         group(ui, |ui| {
-            row(ui, "Reset all settings", "Known devices and the watch list stay", |ui| {
+            row(ui, "Reset all settings", "Known and monitored devices stay", |ui| {
                 if !set.resetting {
                     set.resetting = ui.button("Reset...").clicked();
                     return;
@@ -465,21 +465,21 @@ impl App {
         });
         section(ui, "Which devices");
         group(ui, |ui| {
-            d |= switch_row(ui, "Only devices on the watch list", "When one disconnects or comes back", &mut self.cfg.watch_only);
+            d |= switch_row(ui, "Only monitored devices", "When one disconnects or comes back", &mut self.cfg.watch_only);
             d |= switch_row(
                 ui,
                 "Only devices never seen before",
                 "When one joins; not when a known device comes back",
                 &mut self.cfg.new_only,
             );
-            row(ui, "Watch list", &format!("{} address(es)", self.cfg.watch.len()), |ui| {
+            row(ui, "Monitored devices", &format!("{} address(es)", self.cfg.watch.len()), |ui| {
                 if ui.button("Edit").clicked() {
                     set.page = Page::Watch;
                 }
             });
         });
         ui.add_space(6.0);
-        muted(ui, "With both off, every device is announced. With both on, watched devices and new ones are.");
+        muted(ui, "With both off, every device is announced. With both on, monitored devices and new ones are.");
         let c = &self.cfg;
         if !c.background && c.alerts_on() {
             ui.colored_label(pal::dark_amber(), "Background scanning is off, so changes are only noticed when you scan.");
@@ -488,7 +488,7 @@ impl App {
             ui.colored_label(pal::dark_amber(), "New devices are only announced with a tray message or sound for new devices on.");
         }
         if c.watch_only && !c.new_only && c.watch.is_empty() {
-            ui.colored_label(pal::dark_amber(), "The watch list is empty, so nothing will be announced.");
+            ui.colored_label(pal::dark_amber(), "No devices are monitored yet, so nothing will be announced.");
         }
         d
     }
@@ -496,13 +496,13 @@ impl App {
     fn watch_list(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         let mut d = false;
         let mut remove = None;
-        muted(ui, "1.  Click the star next to a device in the list. Devices you watch have their own filter there.");
+        muted(ui, "1.  Click the star next to a device in the list. Monitored devices have their own filter there.");
         muted(ui, "2.  Switch alerts on here. NetScan then tells you when one of them disconnects or comes back.");
         ui.add_space(8.0);
         group(ui, |ui| {
             let covered = self.cfg.watch_only || !self.cfg.new_only;
             let mut on = covered && self.cfg.balloon_new && self.cfg.balloon_gone;
-            if switch_row(ui, "Alert me about watched devices", "A tray message when one disconnects or comes back", &mut on) {
+            if switch_row(ui, "Alert me about monitored devices", "A tray message when one disconnects or comes back", &mut on) {
                 if on {
                     (self.cfg.balloon_new, self.cfg.balloon_gone) = (true, true);
                     self.cfg.watch_only = true;
@@ -536,7 +536,7 @@ impl App {
                 }
             });
         });
-        section(ui, "Watched");
+        section(ui, "Monitored");
         let devices = self.s.state().devices.clone();
         group(ui, |ui| {
             if self.cfg.watch.is_empty() {
@@ -575,7 +575,7 @@ impl App {
             });
         });
         ui.add_space(6.0);
-        muted(ui, "%ip% and %mac% are replaced with the device's addresses. Commands run for every device, watched or not.");
+        muted(ui, "%ip% and %mac% are replaced with the device's addresses. Commands run for every device, monitored or not.");
         left && self.take_commands(set)
     }
 
@@ -591,16 +591,16 @@ impl App {
                 d |= stepper(ui, &mut self.cfg.text_size, store::TEXT_SIZES, 0.5, names);
             });
             d |= switch_row(ui, "Compact list", "Low rows, so more devices fit on the screen (Ctrl+L)", &mut self.cfg.compact);
-            d |= switch_row(ui, "Striped rows", "", &mut self.cfg.shade_rows);
+            d |= switch_row(ui, "Striped rows", "Every other row is shaded, so a line is easier to follow", &mut self.cfg.shade_rows);
             d |= switch_row(ui, "Grid lines", "", &mut self.cfg.grid_lines);
             d |= switch_row(ui, "Only active devices", "Hides everything that is red", &mut self.cfg.only_active);
             d |= switch_row(ui, "Icons only in the side list", "More room for your devices (Ctrl+B)", &mut self.cfg.side_small);
             d |= switch_row(ui, "Status bar", "Below the list", &mut self.cfg.status_bar);
         });
-        section_beta(ui, "Mini monitor");
+        section(ui, "Mini monitor");
         group(ui, |ui| {
             let mut on = self.cfg.mini;
-            if switch_row(ui, "Show the mini monitor", "A small window with the live ping of watched devices (Ctrl+M)", &mut on) {
+            if switch_row(ui, "Show the mini monitor", "A small window with the live ping of monitored devices (Ctrl+M)", &mut on) {
                 cmds.push(Cmd::Mini);
             }
         });

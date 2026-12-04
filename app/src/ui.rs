@@ -32,7 +32,7 @@ mod widgets;
 use device::Properties;
 use settings::{Page, Settings};
 use top::Show;
-use widgets::{pill_size, semibold, star, tile};
+use widgets::{semibold, star, tile};
 
 type RowKey = (Mac, u32);
 
@@ -548,11 +548,11 @@ impl App {
         let on = store::toggle_watch(&mut self.cfg.watch, d);
         let who = device::name_of(d);
         self.note = if !on {
-            format!("{who} is no longer watched")
+            format!("{who} is no longer monitored")
         } else if self.cfg.alerts_on() {
-            format!("Watching {who}")
+            format!("Monitoring {who}")
         } else {
-            format!("Watching {who}; alerts are off, see Settings > Watch list")
+            format!("Monitoring {who}; alerts are off, see Settings > Monitored devices")
         };
         self.push();
     }
@@ -749,9 +749,9 @@ impl App {
                             pos2(cell.min.x + 8.0 + z.tile + 11.0 + z.star / 2.0, cell.center().y),
                             Vec2::splat(z.star + 8.0),
                         );
-                        let tip = if on { "Watched; click to stop" } else { "Watch this device" };
+                        let tip = if on { "Monitored; click to stop" } else { "Monitor this device" };
                         let hit = ui.interact(spot, ui.scope_id().with((row.dev.key(), "star")), Sense::CLICK);
-                        hit.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Watch"));
+                        hit.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Monitor"));
                         star(painter, spot.center(), z.star, on, hit.hovered());
                         if hit.on_hover_text(tip).clicked() {
                             starred = Some(i);
@@ -776,11 +776,7 @@ impl App {
                     let bold = semibold(z.font);
                     let font = if c.col == Col::Ip && row.dev.fresh { &bold } else { &font };
                     let text = &row.cells[c.col as usize];
-                    if c.col == Col::Mac && k != 0 && net::is_random(&row.dev.mac) {
-                        mac_cell(ui, painter, cell, text, font, color, ui.scope_id().with((row.dev.key(), "random")));
-                    } else {
-                        cell_text(painter, cell, left, text, font, color);
-                    }
+                    cell_text(painter, cell, left, text, font, color);
                 }
                 if self.cfg.grid_lines {
                     painter.hline(r.x_range(), r.max.y - 0.5, Stroke::new(1.0, pal::line()));
@@ -811,7 +807,7 @@ impl App {
         });
         if n == 0 {
             let t = if self.show == Show::Watched && self.cfg.watch.is_empty() {
-                "Nothing is watched yet. Click the star next to a device."
+                "Nothing is monitored yet. Click the star next to a device."
             } else if self.show == Show::New && self.find.trim().is_empty() {
                 "No new devices. One that was never seen before shows up here until you open it."
             } else if self.show != Show::All || !self.find.trim().is_empty() {
@@ -1217,8 +1213,8 @@ fn row_menu(ui: &mut Ui, active: bool, mac_on: bool, ip_on: bool, cmds: &mut Vec
     item(ui, true, "Save Selected Items...", "Ctrl+S", Cmd::Save);
     item(ui, true, "HTML Report - Selected Items", "", Cmd::ReportSelected);
     ui.separator();
-    item(ui, true, if mac_on { "Stop Watching This Device (MAC)" } else { "Watch This Device (MAC)" }, "", Cmd::WatchMac);
-    item(ui, true, if ip_on { "Stop Watching This IP Address" } else { "Watch This IP Address" }, "", Cmd::WatchIp);
+    item(ui, true, if mac_on { "Stop Monitoring This Device (MAC)" } else { "Monitor This Device (MAC)" }, "", Cmd::WatchMac);
+    item(ui, true, if ip_on { "Stop Monitoring This IP Address" } else { "Monitor This IP Address" }, "", Cmd::WatchIp);
     ui.separator();
     item(ui, !active, "Forget This Device", "", Cmd::Forget);
 }
@@ -1237,25 +1233,6 @@ fn cell_text(p: &Painter, cell: Rect, left: f32, text: &str, font: &FontId, colo
     let end = cell.min.x + left + g.size().x;
     p.galley(pos2(cell.min.x + left, y), g, color);
     end
-}
-
-const RANDOM_MARK: &str = "R";
-const RANDOM_TIP: &str = "Randomised MAC";
-
-/// After a made-up MAC address, a small "R" label; dropped when the column is too narrow.
-fn mac_cell(ui: &Ui, p: &Painter, cell: Rect, text: &str, font: &FontId, color: Color32, id: egui::Id) {
-    const GAP: f32 = 6.0;
-    let pill = pill_size(p, RANDOM_MARK);
-    let text_w = p.layout_no_wrap(text.to_owned(), font.clone(), color).size().x;
-    if 7.0 + text_w + GAP + pill.x + 5.0 > cell.width() {
-        cell_text(p, cell, 7.0, text, font, color);
-        return;
-    }
-    let end = cell_text(p, cell, 7.0, text, font, color);
-    let r = widgets::pill(p, pos2(end + GAP, cell.center().y), RANDOM_MARK, pal::blue(), pal::alpha(pal::blue(), 34));
-    let hit = ui.interact(r, id, Sense::hover());
-    hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, RANDOM_TIP));
-    hit.on_hover_text(RANDOM_TIP);
 }
 
 /// One bar per scan, the newest on the right.
