@@ -12,19 +12,63 @@ pub enum Page {
     Watch,
     Commands,
     List,
+    Updates,
     About,
 }
 
 /// Page, icon, name, what it is for, and whether it is still hardly tested.
-const PAGES: [(Page, char, &str, &str, bool); 7] = [
-    (Page::General, ic::SETTINGS, "General", "Tray icon and updates", false),
+const PAGES: [(Page, char, &str, &str, bool); 8] = [
+    (Page::General, ic::SETTINGS, "General", "The tray icon", false),
     (Page::Scanning, ic::NETWORK, "Scanning", "Which network, and how often", false),
     (Page::Notifications, ic::BELL, "Notifications", "Sounds and tray messages", true),
     (Page::Watch, ic::STAR, "Watch list", "The devices you care about", true),
     (Page::Commands, ic::COMMAND, "Commands", "Run something when a device comes or goes", true),
     (Page::List, ic::BRUSH, "Appearance", "Glass, colours and the list", false),
+    (Page::Updates, ic::SYNC, "Updates", "New versions from GitHub", true),
     (Page::About, ic::INFO, "About", "Version and licences", false),
 ];
+
+/// The settings that can be looked for.
+const TITLES: [(Page, &[&str]); 8] = [
+    (Page::General, &["Icon in the tray"]),
+    (
+        Page::Scanning,
+        &["Network adapter", "Addresses", "Scan when NetScan starts", "Keep scanning in the background", "Time between scans"],
+    ),
+    (Page::Notifications, &["Tray message", "Sound", "Only devices on the watch list", "Only devices never seen before"]),
+    (Page::Watch, &["Alert me about watched devices", "IP or MAC address"]),
+    (Page::Commands, &["A new device appears", "A device disconnects"]),
+    (
+        Page::List,
+        &[
+            "Theme",
+            "Accent colour",
+            "Size",
+            "Glass",
+            "Tint",
+            "Text size",
+            "Compact list",
+            "Striped rows",
+            "Grid lines",
+            "Only active devices",
+            "Icons only in the side list",
+            "Status bar",
+            "Show the mini monitor",
+            "Columns and their order",
+        ],
+    ),
+    (Page::Updates, &["Check automatically", "Include test versions", "GitHub address"]),
+    (Page::About, &["Source and releases", "Licence", "Third-party notices"]),
+];
+
+/// Every setting whose name, with that of its page, holds these words.
+fn look_for(what: &str) -> Vec<(Page, &'static str)> {
+    let what = what.to_lowercase();
+    let words: Vec<&str> = what.split_whitespace().collect();
+    let hit = |text: &str| words.iter().all(|w| text.contains(w));
+    let all = TITLES.iter().flat_map(|(page, titles)| titles.iter().map(|t| (*page, *t)));
+    all.filter(|(page, title)| hit(&format!("{title} {}", PAGES[*page as usize].2).to_lowercase())).collect()
+}
 
 pub struct Settings {
     page: Page,
@@ -35,6 +79,12 @@ pub struct Settings {
     command_new: String,
     command_gone: String,
     watch: String,
+    /// The GitHub address while it is typed.
+    repo: String,
+    pub(super) find: String,
+    find_focus: bool,
+    /// A colour is being chosen; it is saved when the pointer is let go.
+    colouring: bool,
 }
 
 impl App {
@@ -48,6 +98,10 @@ impl App {
             command_new: self.cfg.command_new.clone(),
             command_gone: self.cfg.command_gone.clone(),
             watch: String::new(),
+            repo: self.cfg.repository.clone(),
+            find: String::new(),
+            find_focus: false,
+            colouring: false,
         };
         if set.from.trim().is_empty() || set.to.trim().is_empty() {
             let (lo, hi) = self.s.state().range;
@@ -107,20 +161,36 @@ impl App {
         let Some(mut set) = self.settings.take() else { return };
         let (mut back, mut dirty) = (false, false);
         let was = set.page;
+        let ctrl_f = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
+        if ui.input_mut(|i| i.consume_shortcut(&ctrl_f)) {
+            set.find_focus = true;
+            if self.cfg.side_small {
+                cmds.push(Cmd::Side);
+            }
+        }
         ui.scope_builder(egui::UiBuilder::new().max_rect(side), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             if side_head(ui, "Settings") {
                 cmds.push(Cmd::Side);
             }
             back = nav(ui, ic::BACK, "Back to devices", Tail::Nothing, false, None);
+            ui.add_space(6.0);
+            find_box(ui, &mut set, cmds);
             ui.add_space(8.0);
+            let finding = !set.find.trim().is_empty();
             for (page, glyph, name, _, beta) in PAGES {
-                if nav(ui, glyph, name, if beta { Tail::Beta } else { Tail::Nothing }, set.page == page, None) {
+                if nav(ui, glyph, name, if beta { Tail::Beta } else { Tail::Nothing }, set.page == page && !finding, None) {
                     set.page = page;
+                    set.find.clear();
                 }
             }
         });
         panel(ui.painter(), main);
+        if !set.find.trim().is_empty() && !back {
+            findings(ui, main, &mut set);
+            self.settings = Some(set);
+            return;
+        }
         ui.scope_builder(egui::UiBuilder::new().max_rect(main.shrink2(vec2(24.0, 2.0))), |ui| {
             ScrollArea::vertical().id_salt(set.page as usize).auto_shrink(false).show(ui, |ui| {
                 ui.set_width(ui.available_width().min(860.0));
@@ -134,13 +204,14 @@ impl App {
                 muted(ui, about);
                 ui.add_space(8.0);
                 dirty |= match set.page {
-                    Page::General => self.general(ui, cmds),
+                    Page::General => self.general(ui),
                     Page::Scanning => self.scanning(ui, &mut set),
                     Page::Notifications => self.notifications(ui, &mut set),
                     Page::Watch => self.watch_list(ui, &mut set),
                     Page::Commands => self.commands(ui, &mut set),
-                    Page::List => self.list_look(ui, cmds),
-                    Page::About => about_page(ui),
+                    Page::List => self.list_look(ui, &mut set, cmds),
+                    Page::Updates => self.updates(ui, &mut set, cmds),
+                    Page::About => self.about_page(ui),
                 };
                 ui.add_space(20.0);
             });
@@ -157,39 +228,88 @@ impl App {
         }
     }
 
-    fn general(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) -> bool {
+    fn general(&mut self, ui: &mut Ui) -> bool {
         let mut d = false;
         group(ui, |ui| {
             d |= switch_row(ui, "Icon in the tray", "Minimizing then hides the window there", &mut self.cfg.tray);
         });
-        section_beta(ui, "Updates");
+        d
+    }
+
+    fn updates(&mut self, ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) -> bool {
+        let mut d = false;
+        ui.spacing_mut().item_spacing.y = 8.0;
+        card(ui, |ui| update_card(ui, cmds));
+        let cfg = &mut self.cfg;
+        group(ui, |ui| d |= switch_row(ui, "Check automatically", "Once a day; nothing is downloaded until you ask", &mut cfg.auto_update));
+        group(ui, |ui| d |= switch_row(ui, "Include test versions", "Newer, but less tried", &mut cfg.test_versions));
         group(ui, |ui| {
-            d |= switch_row(ui, "Look for updates", "Once a day; nothing is downloaded until you ask", &mut self.cfg.auto_update);
-            let text = match update::status() {
-                Status::Idle => "Not checked yet".to_owned(),
-                Status::Checking => "Checking...".to_owned(),
-                Status::Downloading(v) => format!("Downloading {v}..."),
-                Status::Ready(v, _) => format!("{v} is ready; installed when you close NetScan"),
-                Status::UpToDate => "You have the newest version".to_owned(),
-                Status::Available(v) => format!("{v} is available"),
-                Status::Failed(e) => format!("The check failed: {e}"),
-            };
-            row(ui, "Check for updates", &text, |ui| {
-                if matches!(update::status(), Status::Ready(..)) {
-                    if ui.button("Restart to update").clicked() {
-                        cmds.push(Cmd::InstallUpdate);
+            row(ui, "GitHub address", "Where releases are published, as owner/name", |ui| {
+                let clean = update::clean_repository(&set.repo);
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                let (glyph, c) = if clean.is_some() { (ic::ONLINE, pal::green()) } else { (ic::WARN, pal::dark_amber()) };
+                icon_at(ui.painter(), r.center(), glyph, 14.0, c);
+                let field = TextEdit::singleline(&mut set.repo).desired_width(190.0).hint_text(update::REPO);
+                if ui.add(field).lost_focus() {
+                    if let Some(repo) = clean {
+                        d |= repo != cfg.repository;
+                        cfg.repository = repo;
                     }
-                } else if matches!(update::status(), Status::Available(_)) {
-                    let text = if update::installed() { "Download" } else { "Open the download page" };
-                    if ui.button(text).clicked() {
-                        cmds.push(Cmd::DownloadUpdate);
-                    }
-                } else if ui.button("Check now").clicked() {
-                    cmds.push(Cmd::CheckUpdate);
+                    set.repo = cfg.repository.clone();
                 }
             });
         });
+        if cfg.repository != update::REPO {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(pal::dark_amber(), "Updates come from another address. Use only one you trust.");
+                if ui.link("Use the usual one").clicked() {
+                    cfg.repository = update::REPO.to_owned();
+                    set.repo = cfg.repository.clone();
+                    d = true;
+                }
+            });
+        }
+        muted(ui, "Every download is checked against its published checksum before it is installed.");
         d
+    }
+
+    fn about_page(&self, ui: &mut Ui) -> bool {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        card(ui, about_head);
+        group(ui, |ui| {
+            row(ui, "Source and releases", &format!("github.com/{}", update::REPO), |ui| {
+                if open_button(ui, "Open") {
+                    win::open(&format!("https://github.com/{}", update::REPO));
+                }
+            });
+        });
+        let (known, here) = {
+            let state = self.s.state();
+            (state.devices.len(), state.devices.iter().filter(|d| d.active).count())
+        };
+        group(ui, |ui| row(ui, "Devices", &format!("{known} known, {here} online"), |_| {}));
+        group(ui, |ui| {
+            row(ui, "Licence", "MIT", |_| {});
+            row(ui, "Maker names", "From the public IEEE list", |_| {});
+            let file = std::env::current_exe().ok().map(|e| e.with_file_name("THIRD-PARTY-NOTICES.txt")).filter(|f| f.exists());
+            let hint = if file.is_some() { "" } else { "Come with the installed program" };
+            row(ui, "Third-party notices", hint, |ui| {
+                if let Some(file) = file
+                    && open_button(ui, "Open")
+                {
+                    win::open(&file.to_string_lossy());
+                }
+            });
+            let crashes = crate::crash::folder().filter(|f| !self.s.demo && !crate::crash::reports(f).is_empty());
+            if let Some(folder) = crashes {
+                row(ui, "Crash reports", "They stay on this computer", |ui| {
+                    if open_button(ui, "Open folder") {
+                        win::open(&folder.to_string_lossy());
+                    }
+                });
+            }
+        });
+        false
     }
 
     fn scanning(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
@@ -368,48 +488,23 @@ impl App {
         left && self.take_commands(set)
     }
 
-    fn list_look(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) -> bool {
-        let mut d = false;
-        group(ui, |ui| {
-            row(ui, "Theme", "", |ui| {
-                let themes = [(Theme::System, "Like Windows"), (Theme::Dark, "Dark"), (Theme::Light, "Light")];
-                d |= segmented(ui, &mut self.cfg.theme, &themes);
-            });
-            let hint = if self.cfg.glass != Glass::Off && !pal::is_glass() && self.shot.is_none() {
-                "Not available here: needs Windows 11 22H2 or newer"
-            } else {
-                "Acrylic blurs what is behind, Mica takes the wallpaper's colours"
-            };
-            row(ui, "Glass", hint, |ui| {
-                let kinds = [(Glass::Acrylic, "Acrylic"), (Glass::Mica, "Mica"), (Glass::Deep, "Deep Mica"), (Glass::Off, "Off")];
-                d |= segmented(ui, &mut self.cfg.glass, &kinds);
-            });
-            if self.cfg.glass != Glass::Off {
-                row(ui, "Tint", "0 is the clearest glass, 100 nearly solid", |ui| {
-                    let r = ui.add(egui::Slider::new(&mut self.cfg.tint, 0..=100).suffix(" %"));
-                    self.repaint_look |= r.changed();
-                    d |= r.drag_stopped() || r.lost_focus();
-                });
-            }
-            row(ui, "Accent colour", "", |ui| {
-                for (colour, name) in pal::ACCENTS.iter().rev() {
-                    if swatch(ui, colour, name, self.cfg.accent.eq_ignore_ascii_case(colour)) {
-                        self.cfg.accent = (*colour).to_owned();
-                        d = true;
-                    }
-                }
-            });
-        });
+    fn list_look(&mut self, ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) -> bool {
+        section(ui, "Colours");
+        let mut d = self.colours(ui, set);
+        section(ui, "Glass");
+        d |= self.glass(ui);
         section(ui, "List");
         group(ui, |ui| {
-            row(ui, "Text size", "Also Ctrl+Plus, Ctrl+Minus and Ctrl+0, or Ctrl and the mouse wheel over the list", |ui| {
-                let r = ui.add(egui::Slider::new(&mut self.cfg.text_size, store::TEXT_SIZES).step_by(0.5).suffix(" px"));
-                d |= r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged());
+            row(ui, "Text size", "Of the list. Ctrl and the mouse wheel change it too", |ui| {
+                let names = ["Smaller text (Ctrl+Minus)", "Larger text (Ctrl+Plus)"];
+                d |= stepper(ui, &mut self.cfg.text_size, store::TEXT_SIZES, 0.5, names);
             });
             d |= switch_row(ui, "Compact list", "Low rows, so more devices fit on the screen (Ctrl+L)", &mut self.cfg.compact);
-            d |= switch_row(ui, "Grid lines", "", &mut self.cfg.grid_lines);
             d |= switch_row(ui, "Striped rows", "", &mut self.cfg.shade_rows);
+            d |= switch_row(ui, "Grid lines", "", &mut self.cfg.grid_lines);
             d |= switch_row(ui, "Only active devices", "Hides everything that is red", &mut self.cfg.only_active);
+            d |= switch_row(ui, "Icons only in the side list", "More room for your devices (Ctrl+B)", &mut self.cfg.side_small);
+            d |= switch_row(ui, "Status bar", "Below the list", &mut self.cfg.status_bar);
         });
         section_beta(ui, "Mini monitor");
         group(ui, |ui| {
@@ -429,37 +524,206 @@ impl App {
         });
         d
     }
-}
 
-fn about_page(ui: &mut Ui) -> bool {
-    group(ui, |ui| {
-        row(ui, "NetScan", &format!("Version {}", env!("CARGO_PKG_VERSION")), |_| {});
-        row(ui, "Licence", "MIT", |_| {});
-        row(ui, "Maker names", "From the public IEEE list", |_| {});
-        let crashes = crate::crash::folder().filter(|f| !crate::crash::reports(f).is_empty());
-        if let Some(folder) = crashes {
-            row(ui, "Crash reports", "They stay on this computer", |ui| {
-                if ui.button("Open folder").clicked() {
-                    win::open(&folder.to_string_lossy());
+    fn colours(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
+        let mut d = false;
+        group(ui, |ui| {
+            row(ui, "Theme", "", |ui| {
+                let themes = [(Theme::System, "Like Windows"), (Theme::Dark, "Dark"), (Theme::Light, "Light")];
+                d |= segmented(ui, &mut self.cfg.theme, &themes);
+            });
+            row(ui, "Accent colour", "Of what is chosen", |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let c = pal::hex(&self.cfg.accent);
+                let mut rgb = [c.r(), c.g(), c.b()];
+                if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Any other colour").changed() {
+                    self.cfg.accent = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+                    self.repaint_look = true;
+                    set.colouring = true;
+                }
+                for (colour, name) in pal::ACCENTS.iter().rev() {
+                    if swatch(ui, colour, name, self.cfg.accent.eq_ignore_ascii_case(colour)) {
+                        self.cfg.accent = (*colour).to_owned();
+                        d = true;
+                    }
                 }
             });
-        }
-        let file = std::env::current_exe().ok().map(|e| e.with_file_name("THIRD-PARTY-NOTICES.txt")).filter(|f| f.exists());
-        if let Some(file) = file {
-            row(ui, "Third-party notices", "", |ui| {
-                if ui.button("Open").clicked() {
-                    win::open(&file.to_string_lossy());
+            row(ui, "Size", "Of everything in the window, in percent", |ui| {
+                let mut percent = f32::from(self.cfg.size);
+                let range = f32::from(*store::SIZES.start())..=f32::from(*store::SIZES.end());
+                if stepper(ui, &mut percent, range, 10.0, ["Smaller", "Larger"]) {
+                    self.cfg.size = percent as u16;
+                    d = true;
                 }
             });
+        });
+        if set.colouring && !ui.input(|i| i.pointer.any_down()) {
+            set.colouring = false;
+            d = true;
         }
-    });
-    false
+        d
+    }
+
+    fn glass(&mut self, ui: &mut Ui) -> bool {
+        let mut d = false;
+        group(ui, |ui| {
+            let hint = if self.cfg.glass != Glass::Off && !pal::is_glass() && self.shot.is_none() {
+                "Not available here: needs Windows 11 22H2 or newer"
+            } else {
+                "Acrylic blurs what is behind, Mica takes the wallpaper's colours"
+            };
+            row(ui, "Glass", hint, |ui| {
+                let kinds = [(Glass::Acrylic, "Acrylic"), (Glass::Mica, "Mica"), (Glass::Deep, "Deep Mica"), (Glass::Off, "Off")];
+                d |= segmented(ui, &mut self.cfg.glass, &kinds);
+            });
+            if self.cfg.glass != Glass::Off {
+                row(ui, "Tint", "0 is the clearest glass, 100 nearly solid", |ui| {
+                    slider_look(ui);
+                    let r = ui.add(egui::Slider::new(&mut self.cfg.tint, 0..=100).suffix(" %"));
+                    self.repaint_look |= r.changed();
+                    d |= r.drag_stopped() || r.lost_focus();
+                });
+            }
+        });
+        d
+    }
 }
 
-/// Settings that belong together.
-fn group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 8.0;
-        add(ui);
+fn about_head(ui: &mut Ui) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
+        logo(ui.painter(), r);
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add_space(4.0);
+            heading(ui, "NetScan", 20.0);
+            muted(ui, &format!("Version {}  \u{00b7}  a network scanner for Windows", env!("CARGO_PKG_VERSION")));
+        });
     });
+    ui.add_space(6.0);
+}
+
+/// How it stands with updates, and the one thing to do about it.
+fn update_card(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
+    let here = format!("NetScan {}", env!("CARGO_PKG_VERSION"));
+    let status = update::status();
+    let (glyph, colour, title, more) = match &status {
+        Status::Idle => (ic::SYNC, pal::accent(), "Not checked yet".to_owned(), here),
+        Status::Checking => (ic::SYNC, pal::accent(), "Checking...".to_owned(), here),
+        Status::UpToDate => (ic::ONLINE, pal::green(), "You have the newest version".to_owned(), here),
+        Status::Available(v) => (ic::DOWNLOAD, pal::accent(), format!("{v} is available"), format!("You have {here}")),
+        Status::Downloading(v) => (ic::DOWNLOAD, pal::accent(), format!("Downloading {v}..."), format!("You have {here}")),
+        Status::Ready(v, _) => (ic::ONLINE, pal::green(), format!("{v} is ready"), "Installed when you close NetScan".to_owned()),
+        Status::Failed(e) => (ic::WARN, pal::dark_amber(), "That didn't work".to_owned(), e.clone()),
+    };
+    let action = match &status {
+        Status::Available(_) if update::installed() => Some((ic::DOWNLOAD, "Download", Cmd::DownloadUpdate)),
+        Status::Available(_) => Some((ic::OPEN, "Open the download page", Cmd::DownloadUpdate)),
+        Status::Ready(..) => Some((ic::SYNC, "Restart to update", Cmd::InstallUpdate)),
+        Status::Checking | Status::Downloading(_) => None,
+        _ => Some((ic::SYNC, "Check now", Cmd::CheckUpdate)),
+    };
+    const MEDAL: f32 = 42.0;
+    let height = MEDAL + 8.0;
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), height), egui::Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_height(height);
+        medal(ui, glyph, colour, MEDAL);
+        let words = pos2(ui.cursor().min.x + 4.0, ui.max_rect().center().y);
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            match action {
+                Some((glyph, text, cmd)) => {
+                    if primary(ui, glyph, text, None).clicked() {
+                        cmds.push(cmd);
+                    }
+                }
+                None => {
+                    ui.spinner();
+                }
+            }
+            let room = ui.min_rect().min.x - words.x - 12.0;
+            one_line(ui.painter(), words - vec2(0.0, 9.0), &title, semibold(14.0), pal::text(), room);
+            one_line(ui.painter(), words + vec2(0.0, 10.0), &more, FontId::proportional(12.0), pal::faint(), room);
+        });
+    });
+}
+
+/// The box that looks for a setting; only its icon where the side list is small.
+fn find_box(ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) {
+    if ui.available_width() < ICONS_ONLY {
+        if nav(ui, ic::SEARCH, "Find a setting (Ctrl+F)", Tail::Nothing, false, None) {
+            cmds.push(Cmd::Side);
+            set.find_focus = true;
+        }
+        return;
+    }
+    let id = egui::Id::unique("find a setting");
+    if std::mem::take(&mut set.find_focus) {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    let entered = search_field(ui, &mut set.find, "Find a setting", id).lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    if entered
+        && !set.find.trim().is_empty()
+        && let Some(first) = look_for(&set.find).first()
+    {
+        go_to(ui, set, *first);
+    }
+}
+
+fn go_to(ui: &Ui, set: &mut Settings, (page, title): (Page, &str)) {
+    set.page = page;
+    set.find.clear();
+    mark_found(ui.ctx(), title);
+}
+
+/// The settings that were found, in place of a page.
+fn findings(ui: &mut Ui, main: Rect, set: &mut Settings) {
+    let list = look_for(&set.find);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(main.shrink2(vec2(24.0, 2.0))), |ui| {
+        ScrollArea::vertical().id_salt("findings").auto_shrink(false).show(ui, |ui| {
+            ui.set_width(ui.available_width().min(860.0));
+            ui.add_space(18.0);
+            heading(ui, "Settings", 22.0);
+            muted(ui, if list.is_empty() { "Nothing found" } else { "Enter opens the first one" });
+            ui.add_space(8.0);
+            if list.is_empty() {
+                return;
+            }
+            group(ui, |ui| {
+                for found in list {
+                    row(ui, found.1, PAGES[found.0 as usize].2, |ui| {
+                        if ui.button("Show").clicked() {
+                            go_to(ui, set, found);
+                        }
+                    });
+                }
+            });
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_is_found_by_its_name_or_its_page() {
+        assert!(look_for("COMPACT") == [(Page::List, "Compact list")]);
+        assert!(look_for("bar status") == [(Page::List, "Status bar")]);
+        assert!(look_for("updates").iter().all(|f| f.0 == Page::Updates));
+        assert!(look_for("no such setting").is_empty());
+    }
+
+    #[test]
+    fn every_setting_that_can_be_found_is_on_a_page() {
+        let bare = |t: &str| t.split_whitespace().collect::<String>();
+        let code = bare(include_str!("settings.rs"));
+        for (i, (page, titles)) in TITLES.iter().enumerate() {
+            assert!(*page as usize == i && PAGES[i].0 == *page && !titles.is_empty());
+            for title in *titles {
+                assert!(code.contains(&bare(&format!("(ui, \"{title}\","))), "{title}");
+            }
+        }
+    }
 }

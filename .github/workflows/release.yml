@@ -37,16 +37,11 @@ jobs:
       - name: Build
         working-directory: app
         run: cargo build --release --locked
-      - name: Inno Setup
-        run: |
-          choco install innosetup -y --no-progress
-          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction Ignore | Select-Object -First 1
-          if (-not $iscc) { throw "Inno Setup was not installed" }
-          "ISCC=$iscc" >> $env:GITHUB_ENV
       - name: Installer
         run: |
-          & $env:ISCC "/DAppVersion=$env:VERSION" installer\netscan.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          # The program is its own setup.
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item app/target/release/netscan.exe "dist/NetScan-Setup-$env:VERSION.exe"
       - name: Provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

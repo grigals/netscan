@@ -148,50 +148,122 @@ pub fn announce(s: &Shared, d: &Device, change: Change) {
 
 // ---------------------------------------------------------------- icon
 
-/// The app's icon: a small radar, drawn here.
-pub fn icon_rgba(n: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(n * n * 4);
-    let f = n as f32;
-    for y in 0..n {
-        for x in 0..n {
-            let mut acc = [0f32; 4];
-            for (dx, dy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-                let (px, py) = ((x as f32 + dx) / f, (y as f32 + dy) / f);
-                // Rounded square.
-                let q = |v: f32| ((v - 0.5).abs() - 0.28).max(0.0);
-                if (q(px).powi(2) + q(py).powi(2)).sqrt() > 0.2 {
-                    continue;
-                }
-                let (cx, cy) = (px - 0.5, py - 0.74);
-                let r = (cx * cx + cy * cy).sqrt();
-                let fan = -cy > cx.abs() * 0.9;
-                let lit = r < 0.085 || (fan && ((r - 0.24).abs() < 0.042 || (r - 0.41).abs() < 0.042));
-                let c = if lit {
-                    [255.0, 255.0, 255.0]
-                } else {
-                    [28.0 + 14.0 * (1.0 - py), 104.0 + 40.0 * (1.0 - py), 196.0 + 30.0 * (1.0 - py)]
-                };
-                for k in 0..3 {
-                    acc[k] += c[k];
-                }
-                acc[3] += 1.0;
-            }
-            let a = acc[3].max(1.0);
-            out.extend([(acc[0] / a) as u8, (acc[1] / a) as u8, (acc[2] / a) as u8, (acc[3] * 63.75) as u8]);
-        }
+/// The app's icon, from its own resources (see build.rs), in the size the tray wants.
+fn hicon() -> HICON {
+    const FIRST: *const u16 = std::ptr::without_provenance(1);
+    // SAFETY: the name is a resource number, which Windows tells apart by its size.
+    unsafe {
+        let (w, h) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
+        LoadImageW(GetModuleHandleW(null()) as _, FIRST, IMAGE_ICON, w, h, LR_DEFAULTCOLOR) as HICON
     }
-    out
 }
 
-fn hicon() -> HICON {
-    let mut px = icon_rgba(32);
-    for p in px.as_chunks_mut::<4>().0 {
-        p.swap(0, 2);
-    }
-    let mask = [0u8; 128];
-    // SAFETY: the pictures have the bytes that 32 by 32 pixels need (4 bytes and 1 bit each).
-    unsafe { CreateIcon(null_mut(), 32, 32, 1, 32, mask.as_ptr(), px.as_ptr()) }
+/// The app's icon for the taskbar and Alt+Tab; empty if it can't be read.
+pub fn icon_data() -> eframe::egui::IconData {
+    let read = || {
+        let png = include_bytes!("../assets/icon/colour/png/icon-64.png");
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().ok()?;
+        let mut rgba = vec![0; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut rgba).ok()?;
+        (info.color_type == png::ColorType::Rgba).then_some(eframe::egui::IconData { rgba, width: info.width, height: info.height })
+    };
+    read().unwrap_or_default()
 }
+
+// ---------------------------------------------------------------- setup
+
+#[cfg(feature = "installer")]
+mod setup {
+    use super::w;
+    use std::path::Path;
+    use std::ptr::{null, null_mut};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyW, RegGetValueW, RegSetKeyValueW,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
+
+    /// A text of the current user's part of the registry.
+    pub fn read_string(key: &str, name: &str) -> Option<String> {
+        let mut text = [0u16; 1024];
+        let mut bytes = std::mem::size_of_val(&text) as u32;
+        // SAFETY: the buffer has the length given, and the names end in a zero.
+        let rc = unsafe {
+            let to = text.as_mut_ptr().cast();
+            RegGetValueW(HKEY_CURRENT_USER, w(key).as_ptr(), w(name).as_ptr(), RRF_RT_REG_SZ, null_mut(), to, &mut bytes)
+        };
+        let end = text.iter().position(|c| *c == 0)?;
+        (rc == 0 && end > 0).then(|| String::from_utf16_lossy(&text[..end]))
+    }
+
+    pub fn write_string(key: &str, name: &str, value: &str) {
+        let text = w(value);
+        let bytes = std::mem::size_of_val(&text[..]) as u32;
+        // SAFETY: the texts end in a zero, and the length is that of the value in bytes.
+        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, w(key).as_ptr(), w(name).as_ptr(), REG_SZ, text.as_ptr().cast(), bytes) };
+    }
+
+    pub fn write_number(key: &str, name: &str, value: u32) {
+        // SAFETY: the texts end in a zero, and the value has four bytes.
+        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, w(key).as_ptr(), w(name).as_ptr(), REG_DWORD, (&raw const value).cast(), 4) };
+    }
+
+    /// Only a key without keys below it.
+    pub fn delete_key(key: &str) {
+        // SAFETY: the text ends in a zero.
+        unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, w(key).as_ptr()) };
+    }
+
+    /// The file a process runs.
+    fn program_of(process: HANDLE) -> Option<std::path::PathBuf> {
+        let mut text = [0u16; 1024];
+        let mut length = text.len() as u32;
+        // SAFETY: the buffer has the length given, and the process is open.
+        let ok = unsafe { QueryFullProcessImageNameW(process, 0, text.as_mut_ptr(), &mut length) };
+        (ok != 0).then(|| String::from_utf16_lossy(&text[..length as usize]).into())
+    }
+
+    /// Asks every window of this program to close; true when they are all gone in time.
+    pub fn close_program(exe: &Path, patience: Duration) -> bool {
+        let Ok(exe) = exe.canonicalize() else { return true };
+        let until = Instant::now() + patience;
+        let title = w("NetScan");
+        let mut all_gone = true;
+        let mut window = null_mut();
+        // SAFETY: the title outlives the calls, `id` is a local, and each process is closed once.
+        unsafe {
+            loop {
+                window = FindWindowExW(null_mut(), window, null(), title.as_ptr());
+                if window.is_null() {
+                    return all_gone;
+                }
+                let mut id = 0;
+                GetWindowThreadProcessId(window, &mut id);
+                let process = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+                if process.is_null() {
+                    continue;
+                }
+                if id != std::process::id() && program_of(process).and_then(|p| p.canonicalize().ok()).as_ref() == Some(&exe) {
+                    PostMessageW(window, WM_CLOSE, 0, 0);
+                    let left = until.saturating_duration_since(Instant::now()).as_millis() as u32;
+                    all_gone &= WaitForSingleObject(process, left) == WAIT_OBJECT_0;
+                    window = null_mut(); // the list has changed
+                    if !all_gone {
+                        CloseHandle(process);
+                        return false;
+                    }
+                }
+                CloseHandle(process);
+            }
+        }
+    }
+}
+#[cfg(feature = "installer")]
+pub use setup::*;
 
 // ---------------------------------------------------------------- tray
 
@@ -505,38 +577,10 @@ mod tests {
         assert!(!wanted(&cfg, &other, New) && wanted(&cfg, &mine, Gone));
     }
 
-    /// Draws assets/netscan.ico anew: cargo test write_icon -- --ignored
     #[test]
-    #[ignore = "writes a file"]
-    fn write_icon() {
-        let sizes = [16usize, 20, 24, 32, 40, 48, 64, 256];
-        let mut head = vec![0, 0, 1, 0, sizes.len() as u8, 0];
-        let mut body = Vec::new();
-        for n in sizes {
-            let px = super::icon_rgba(n);
-            let mut pic = Vec::new();
-            if n == 256 {
-                let mut e = png::Encoder::new(&mut pic, n as u32, n as u32);
-                e.set_color(png::ColorType::Rgba);
-                e.set_depth(png::BitDepth::Eight);
-                e.write_header().unwrap().write_image_data(&px).unwrap();
-            } else {
-                // A bitmap, bottom row first, then a mask that is not used.
-                for v in [40, n as u32, 2 * n as u32, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
-                    pic.extend(v.to_le_bytes());
-                }
-                for line in px.chunks(n * 4).rev() {
-                    line.as_chunks::<4>().0.iter().for_each(|p| pic.extend([p[2], p[1], p[0], p[3]]));
-                }
-                pic.resize(pic.len() + n * n.div_ceil(32) * 4, 0);
-            }
-            let place = 6 + 16 * sizes.len() + body.len();
-            head.extend([n as u8, n as u8, 0, 0, 1, 0, 32, 0]); // 256 is written as 0
-            head.extend((pic.len() as u32).to_le_bytes());
-            head.extend((place as u32).to_le_bytes());
-            body.extend(pic);
-        }
-        head.extend(body);
-        std::fs::write("assets/netscan.ico", head).unwrap();
+    fn the_icon_can_be_read() {
+        let icon = super::icon_data();
+        assert_eq!((icon.width, icon.height, icon.rgba.len()), (64, 64, 64 * 64 * 4));
+        assert_eq!(icon.rgba[(32 * 64 + 8) * 4 + 3], 255);
     }
 }

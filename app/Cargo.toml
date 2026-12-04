@@ -1,6 +1,6 @@
 [package]
 name = "netscan"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Fast network device watcher for Windows"
@@ -9,9 +9,11 @@ license = "MIT"
 publish = false
 
 [features]
-default = ["self-update"]
+default = ["self-update", "installer"]
 # Looks for new releases and installs them.
 self-update = ["dep:ureq"]
+# The program can install and remove itself.
+installer = ["dep:windows"]
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
@@ -28,7 +30,8 @@ rfd = { version = "0.18.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 ureq = { version = "3", default-features = false, features = ["native-tls"], optional = true }
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_Debug", "Win32_Globalization", "Win32_System_Time", "Win32_System_Console", "Win32_System_IO", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Security_Cryptography", "Win32_UI_Controls"] }
+windows = { version = "0.62", default-features = false, features = ["std", "Win32_System_Com", "Win32_UI_Shell", "Win32_Storage_FileSystem"], optional = true }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_Debug", "Win32_Globalization", "Win32_System_Time", "Win32_System_Console", "Win32_System_IO", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Security_Cryptography", "Win32_UI_Controls", "Win32_System_Registry", "Win32_System_Threading"] }
 
 # Speed first, also for a plain `cargo build`.
 [profile.dev]

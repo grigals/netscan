@@ -28,11 +28,23 @@ jobs:
       - run: cargo clippy --all-targets --locked --no-default-features -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
-      - name: Inno Setup
-        working-directory: .
+      - name: Install and remove
         run: |
-          choco install innosetup -y --no-progress
-          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction Ignore | Select-Object -First 1
-          if (-not $iscc) { throw "Inno Setup was not installed" }
-          & $iscc /DAppVersion=0.0.0 installer\netscan.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Copy-Item target/release/netscan.exe NetScan-Setup-0.0.0.exe
+          function Run($file, $arguments) {
+            $p = Start-Process $file -ArgumentList $arguments -PassThru -Wait
+            if ($p.ExitCode -ne 0) { throw "$file $arguments failed" }
+          }
+          $dir = "$env:LOCALAPPDATA\Programs\NetScan"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\NetScan"
+          $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\NetScan.lnk"
+          foreach ($time in 1..2) {
+            Run ".\NetScan-Setup-0.0.0.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=0"
+            foreach ($made in "$dir\NetScan.exe", "$dir\THIRD-PARTY-NOTICES.txt", $key, $link) {
+              if (-not (Test-Path $made)) { throw "$made is missing" }
+            }
+          }
+          Run "$dir\NetScan.exe" "--uninstall", "--silent"
+          foreach ($left in $dir, $key, $link) {
+            if (Test-Path $left) { throw "$left is still there" }
+          }

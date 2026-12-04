@@ -17,11 +17,15 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 const FONT: f32 = 13.5;
+/// The smallest window.
+pub const LEAST: [f32; 2] = [760.0, 420.0];
 
 mod device;
 mod mini;
 mod pal;
 mod settings;
+#[cfg(feature = "installer")]
+pub mod setup;
 mod top;
 mod widgets;
 
@@ -103,12 +107,13 @@ pub struct App {
     find_focus: bool,
     find: String,
     note: String,
-    about: bool,
     hidden: bool,
     /// The look has changed and is applied with the next frame.
     repaint_look: bool,
     /// Whether Windows is light or dark.
     system: Option<egui::Theme>,
+    /// The size the smallest window was set for.
+    zoom: f32,
     /// Part of a step of the wheel.
     wheel: f32,
     mini: Option<Arc<mini::Mini>>,
@@ -196,6 +201,7 @@ fn use_look(ctx: &egui::Context, cfg: &Config, picture: bool) {
     };
     let glass = !picture && win::glass(cfg.glass, dark);
     pal::set(cfg, dark, glass);
+    ctx.set_zoom_factor(f32::from(cfg.size) / 100.0);
     ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
     paint(ctx);
 }
@@ -275,7 +281,10 @@ impl App {
             win::tray_show(cfg.tray);
             watch_settings(cc.egui_ctx.clone(), tell);
             let shared = s.clone();
-            update::start(cc.egui_ctx.clone(), move || shared.config().auto_update && store::update_check_due());
+            update::start(cc.egui_ctx.clone(), move || {
+                let cfg = shared.config().clone();
+                (cfg.auto_update && store::update_check_due()).then(|| update::Source::of(&cfg))
+            });
         } else {
             // Never hangs a check, whatever happens.
             std::thread::spawn(|| {
@@ -302,8 +311,8 @@ impl App {
             find_focus: false,
             find: typed.unwrap_or_default(),
             note: String::new(),
-            about: false,
             hidden: false,
+            zoom: 1.0,
             wheel: 0.0,
             mini: None,
             repaint_look: false,
@@ -319,6 +328,13 @@ impl App {
             Some("columns") => app.run(&cc.egui_ctx, Cmd::Columns),
             Some("find") => app.run(&cc.egui_ctx, Cmd::Find),
             Some("look") => app.open_settings(Page::List),
+            Some("updates") => app.open_settings(Page::Updates),
+            Some("setting") => {
+                app.open_settings(Page::General);
+                if let Some(set) = &mut app.settings {
+                    set.find = std::mem::take(&mut app.find);
+                }
+            }
             Some("watch") => app.run(&cc.egui_ctx, Cmd::Watch),
             Some("about") => app.run(&cc.egui_ctx, Cmd::About),
             Some("mini") => app.run(&cc.egui_ctx, Cmd::Mini),
@@ -331,6 +347,10 @@ impl App {
     fn push(&mut self) {
         // The small window notes itself where it is.
         self.cfg.mini_at = self.s.config().mini_at.or(self.cfg.mini_at);
+        let before = update::Source::of(&self.s.config());
+        if before != update::Source::of(&self.cfg) {
+            update::forget();
+        }
         *self.s.config() = self.cfg.clone();
         self.built = None;
         self.repaint_look = true;
@@ -452,7 +472,7 @@ impl App {
             Cmd::Options => self.open_settings(Page::General),
             Cmd::Columns => self.columns = Some(self.cfg.columns.clone()),
             Cmd::AutoSize => self.auto_size = true,
-            Cmd::About => self.about = true,
+            Cmd::About => self.open_settings(Page::About),
             Cmd::Watch => self.open_settings(Page::Watch),
             Cmd::WatchMac | Cmd::WatchIp => {
                 let col = if cmd == Cmd::WatchIp { Col::Ip } else { Col::Mac };
@@ -487,9 +507,9 @@ impl App {
                 self.push();
             }
             Cmd::AllSeen => self.mark_seen(|_| true),
-            Cmd::CheckUpdate => update::check_now(ctx.clone()),
-            Cmd::DownloadUpdate if update::installed() => update::download_now(ctx.clone()),
-            Cmd::DownloadUpdate => win::open(&update::releases_page()),
+            Cmd::CheckUpdate => update::check_now(ctx.clone(), update::Source::of(&self.cfg)),
+            Cmd::DownloadUpdate if update::installed() => update::download_now(ctx.clone(), update::Source::of(&self.cfg)),
+            Cmd::DownloadUpdate => win::open(&update::releases_page(&self.cfg.repository)),
             Cmd::InstallUpdate => {
                 update::relaunch();
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -558,7 +578,7 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context, cmds: &mut Vec<Cmd>) {
-        let dialog = self.properties.is_some() || self.settings.is_some() || self.columns.is_some() || self.about;
+        let dialog = self.properties.is_some() || self.settings.is_some() || self.columns.is_some();
         let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
         if hit(Modifiers::NONE, Key::Escape) {
             // What lies on top goes first.
@@ -573,7 +593,6 @@ impl App {
                 self.find.clear();
                 self.built = None;
             }
-            self.about = false;
         }
         let ctrl = Modifiers::COMMAND;
         let none = Modifiers::NONE;
@@ -901,21 +920,6 @@ impl App {
     fn dialogs(&mut self, ctx: &egui::Context) {
         self.properties_dialog(ctx);
         self.columns_dialog(ctx);
-        if self.about {
-            let mut open = true;
-            dialog(ctx, "About").open(&mut open).show(ctx, |ui| {
-                ui.strong("NetScan");
-                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.add_space(6.0);
-                ui.label("Shows every device on your network. Written in Rust.");
-                ui.label("Maker names come from the public IEEE list.");
-                ui.add_space(6.0);
-                if ui.button("OK").clicked() {
-                    self.about = false;
-                }
-            });
-            self.about &= open;
-        }
     }
 
     fn columns_dialog(&mut self, ctx: &egui::Context) {
@@ -1029,6 +1033,10 @@ impl eframe::App for App {
             use_look(ctx, &self.cfg, false);
         }
         win::tidy_frame();
+        if ctx.zoom_factor() != self.zoom {
+            self.zoom = ctx.zoom_factor();
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(LEAST.into()));
+        }
         if let Some(c) = self.edited.try_iter().last() {
             self.cfg = c;
             self.push();
