@@ -34,6 +34,9 @@ use settings::{Page, Settings};
 use top::Show;
 use widgets::{semibold, star, tile};
 
+/// The setting the columns are chosen with; their menu leads there.
+const COLUMNS_TITLE: &str = "Columns and their order";
+
 type RowKey = (Mac, u32);
 
 struct Row {
@@ -99,8 +102,6 @@ pub struct App {
     auto_size: bool,
     properties: Option<Properties>,
     settings: Option<Settings>,
-    columns: Option<Vec<store::ColumnSetup>>,
-    column_pick: usize,
     show: Show,
     /// How many devices each filter has.
     counts: [usize; 6],
@@ -308,8 +309,6 @@ impl App {
             auto_size: false,
             properties: None,
             settings: None,
-            columns: None,
-            column_pick: 0,
             show: Show::All,
             counts: [0; 6],
             find_focus: false,
@@ -476,7 +475,10 @@ impl App {
                 self.s.save();
             }
             Cmd::Options => self.open_settings(Page::General),
-            Cmd::Columns => self.columns = Some(self.cfg.columns.clone()),
+            Cmd::Columns => {
+                self.open_settings(Page::List);
+                widgets::mark_found(ctx, COLUMNS_TITLE);
+            }
             Cmd::AutoSize => self.auto_size = true,
             Cmd::About => self.open_settings(Page::About),
             Cmd::Watch => self.open_settings(Page::Watch),
@@ -586,17 +588,16 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context, cmds: &mut Vec<Cmd>) {
-        let dialog = self.properties.is_some() || self.settings.is_some() || self.columns.is_some();
+        let dialog = self.properties.is_some() || self.settings.is_some();
         let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
         if hit(Modifiers::NONE, Key::Escape) {
             // What lies on top goes first.
-            if self.columns.is_none() && self.properties.is_none() {
+            if self.properties.is_none() {
                 self.close_settings();
             }
             if self.properties.take().is_some() {
                 self.s.save(); // text that is still being typed
             }
-            self.columns = None;
             if !dialog && !self.find.is_empty() {
                 self.find.clear();
                 self.built = None;
@@ -856,19 +857,24 @@ impl App {
         let painter = ui.painter_at(head);
         painter.hline(head.x_range(), head.max.y - 0.5, Stroke::new(1.0, pal::line()));
         let mut x = head.min.x - offset;
-        let mut grips = Vec::new();
+        let mut cells = Vec::new();
         let mut sort = None;
+        let mut moving = None;
         for ci in shown {
             let c = &self.cfg.columns[*ci];
             let r = Rect::from_min_size(pos2(x, head.min.y), vec2(c.width * z.wide, z.head));
             x += c.width * z.wide;
-            let resp = ui.interact(r.intersect(head), ui.scope_id().with(("head", c.col)), Sense::click());
+            let resp = ui.interact(r.intersect(head), ui.scope_id().with(("head", c.col)), Sense::click_and_drag());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, c.col.title()));
-            if resp.hovered() {
+            let dragging = resp.dragged() || resp.drag_stopped();
+            if resp.hovered() || dragging {
                 painter.rect_filled(r.shrink(3.0), 4.0, pal::row_hover());
             }
             if resp.clicked() {
                 sort = Some(c.col);
+            }
+            if dragging {
+                moving = Some((*ci, resp.drag_stopped()));
             }
             let on = self.cfg.sort == c.col;
             let (f, color) = if on { (semibold(z.font - 1.5), pal::text()) } else { (FontId::proportional(z.font - 1.5), pal::muted()) };
@@ -878,26 +884,34 @@ impl App {
                 let dy = if self.cfg.sort_desc { -2.0 } else { 2.0 };
                 painter.line(vec![p + vec2(-3.5, dy), p + vec2(0.0, -dy), p + vec2(3.5, dy)], Stroke::new(1.2, pal::muted()));
             }
-            grips.push((*ci, r.max.x));
+            cells.push((*ci, r, resp));
         }
         let mut dirty = false;
-        for (ci, gx) in grips {
-            let r = Rect::from_center_size(pos2(gx, head.center().y), vec2(8.0, z.head)).intersect(head);
+        if let Some((ci, dropped)) = moving
+            && let Some(at) = ui.ctx().pointer_interact_pos()
+        {
+            dirty |= self.drag_column(ui, head, &cells, ci, at, dropped);
+        }
+        for (ci, r, _) in &cells {
+            let r = Rect::from_center_size(pos2(r.max.x, head.center().y), vec2(8.0, z.head)).intersect(head);
             if !r.is_positive() {
                 continue;
             }
             let resp = ui
-                .interact(r, ui.scope_id().with(("grip", self.cfg.columns[ci].col)), Sense::click_and_drag())
+                .interact(r, ui.scope_id().with(("grip", self.cfg.columns[*ci].col)), Sense::click_and_drag())
                 .on_hover_cursor(CursorIcon::ResizeHorizontal);
             if resp.dragged() {
-                let w = &mut self.cfg.columns[ci].width;
+                let w = &mut self.cfg.columns[*ci].width;
                 *w = (*w + resp.drag_delta().x / z.wide).clamp(24.0, 1200.0);
             }
             if resp.double_clicked() {
-                self.fit(ui, ci, font);
+                self.fit(ui, *ci, font);
                 dirty = true;
             }
             dirty |= resp.drag_stopped();
+        }
+        for (ci, _, resp) in &cells {
+            resp.context_menu(|ui| dirty |= self.column_menu(ui, *ci, font));
         }
         if let Some(col) = sort {
             if self.cfg.sort == col {
@@ -911,6 +925,68 @@ impl App {
         if dirty {
             self.push();
         }
+    }
+
+    /// Shows where a dragged heading would go, and moves its column there when it is let go.
+    fn drag_column(&mut self, ui: &Ui, head: Rect, cells: &[(usize, Rect, Response)], ci: usize, at: Pos2, dropped: bool) -> bool {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        let before = cells.iter().find(|(_, r, _)| at.x < r.center().x);
+        let line_x = before.map_or_else(|| cells.last().map_or(head.min.x, |(_, r, _)| r.max.x), |(_, r, _)| r.min.x);
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("dragged column")));
+        let clip = painter.with_clip_rect(head.expand2(vec2(0.0, 2.0)));
+        clip.vline(line_x.clamp(head.min.x + 1.0, head.max.x - 1.0), head.y_range(), Stroke::new(2.0, pal::accent()));
+        let z = Sizes::of(&self.cfg);
+        let title = self.cfg.columns[ci].col.title();
+        let width = (self.cfg.columns[ci].width * z.wide).clamp(60.0, 220.0);
+        let ghost = Rect::from_center_size(pos2(at.x, head.center().y), vec2(width, z.head - 4.0));
+        painter.rect(ghost, 6.0, pal::alpha(pal::accent(), 40), Stroke::new(1.0, pal::accent()), StrokeKind::Inside);
+        cell_text(&painter, ghost, 8.0, title, &semibold(z.font - 1.5), pal::text());
+        if !dropped {
+            return false;
+        }
+        let from_order = self.cfg.columns.clone();
+        store::move_column(&mut self.cfg.columns, ci, before.map(|(b, _, _)| *b));
+        from_order.iter().map(|c| c.col).ne(self.cfg.columns.iter().map(|c| c.col))
+    }
+
+    /// The menu of a column heading: hide it, pick the columns, fit or reset them.
+    fn column_menu(&mut self, ui: &mut Ui, ci: usize, font: &FontId) -> bool {
+        ui.set_min_width(220.0);
+        let mut dirty = false;
+        let title = self.cfg.columns[ci].col.title();
+        let several = self.cfg.columns.iter().filter(|c| c.shown).count() > 1;
+        if ui.add_enabled(several, Button::new(format!("Hide {title}"))).clicked() {
+            dirty |= store::show_column(&mut self.cfg.columns, ci, false);
+            ui.close();
+        }
+        if ui.button("Fit This Column").clicked() {
+            self.fit(ui, ci, font);
+            dirty = true;
+            ui.close();
+        }
+        if ui.add(Button::new("Fit All Columns").shortcut_text("Ctrl+E")).clicked() {
+            self.auto_size = true;
+            ui.close();
+        }
+        ui.separator();
+        for k in 0..self.cfg.columns.len() {
+            let mut on = self.cfg.columns[k].shown;
+            if ui.checkbox(&mut on, self.cfg.columns[k].col.title()).changed() {
+                dirty |= store::show_column(&mut self.cfg.columns, k, on);
+            }
+        }
+        ui.separator();
+        if ui.button("Default Columns").clicked() {
+            self.cfg.columns = store::default_columns();
+            dirty = true;
+            ui.close();
+        }
+        if ui.button("Column Settings...").clicked() {
+            self.open_settings(Page::List);
+            widgets::mark_found(ui.ctx(), COLUMNS_TITLE);
+            ui.close();
+        }
+        dirty
     }
 
     /// Makes a column as wide as its longest text.
@@ -929,55 +1005,6 @@ impl App {
 
     fn dialogs(&mut self, ctx: &egui::Context) {
         self.properties_dialog(ctx);
-        self.columns_dialog(ctx);
-    }
-
-    fn columns_dialog(&mut self, ctx: &egui::Context) {
-        let Some(mut cols) = self.columns.take() else { return };
-        let (mut open, mut done, mut ok) = (true, false, false);
-        dialog(ctx, "Choose Columns").open(&mut open).show(ctx, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    for (i, c) in cols.iter_mut().enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.checkbox(&mut c.shown, "");
-                            if ui.selectable_label(self.column_pick == i, c.col.title()).clicked() {
-                                self.column_pick = i;
-                            }
-                        });
-                    }
-                });
-                ui.vertical(|ui| {
-                    let p = self.column_pick.min(cols.len() - 1);
-                    let size = vec2(96.0, 24.0);
-                    if ui.add_enabled(p > 0, Button::new("Move Up").min_size(size)).clicked() {
-                        cols.swap(p, p - 1);
-                        self.column_pick = p - 1;
-                    }
-                    if ui.add_enabled(p + 1 < cols.len(), Button::new("Move Down").min_size(size)).clicked() {
-                        cols.swap(p, p + 1);
-                        self.column_pick = p + 1;
-                    }
-                    if ui.add(Button::new("Show All").min_size(size)).clicked() {
-                        cols.iter_mut().for_each(|c| c.shown = true);
-                    }
-                    if ui.add(Button::new("Default").min_size(size)).clicked() {
-                        cols = store::default_columns();
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ok = ui.add_enabled(cols.iter().any(|c| c.shown), Button::new("   OK   ")).clicked();
-                done = ui.button("Cancel").clicked();
-            });
-        });
-        if ok {
-            self.cfg.columns = cols;
-            self.push();
-        } else if open && !done {
-            self.columns = Some(cols);
-        }
     }
 
     /// Takes the picture for `--screenshot` once the list has settled.

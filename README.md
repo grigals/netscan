@@ -43,6 +43,7 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **New devices** (beta): a filter for devices never seen before, and alerts only for those
 - **Mini monitor**: a small window in a corner with the live ping of the devices you monitor
 - **Looks at home on Windows:** light and dark, your accent colour, and Acrylic or Mica glass (Windows 11 22H2 or newer)
+- **Your columns:** drag a heading to move its column, right-click it to hide or show columns
 - **Export:** text, CSV, tab-separated, HTML, XML or JSON
 - **Private:** nothing leaves your PC except the update check, which can be turned off
 

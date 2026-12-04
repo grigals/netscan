@@ -43,6 +43,7 @@ pub mod ic {
     #[cfg(feature = "installer")]
     pub const DELETE: char = '\u{E74D}';
     pub const SEEN: char = '\u{E7B3}';
+    pub const GRIP: char = '\u{E76F}';
     // Kinds of devices.
     pub const ROUTER: char = '\u{E968}';
     pub const PC: char = '\u{E977}';
