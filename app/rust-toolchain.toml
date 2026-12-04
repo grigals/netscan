@@ -1,0 +1,6 @@
+# One compiler version for CI and releases, so the build cache stays valid between runs.
+# Keep it the same as the local compiler in .toolchain (see ../scripts/README.md).
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

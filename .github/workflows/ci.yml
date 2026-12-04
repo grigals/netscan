@@ -4,9 +4,15 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  # The release runs this too and publishes the exe it builds.
+  workflow_call:
 
 permissions:
   contents: read
+
+# The same flags as the release, so CI tests the exe that ships.
+env:
+  RUSTFLAGS: -C target-feature=+crt-static
 
 # A newer push to the same branch makes an older run pointless.
 concurrency:
@@ -25,11 +31,11 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Rust
-        run: |
-          rustup update stable --no-self-update
-          rustup default stable
-          rustup component add clippy rustfmt
+        # Installs the version in rust-toolchain.toml.
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app
@@ -58,3 +64,9 @@ jobs:
           foreach ($left in $dir, $key, $link) {
             if (Test-Path $left) { throw "$left is still there" }
           }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: netscan
+          path: app/target/release/netscan.exe
+          if-no-files-found: error
+          retention-days: 7
