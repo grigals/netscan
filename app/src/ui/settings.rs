@@ -607,11 +607,15 @@ impl App {
         section(ui, "Columns");
         group(ui, |ui| {
             let shown = self.cfg.columns.iter().filter(|c| c.shown).count();
-            row(ui, "Columns and their order", &format!("{shown} of {} shown", self.cfg.columns.len()), |ui| {
-                if ui.button("Choose").clicked() {
-                    cmds.push(Cmd::Columns);
+            let hint =
+                format!("{shown} of {} shown. Drag to change the order, here or by their headings in the list", self.cfg.columns.len());
+            row(ui, super::COLUMNS_TITLE, &hint, |ui| {
+                if ui.button("Default").clicked() {
+                    self.cfg.columns = store::default_columns();
+                    d = true;
                 }
             });
+            d |= column_list(ui, &mut self.cfg.columns);
         });
         d
     }
@@ -810,6 +814,50 @@ fn findings(ui: &mut Ui, main: Rect, set: &mut Settings) {
             });
         });
     });
+}
+
+/// Every column with a switch, in their order; dragged by the grip to move.
+fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
+    const HEIGHT: f32 = 38.0;
+    let mut dirty = false;
+    let mut rows = Vec::with_capacity(cols.len());
+    let mut moving = None;
+    for k in 0..cols.len() {
+        divider(ui);
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::drag());
+        let title = cols[k].col.title();
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, title));
+        let held = resp.dragged() || resp.drag_stopped();
+        if held {
+            moving = Some((k, resp.drag_stopped()));
+        }
+        let resp = resp.on_hover_cursor(if held { CursorIcon::Grabbing } else { CursorIcon::Grab });
+        if resp.hovered() || held {
+            ui.painter().rect_filled(r.shrink2(vec2(0.0, 2.0)), 6.0, pal::hover());
+        }
+        let p = ui.painter();
+        icon_at(p, pos2(r.min.x + 12.0, r.center().y), ic::GRIP, 13.0, pal::faint());
+        let colour = if cols[k].shown { pal::text() } else { pal::muted() };
+        p.text(pos2(r.min.x + 32.0, r.center().y), Align2::LEFT_CENTER, title, FontId::proportional(14.0), colour);
+        let place = Rect::from_min_max(pos2(r.max.x - 60.0, r.min.y), r.max);
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(egui::Layout::right_to_left(Align::Center)));
+        let mut on = cols[k].shown;
+        if switch(&mut right, &mut on, title) {
+            dirty |= store::show_column(cols, k, on);
+        }
+        rows.push(r);
+    }
+    let Some((from, dropped)) = moving else { return dirty };
+    let Some(at) = ui.ctx().pointer_interact_pos() else { return dirty };
+    let before = rows.iter().position(|r| at.y < r.center().y);
+    let y = before.map_or_else(|| rows.last().map_or(0.0, |r| r.max.y), |b| rows[b].min.y);
+    let x = rows.first().map_or(ui.max_rect().x_range(), |r| r.x_range());
+    ui.painter().hline(x, y, Stroke::new(2.0, pal::accent()));
+    if dropped && before != Some(from) && before != Some(from + 1) && !(before.is_none() && from + 1 == cols.len()) {
+        store::move_column(cols, from, before);
+        dirty = true;
+    }
+    dirty
 }
 
 #[cfg(test)]
