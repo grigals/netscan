@@ -36,7 +36,7 @@ made-up devices of `--demo`.
 ## Release
 
 1. Raise `version` in `app/Cargo.toml`, build once so `Cargo.lock` follows, and commit.
-2. After a dependency change, run `python scripts/make_notices.py THIRD-PARTY-LICENSES.txt`.
+2. After a dependency change, run `python ../app-standards/scripts/appkit.py notices`.
 3. Push a tag that matches the version:
 
    ```powershell

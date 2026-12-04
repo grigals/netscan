@@ -1,0 +1,31 @@
+# Per-app settings for grigals/app-standards. The only shared-setup file that differs between apps.
+standards = "v1.0.0"
+
+[app]
+name = "NetScan"
+crate = "netscan"
+exe = "netscan.exe"
+installed_exe = "NetScan.exe"
+repo = "grigals/netscan"
+
+[check]
+feature_sets = ["", "--no-default-features"]
+
+[package]
+# The same flags as before, so CI tests the exe that ships.
+rustflags = "-C target-feature=+crt-static"
+extra_files = ["LICENSE", "THIRD-PARTY-LICENSES.txt"]
+portable_zip = false
+
+[install]
+expect = ["NetScan.exe", "THIRD-PARTY-LICENSES.txt"]
+
+[probe]
+args = ["--demo"]
+idle_seconds = 30
+# Starting values from app-standards; replace with 2x the worst of three real CI runs.
+startup_ms = 1500
+idle_cpu_ms = 300
+working_set_mb = 120
+private_growth_mb = 10
+handle_growth = 50
