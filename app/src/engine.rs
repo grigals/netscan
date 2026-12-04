@@ -67,7 +67,11 @@ impl Shared {
     }
 
     pub fn order(&self, o: Order) {
-        let _ = self.orders.lock().unwrap_or_else(|e| e.into_inner()).send(o);
+        let _ = self
+            .orders
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send(o);
     }
 
     pub fn changed(&self) {
@@ -91,7 +95,10 @@ impl Shared {
 pub fn start(config: Config, live: bool, looping: bool) -> Arc<Shared> {
     let (orders, inbox) = mpsc::channel();
     let (names, name_jobs) = mpsc::channel();
-    let mut st = State { devices: store::load_devices(), ..Default::default() };
+    let mut st = State {
+        devices: store::load_devices(),
+        ..Default::default()
+    };
     (st.adapter, st.range, st.error) = plan(&config);
     let (lo, hi) = st.range;
     st.baseline = st.devices.iter().any(|d| (lo..=hi).contains(&d.ip));
@@ -109,7 +116,9 @@ pub fn start(config: Config, live: bool, looping: bool) -> Arc<Shared> {
     let jobs = Arc::new(Mutex::new(name_jobs));
     for _ in 0..NAME_WORKERS {
         let (s, jobs) = (shared.clone(), jobs.clone());
-        let _ = std::thread::Builder::new().stack_size(256 * 1024).spawn(move || name_worker(&s, &jobs));
+        let _ = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || name_worker(&s, &jobs));
     }
     if looping {
         let s = shared.clone();
@@ -135,11 +144,32 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
         (10, [0x00, 0x23, 0xae], "DESKTOP-01", "", "", 0),
         (12, [0x1c, 0x57, 0xdc], "MacBook", "", "", 0b1000),
         (20, [0xdc, 0xa6, 0x32], "raspberrypi", "", "Media server", 0),
-        (21, [0x94, 0xdd, 0xf8], "PRINTER", "Laser printer", "Office printer", 0),
-        (30, [0x5c, 0x2f, 0xaf], "", "Energy meter", "Garage meter", 0b0100_1001_0010_0110),
+        (
+            21,
+            [0x94, 0xdd, 0xf8],
+            "PRINTER",
+            "Laser printer",
+            "Office printer",
+            0,
+        ),
+        (
+            30,
+            [0x5c, 0x2f, 0xaf],
+            "",
+            "Energy meter",
+            "Garage meter",
+            0b0100_1001_0010_0110,
+        ),
         (31, [0x5c, 0x2f, 0xaf], "", "Energy meter", "", 0),
         (40, [0x30, 0x76, 0xf5], "sensor-kitchen", "", "", 0b1),
-        (41, [0x30, 0x76, 0xf5], "sensor-attic", "", "", 0b0010_0100_0100),
+        (
+            41,
+            [0x30, 0x76, 0xf5],
+            "sensor-attic",
+            "",
+            "",
+            0b0010_0100_0100,
+        ),
         (50, [0xc4, 0x79, 0x05], "", "Camera", "Front door", 0),
         (55, [0xda, 0xa1, 0x19], "", "", "Guest phone", 0b10),
         (60, [0x00, 0x07, 0x68], "", "", "Heating", 0xfffff),
@@ -167,14 +197,37 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
             history: Vec::new(),
         };
         for k in 0..store::HISTORY as u32 {
-            d.push_sample(if misses >> k & 1 == 1 { Sample::Miss } else { Sample::Ping(1 + (host * 7 + k * 5) % (4 + host)) });
+            d.push_sample(if misses >> k & 1 == 1 {
+                Sample::Miss
+            } else {
+                Sample::Ping(1 + (host * 7 + k * 5) % (4 + host))
+            });
         }
         devices.push(d);
     }
-    let watch = devices.iter().filter(|d| !d.user.is_empty()).take(2).map(|d| net::mac_str(&d.mac)).collect();
-    let adapter = Adapter { name: "Ethernet".into(), ip: base + 10, prefix: 24, gateway: Some(base + 1), ..Default::default() };
+    let watch = devices
+        .iter()
+        .filter(|d| !d.user.is_empty())
+        .take(2)
+        .map(|d| net::mac_str(&d.mac))
+        .collect();
+    let adapter = Adapter {
+        name: "Ethernet".into(),
+        ip: base + 10,
+        prefix: 24,
+        gateway: Some(base + 1),
+        ..Default::default()
+    };
     let range = adapter.subnet();
-    let st = State { devices, adapter: Some(adapter), range, scans: 20, total: 254, last_ms: Some(2100), ..Default::default() };
+    let st = State {
+        devices,
+        adapter: Some(adapter),
+        range,
+        scans: 20,
+        total: 254,
+        last_ms: Some(2100),
+        ..Default::default()
+    };
     Arc::new(Shared {
         state: Mutex::new(st),
         config: Mutex::new(Config { watch, ..config }),
@@ -191,7 +244,11 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
 /// Which adapter and addresses the settings ask for, or what's wrong.
 pub fn plan(cfg: &Config) -> (Option<Adapter>, (u32, u32), String) {
     let all = net::adapters();
-    let picked = all.iter().find(|a| !cfg.adapter.is_empty() && a.id == cfg.adapter).or(all.first()).cloned();
+    let picked = all
+        .iter()
+        .find(|a| !cfg.adapter.is_empty() && a.id == cfg.adapter)
+        .or(all.first())
+        .cloned();
     let Some(a) = picked else {
         return (None, (1, 0), "No network connection was found.".into());
     };
@@ -200,10 +257,14 @@ pub fn plan(cfg: &Config) -> (Option<Adapter>, (u32, u32), String) {
         let bad = |msg: String| (Some(a.clone()), (1, 0), msg);
         return match (net::parse_ip(&cfg.range_from), net::parse_ip(&cfg.range_to)) {
             (Some(f), Some(t)) if f > t => bad("The address range runs backwards.".into()),
-            (Some(f), Some(t)) if f < lo || t > hi => {
-                bad(format!("The address range must lie inside your network: {} to {}.", net::ip_str(lo), net::ip_str(hi)))
-            }
-            (Some(f), Some(t)) if t - f >= MAX_HOSTS => bad(format!("The address range is too big (at most {MAX_HOSTS}).")),
+            (Some(f), Some(t)) if f < lo || t > hi => bad(format!(
+                "The address range must lie inside your network: {} to {}.",
+                net::ip_str(lo),
+                net::ip_str(hi)
+            )),
+            (Some(f), Some(t)) if t - f >= MAX_HOSTS => bad(format!(
+                "The address range is too big (at most {MAX_HOSTS})."
+            )),
             (Some(f), Some(t)) => (Some(a), (f, t), String::new()),
             _ => bad("The address range isn't valid.".into()),
         };
@@ -211,7 +272,11 @@ pub fn plan(cfg: &Config) -> (Option<Adapter>, (u32, u32), String) {
     if hi - lo >= MAX_HOSTS {
         // Too big to sweep: the 1024 addresses around this computer.
         let base = a.ip & !1023;
-        return (Some(a), (base.max(lo), (base + 1023).min(hi)), String::new());
+        return (
+            Some(a),
+            (base.max(lo), (base + 1023).min(hi)),
+            String::new(),
+        );
     }
     (Some(a), (lo, hi), String::new())
 }
@@ -222,7 +287,9 @@ fn run(s: &Arc<Shared>, inbox: &Receiver<Order>) {
     }
     loop {
         let cfg = s.config().clone();
-        let next = cfg.background.then(|| Instant::now() + Duration::from_secs(cfg.interval_secs as u64));
+        let next = cfg
+            .background
+            .then(|| Instant::now() + Duration::from_secs(cfg.interval_secs as u64));
         s.state().next = next;
         let mut wanted = false;
         while !wanted {
@@ -236,7 +303,8 @@ fn run(s: &Arc<Shared>, inbox: &Receiver<Order>) {
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    wanted = next.is_some_and(|n| Instant::now() >= n) || (cfg.background && look_again(s, false));
+                    wanted = next.is_some_and(|n| Instant::now() >= n)
+                        || (cfg.background && look_again(s, false));
                 }
                 Err(_) => return,
             }
@@ -254,7 +322,8 @@ fn look_again(s: &Shared, always_tell: bool) -> bool {
     let cfg = s.config().clone();
     let (a, r, e) = plan(&cfg);
     let mut st = s.state();
-    let moved = (a.as_ref().map(|a| (a.ip, &a.id)), r) != (st.adapter.as_ref().map(|a| (a.ip, &a.id)), st.range);
+    let moved = (a.as_ref().map(|a| (a.ip, &a.id)), r)
+        != (st.adapter.as_ref().map(|a| (a.ip, &a.id)), st.range);
     let tell = moved || always_tell || e != st.error;
     (st.adapter, st.range, st.error) = (a, r, e);
     let ok = moved && st.error.is_empty();
@@ -290,7 +359,12 @@ pub fn scan(s: &Arc<Shared>) {
         st.done = 0;
         // Known devices first: they show up at once.
         let me = adapter.ip;
-        let known: HashSet<u32> = st.devices.iter().map(|d| d.ip).filter(|ip| (lo..=hi).contains(ip) && *ip != me).collect();
+        let known: HashSet<u32> = st
+            .devices
+            .iter()
+            .map(|d| d.ip)
+            .filter(|ip| (lo..=hi).contains(ip) && *ip != me)
+            .collect();
         let mut t: Vec<u32> = known.iter().copied().collect();
         t.extend((lo..=hi).filter(|ip| *ip != me && !known.contains(ip)));
         st.total = t.len();
@@ -304,7 +378,13 @@ pub fn scan(s: &Arc<Shared>) {
     probe(s, n, &adapter, &targets, &known, true);
     if !s.stop.load(Ordering::Relaxed) {
         // Every known device gets a second chance.
-        let missing: Vec<u32> = s.state().devices.iter().filter(|d| d.seen != n && known.contains(&d.ip)).map(|d| d.ip).collect();
+        let missing: Vec<u32> = s
+            .state()
+            .devices
+            .iter()
+            .filter(|d| d.seen != n && known.contains(&d.ip))
+            .map(|d| d.ip)
+            .collect();
         probe(s, n, &adapter, &missing, &known, false);
     }
     let stopped = s.stop.load(Ordering::Relaxed);
@@ -341,13 +421,29 @@ pub fn scan(s: &Arc<Shared>) {
 }
 
 /// Asks every address; answers go into the list the moment they arrive.
-fn probe(s: &Arc<Shared>, n: u64, adapter: &Adapter, targets: &[u32], known: &HashSet<u32>, counts: bool) {
+fn probe(
+    s: &Arc<Shared>,
+    n: u64,
+    adapter: &Adapter,
+    targets: &[u32],
+    known: &HashSet<u32>,
+    counts: bool,
+) {
     let next = AtomicUsize::new(0);
     let work = || {
         while !s.stop.load(Ordering::Relaxed) {
-            let Some(&ip) = targets.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
-            let echo = if known.contains(&ip) { net::ping(ip, adapter, PING_MS) } else { None };
-            if let Some((m, rtt)) = echo.map(|(m, ms)| (m, Some(ms))).or_else(|| net::arp(ip, adapter).map(|m| (m, None))) {
+            let Some(&ip) = targets.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                break;
+            };
+            let echo = if known.contains(&ip) {
+                net::ping(ip, adapter, PING_MS)
+            } else {
+                None
+            };
+            if let Some((m, rtt)) = echo
+                .map(|(m, ms)| (m, Some(ms)))
+                .or_else(|| net::arp(ip, adapter).map(|m| (m, None)))
+            {
                 found(s, n, adapter, ip, m, rtt);
             }
             if counts {
@@ -358,7 +454,11 @@ fn probe(s: &Arc<Shared>, n: u64, adapter: &Adapter, targets: &[u32], known: &Ha
     std::thread::scope(|scope| {
         let mut helpers = 0;
         for _ in 0..targets.len().min(PARALLEL) {
-            if std::thread::Builder::new().stack_size(128 * 1024).spawn_scoped(scope, work).is_err() {
+            if std::thread::Builder::new()
+                .stack_size(128 * 1024)
+                .spawn_scoped(scope, work)
+                .is_err()
+            {
                 break;
             }
             helpers += 1;
@@ -446,7 +546,11 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
         }
     }
     if ask {
-        let _ = s.names.lock().unwrap_or_else(|e| e.into_inner()).send((mac, ip, adapter.ip));
+        let _ = s
+            .names
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send((mac, ip, adapter.ip));
     }
     s.changed();
 }
@@ -455,8 +559,13 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
 fn record(list: &mut [Device], n: u64, (lo, hi): (u32, u32), gateway: Option<u32>) {
     // When even the router was silent the trouble is most likely here, so that scan
     // says nothing about the others. A router that stays away stops counting as active.
-    let blind = list.iter().any(|d| Some(d.ip) == gateway && (lo..=hi).contains(&d.ip) && d.active && d.seen > 0 && d.seen != n);
-    for d in list.iter_mut().filter(|d| d.seen > 0 && (lo..=hi).contains(&d.ip)) {
+    let blind = list.iter().any(|d| {
+        Some(d.ip) == gateway && (lo..=hi).contains(&d.ip) && d.active && d.seen > 0 && d.seen != n
+    });
+    for d in list
+        .iter_mut()
+        .filter(|d| d.seen > 0 && (lo..=hi).contains(&d.ip))
+    {
         let here = d.seen == n;
         if !here {
             d.missed = d.missed.saturating_add(1);
@@ -480,8 +589,16 @@ fn came_back(list: &[Device], watch: &[String], mac: Mac, ip: u32) -> bool {
 /// Devices that moved off a watched address to another one, leaving it empty.
 fn left_watched_ip(list: &[Device], n: u64, watch: &[String]) -> Vec<Device> {
     list.iter()
-        .filter(|d| d.active && d.seen != n && store::watches_ip(watch, d.ip) && !store::watches_mac(watch, &d.mac))
-        .filter(|d| list.iter().any(|o| o.mac == d.mac && o.seen == n) && !list.iter().any(|o| o.ip == d.ip && o.seen == n))
+        .filter(|d| {
+            d.active
+                && d.seen != n
+                && store::watches_ip(watch, d.ip)
+                && !store::watches_mac(watch, &d.mac)
+        })
+        .filter(|d| {
+            list.iter().any(|o| o.mac == d.mac && o.seen == n)
+                && !list.iter().any(|o| o.ip == d.ip && o.seen == n)
+        })
         .cloned()
         .collect()
 }
@@ -491,7 +608,11 @@ fn merge_moved(list: &mut Vec<Device>, n: u64) {
     let mut i = 0;
     while i < list.len() {
         let old = &list[i];
-        let target = if old.seen != n { list.iter().position(|d| d.mac == old.mac && d.seen == n) } else { None };
+        let target = if old.seen != n {
+            list.iter().position(|d| d.mac == old.mac && d.seen == n)
+        } else {
+            None
+        };
         let Some(t) = target else {
             i += 1;
             continue;
@@ -571,7 +692,10 @@ mod tests {
         let mut v = vec![dev(1, 1, 5, "Tablet"), dev(2, 2, 1, "")];
         merge_moved(&mut v, 2);
         assert_eq!(v.len(), 1);
-        assert_eq!((v[0].ip, v[0].count, v[0].user.as_str(), v[0].first), (2, 6, "Tablet", 11));
+        assert_eq!(
+            (v[0].ip, v[0].count, v[0].user.as_str(), v[0].first),
+            (2, 6, "Tablet", 11)
+        );
     }
 
     #[test]
@@ -602,12 +726,21 @@ mod tests {
             record(&mut v, n, (1, 9), None);
             assert_eq!(v[1].unstable(), n >= 5);
         }
-        assert_eq!((v[0].reliability(), v[0].unstable(), v[0].last_ping()), (Some(100), false, Some(7)));
-        assert_eq!((v[1].reliability(), v[1].missed, v[1].last_ping()), (Some(50), 1, None));
+        assert_eq!(
+            (v[0].reliability(), v[0].unstable(), v[0].last_ping()),
+            (Some(100), false, Some(7))
+        );
+        assert_eq!(
+            (v[1].reliability(), v[1].missed, v[1].last_ping()),
+            (Some(50), 1, None)
+        );
         for n in 11..=60 {
             record(&mut v, n, (1, 9), None);
         }
-        assert_eq!((v[1].history.len(), v[1].reliability(), v[1].missed), (store::HISTORY, Some(0), 51));
+        assert_eq!(
+            (v[1].history.len(), v[1].reliability(), v[1].missed),
+            (store::HISTORY, Some(0), 51)
+        );
     }
 
     #[test]
@@ -627,8 +760,21 @@ mod tests {
     #[test]
     fn new_columns_sit_after_the_maker() {
         let c: Vec<_> = store::default_columns().iter().map(|c| c.col).collect();
-        assert_eq!(c[3..7], [store::Col::Company, store::Col::Ping, store::Col::Reliability, store::Col::History]);
-        assert!(store::Col::ALL.iter().enumerate().all(|(i, c)| *c as usize == i));
+        assert_eq!(
+            c[3..7],
+            [
+                store::Col::Company,
+                store::Col::Ping,
+                store::Col::Reliability,
+                store::Col::History
+            ]
+        );
+        assert!(
+            store::Col::ALL
+                .iter()
+                .enumerate()
+                .all(|(i, c)| *c as usize == i)
+        );
     }
 
     #[test]
@@ -654,14 +800,24 @@ mod tests {
 
     #[test]
     fn watch_entries_are_written_one_way() {
-        assert_eq!(store::watch_entry(" 192.168.0.9 ").as_deref(), Some("192.168.0.9"));
-        assert_eq!(store::watch_entry("aa:bb:cc:dd:ee:ff"), store::watch_entry("AA-BB-CC-DD-EE-FF"));
+        assert_eq!(
+            store::watch_entry(" 192.168.0.9 ").as_deref(),
+            Some("192.168.0.9")
+        );
+        assert_eq!(
+            store::watch_entry("aa:bb:cc:dd:ee:ff"),
+            store::watch_entry("AA-BB-CC-DD-EE-FF")
+        );
         assert_eq!(store::watch_entry("printer"), None);
     }
 
     #[test]
     fn bad_ranges_are_refused() {
-        let c = Config { custom_range: true, range_from: "x".into(), ..Default::default() };
+        let c = Config {
+            custom_range: true,
+            range_from: "x".into(),
+            ..Default::default()
+        };
         let (_, (lo, hi), e) = plan(&c);
         assert!(lo > hi && !e.is_empty());
     }

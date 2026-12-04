@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Globalization::*;
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -44,13 +45,25 @@ pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
     let mut out = [0; 32];
     let size = u32::try_from(data.len()).ok()?;
     // SAFETY: both buffers have the lengths given, and the input is only read.
-    let rc = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, null_mut(), 0, data.as_ptr() as _, size, out.as_mut_ptr(), 32) };
+    let rc = unsafe {
+        BCryptHash(
+            BCRYPT_SHA256_ALG_HANDLE,
+            null_mut(),
+            0,
+            data.as_ptr() as _,
+            size,
+            out.as_mut_ptr(),
+            32,
+        )
+    };
     (rc >= 0).then_some(out)
 }
 
 /// Seconds since 1970.
 pub fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Date and time the way this computer writes them.
@@ -61,14 +74,25 @@ pub fn format_time(t: u64) -> String {
     let ticks = (t + 11_644_473_600) * 10_000_000;
     // SAFETY: every pointer is to a local of the right type, and buffer lengths are true.
     unsafe {
-        let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+        let ft = FILETIME {
+            dwLowDateTime: ticks as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
         let mut utc: SYSTEMTIME = std::mem::zeroed();
         let mut local: SYSTEMTIME = std::mem::zeroed();
         FileTimeToSystemTime(&ft, &mut utc);
         SystemTimeToTzSpecificLocalTime(null(), &utc, &mut local);
         let mut d = [0u16; 80];
         let mut h = [0u16; 80];
-        let nd = GetDateFormatEx(null(), DATE_SHORTDATE as _, &local, null(), d.as_mut_ptr(), 80, null());
+        let nd = GetDateFormatEx(
+            null(),
+            DATE_SHORTDATE as _,
+            &local,
+            null(),
+            d.as_mut_ptr(),
+            80,
+            null(),
+        );
         let nh = GetTimeFormatEx(null(), 0 as _, &local, null(), h.as_mut_ptr(), 80);
         let text = |b: &[u16], n: i32| String::from_utf16_lossy(&b[..(n.max(1) - 1) as usize]);
         format!("{} {}", text(&d, nd), text(&h, nh))
@@ -86,7 +110,14 @@ pub fn beep(good: bool) {
 pub fn open(target: &str) {
     // SAFETY: both texts end in a zero and live through the call.
     unsafe {
-        ShellExecuteW(null_mut(), w("open").as_ptr(), w(target).as_ptr(), null(), null(), SW_SHOWNORMAL as _);
+        ShellExecuteW(
+            null_mut(),
+            w("open").as_ptr(),
+            w(target).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL as _,
+        );
     }
 }
 
@@ -113,7 +144,11 @@ pub fn announce(s: &Shared, d: &Device, change: Change) {
     }
     let cfg = s.config().clone();
     let here = change != Change::Gone;
-    let (sound, balloon) = if here { (cfg.beep_new, cfg.balloon_new) } else { (cfg.beep_gone, cfg.balloon_gone) };
+    let (sound, balloon) = if here {
+        (cfg.beep_new, cfg.balloon_new)
+    } else {
+        (cfg.beep_gone, cfg.balloon_gone)
+    };
     let wanted = wanted(&cfg, d, change);
     // Commands keep running for every device; they have their own settings.
     let command = match change {
@@ -135,14 +170,22 @@ pub fn announce(s: &Shared, d: &Device, change: Change) {
             Change::Back => "Device is back",
             Change::Gone => "Device disconnected",
         };
-        tray_message(title, &format!("{who}\n{}  {}", net::ip_str(d.ip), net::mac_str(&d.mac)));
+        tray_message(
+            title,
+            &format!("{who}\n{}  {}", net::ip_str(d.ip), net::mac_str(&d.mac)),
+        );
     }
     if !command.trim().is_empty() {
         // Only the two addresses are filled in: names come from the network and
         // must never reach a command line.
-        let line = command.replace("%ip%", &net::ip_str(d.ip)).replace("%mac%", &net::mac_str(&d.mac));
+        let line = command
+            .replace("%ip%", &net::ip_str(d.ip))
+            .replace("%mac%", &net::mac_str(&d.mac));
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd.exe").raw_arg(format!("/C {line}")).creation_flags(0x0800_0000).spawn();
+        let _ = std::process::Command::new("cmd.exe")
+            .raw_arg(format!("/C {line}"))
+            .creation_flags(0x0800_0000)
+            .spawn();
     }
 }
 
@@ -154,7 +197,14 @@ fn hicon() -> HICON {
     // SAFETY: the name is a resource number, which Windows tells apart by its size.
     unsafe {
         let (w, h) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-        LoadImageW(GetModuleHandleW(null()) as _, FIRST, IMAGE_ICON, w, h, LR_DEFAULTCOLOR) as HICON
+        LoadImageW(
+            GetModuleHandleW(null()) as _,
+            FIRST,
+            IMAGE_ICON,
+            w,
+            h,
+            LR_DEFAULTCOLOR,
+        ) as HICON
     }
 }
 
@@ -162,10 +212,16 @@ fn hicon() -> HICON {
 pub fn icon_data() -> eframe::egui::IconData {
     let read = || {
         let png = include_bytes!("../assets/icon/colour/png/icon-64.png");
-        let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().ok()?;
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .ok()?;
         let mut rgba = vec![0; reader.output_buffer_size()?];
         let info = reader.next_frame(&mut rgba).ok()?;
-        (info.color_type == png::ColorType::Rgba).then_some(eframe::egui::IconData { rgba, width: info.width, height: info.height })
+        (info.color_type == png::ColorType::Rgba).then_some(eframe::egui::IconData {
+            rgba,
+            width: info.width,
+            height: info.height,
+        })
     };
     read().unwrap_or_default()
 }
@@ -180,23 +236,45 @@ pub fn starts_with_windows() -> bool {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
     // SAFETY: the names end in a zero; no data is asked for, so no buffer is needed.
     let rc = unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, w(RUN).as_ptr(), w(RUN_NAME).as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut())
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w(RUN).as_ptr(),
+            w(RUN_NAME).as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        )
     };
     rc == 0
 }
 
 /// Starts this copy of NetScan with Windows, or no copy at all. Says whether that worked.
 pub fn start_with_windows(on: bool) -> bool {
-    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
+    };
     let rc = if on {
-        let Ok(exe) = std::env::current_exe() else { return false };
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
         let text = w(&format!("\"{}\"", exe.display()));
         let bytes = std::mem::size_of_val(&text[..]) as u32;
         // SAFETY: the texts end in a zero, and the length is that of the value in bytes.
-        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, w(RUN).as_ptr(), w(RUN_NAME).as_ptr(), REG_SZ, text.as_ptr().cast(), bytes) }
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                w(RUN).as_ptr(),
+                w(RUN_NAME).as_ptr(),
+                REG_SZ,
+                text.as_ptr().cast(),
+                bytes,
+            )
+        }
     } else {
         // SAFETY: the texts end in a zero.
-        let rc = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, w(RUN).as_ptr(), w(RUN_NAME).as_ptr()) };
+        let rc =
+            unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, w(RUN).as_ptr(), w(RUN_NAME).as_ptr()) };
         if rc == ERROR_FILE_NOT_FOUND { 0 } else { rc }
     };
     rc == 0
@@ -218,12 +296,16 @@ mod setup {
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyW, RegGetValueW, RegSetKeyValueW,
+        HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyW, RegGetValueW,
+        RegSetKeyValueW,
     };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        QueryFullProcessImageNameW, WaitForSingleObject,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+    };
 
     /// A text of the current user's part of the registry.
     pub fn read_string(key: &str, name: &str) -> Option<String> {
@@ -232,7 +314,15 @@ mod setup {
         // SAFETY: the buffer has the length given, and the names end in a zero.
         let rc = unsafe {
             let to = text.as_mut_ptr().cast();
-            RegGetValueW(HKEY_CURRENT_USER, w(key).as_ptr(), w(name).as_ptr(), RRF_RT_REG_SZ, null_mut(), to, &mut bytes)
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                w(key).as_ptr(),
+                w(name).as_ptr(),
+                RRF_RT_REG_SZ,
+                null_mut(),
+                to,
+                &mut bytes,
+            )
         };
         let end = text.iter().position(|c| *c == 0)?;
         (rc == 0 && end > 0).then(|| String::from_utf16_lossy(&text[..end]))
@@ -242,12 +332,30 @@ mod setup {
         let text = w(value);
         let bytes = std::mem::size_of_val(&text[..]) as u32;
         // SAFETY: the texts end in a zero, and the length is that of the value in bytes.
-        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, w(key).as_ptr(), w(name).as_ptr(), REG_SZ, text.as_ptr().cast(), bytes) };
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                w(key).as_ptr(),
+                w(name).as_ptr(),
+                REG_SZ,
+                text.as_ptr().cast(),
+                bytes,
+            )
+        };
     }
 
     pub fn write_number(key: &str, name: &str, value: u32) {
         // SAFETY: the texts end in a zero, and the value has four bytes.
-        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, w(key).as_ptr(), w(name).as_ptr(), REG_DWORD, (&raw const value).cast(), 4) };
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                w(key).as_ptr(),
+                w(name).as_ptr(),
+                REG_DWORD,
+                (&raw const value).cast(),
+                4,
+            )
+        };
     }
 
     /// Only a key without keys below it.
@@ -267,7 +375,9 @@ mod setup {
 
     /// Asks every window of this program to close; true when they are all gone in time.
     pub fn close_program(exe: &Path, patience: Duration) -> bool {
-        let Ok(exe) = exe.canonicalize() else { return true };
+        let Ok(exe) = exe.canonicalize() else {
+            return true;
+        };
         let until = Instant::now() + patience;
         let title = w("NetScan");
         let mut all_gone = true;
@@ -281,11 +391,20 @@ mod setup {
                 }
                 let mut id = 0;
                 GetWindowThreadProcessId(window, &mut id);
-                let process = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+                let process = OpenProcess(
+                    PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    0,
+                    id,
+                );
                 if process.is_null() {
                     continue;
                 }
-                if id != std::process::id() && program_of(process).and_then(|p| p.canonicalize().ok()).as_ref() == Some(&exe) {
+                if id != std::process::id()
+                    && program_of(process)
+                        .and_then(|p| p.canonicalize().ok())
+                        .as_ref()
+                        == Some(&exe)
+                {
                     PostMessageW(window, WM_CLOSE, 0, 0);
                     let left = until.saturating_duration_since(Instant::now()).as_millis() as u32;
                     all_gone &= WaitForSingleObject(process, left) == WAIT_OBJECT_0;
@@ -324,7 +443,10 @@ fn frame_attribute(what: u32, v: u32) -> bool {
 }
 
 fn match_frame() {
-    frame_attribute(DWMWA_USE_IMMERSIVE_DARK_MODE as u32, DARK.load(Ordering::Relaxed) as u32);
+    frame_attribute(
+        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+        DARK.load(Ordering::Relaxed) as u32,
+    );
 }
 
 /// With every change of a Windows setting winit paints the frame like Windows, not like
@@ -332,7 +454,14 @@ fn match_frame() {
 ///
 /// # Safety
 /// Only for Windows to call, as installed by `set_main_window`.
-unsafe extern "system" fn keep_frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
+unsafe extern "system" fn keep_frame(
+    h: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
     // SAFETY: passes on exactly what Windows handed in.
     let result = unsafe { DefSubclassProc(h, msg, w, l) };
     if msg == WM_SETTINGCHANGE {
@@ -359,7 +488,12 @@ pub fn glass(kind: Glass, dark: bool) -> bool {
         return false;
     }
     let hwnd = MAIN.load(Ordering::Relaxed) as HWND;
-    let all = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+    let all = MARGINS {
+        cxLeftWidth: -1,
+        cxRightWidth: -1,
+        cyTopHeight: -1,
+        cyBottomHeight: -1,
+    };
     // SAFETY: Windows only reads `all`, and refuses a window that is not there.
     unsafe { DwmExtendFrameIntoClientArea(hwnd, &all) };
     kind != Glass::Off
@@ -373,7 +507,8 @@ pub fn tidy_frame() {
         let style = GetWindowLongPtrW(h, GWL_STYLE);
         if style & WS_SYSMENU as isize != 0 {
             SetWindowLongPtrW(h, GWL_STYLE, style & !(WS_SYSMENU as isize));
-            let only_frame = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+            let only_frame =
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
             SetWindowPos(h, null_mut(), 0, 0, 0, 0, only_frame);
         }
     }
@@ -402,7 +537,20 @@ fn tray_loop() {
         wc.hInstance = inst as _;
         wc.lpszClassName = class.as_ptr();
         RegisterClassW(&wc);
-        let h = CreateWindowExW(0 as _, class.as_ptr(), class.as_ptr(), 0 as _, 0, 0, 0, 0, null_mut(), null_mut(), inst as _, null());
+        let h = CreateWindowExW(
+            0 as _,
+            class.as_ptr(),
+            class.as_ptr(),
+            0 as _,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            inst as _,
+            null(),
+        );
         if h.is_null() {
             return;
         }
@@ -422,7 +570,10 @@ pub fn tray_show(on: bool) {
 }
 
 pub fn tray_message(title: &str, text: &str) {
-    MESSAGES.lock().unwrap_or_else(|e| e.into_inner()).push((title.into(), text.into()));
+    MESSAGES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((title.into(), text.into()));
     poke();
 }
 
@@ -486,7 +637,11 @@ fn update(h: HWND) {
         if let Some((title, text)) = messages.first() {
             d.uFlags |= NIF_INFO;
             put(&mut d.szInfoTitle, title);
-            let more = if messages.len() > 1 { format!("{text}\nand {} more", messages.len() - 1) } else { text.clone() };
+            let more = if messages.len() > 1 {
+                format!("{text}\nand {} more", messages.len() - 1)
+            } else {
+                text.clone()
+            };
             put(&mut d.szInfo, &more);
             d.dwInfoFlags = NIIF_INFO as _;
             Shell_NotifyIconW(NIM_MODIFY as _, &d);
@@ -513,7 +668,16 @@ pub fn mini_wish() -> bool {
 pub fn on_screen(x: f32, y: f32) -> bool {
     use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
     // SAFETY: takes no pointers.
-    unsafe { !MonitorFromPoint(POINT { x: x as i32, y: y as i32 }, MONITOR_DEFAULTTONULL).is_null() }
+    unsafe {
+        !MonitorFromPoint(
+            POINT {
+                x: x as i32,
+                y: y as i32,
+            },
+            MONITOR_DEFAULTTONULL,
+        )
+        .is_null()
+    }
 }
 
 pub fn show_main() {
@@ -558,13 +722,26 @@ fn menu(h: HWND) {
     // SAFETY: the texts live through each call, and the menu is destroyed once.
     unsafe {
         let m = CreatePopupMenu();
-        for (id, text) in [(1usize, "Open"), (2, "Scan now"), (4, "Mini monitor"), (3, "Exit")] {
+        for (id, text) in [
+            (1usize, "Open"),
+            (2, "Scan now"),
+            (4, "Mini monitor"),
+            (3, "Exit"),
+        ] {
             AppendMenuW(m, MF_STRING as _, id, w(text).as_ptr());
         }
         let mut p: POINT = std::mem::zeroed();
         GetCursorPos(&mut p);
         SetForegroundWindow(h);
-        let picked = TrackPopupMenu(m, (TPM_RETURNCMD | TPM_RIGHTBUTTON) as _, p.x, p.y, 0, h, null()) as i32;
+        let picked = TrackPopupMenu(
+            m,
+            (TPM_RETURNCMD | TPM_RIGHTBUTTON) as _,
+            p.x,
+            p.y,
+            0,
+            h,
+            null(),
+        ) as i32;
         DestroyMenu(m);
         match picked {
             1 => show_main(),
@@ -581,7 +758,12 @@ fn menu(h: HWND) {
             }
             3 => {
                 show_main();
-                PostMessageW(MAIN.load(Ordering::Relaxed) as _, WM_CLOSE as _, 0 as _, 0 as _);
+                PostMessageW(
+                    MAIN.load(Ordering::Relaxed) as _,
+                    WM_CLOSE as _,
+                    0 as _,
+                    0 as _,
+                );
             }
             _ => {}
         }
@@ -593,7 +775,10 @@ mod tests {
     #[test]
     fn times_are_written_like_this_computer_does() {
         assert_eq!(super::format_time(0), "");
-        assert!(super::format_time(1_700_000_000).contains("2023") || super::format_time(1_700_000_000).contains("23"));
+        assert!(
+            super::format_time(1_700_000_000).contains("2023")
+                || super::format_time(1_700_000_000).contains("23")
+        );
     }
 
     #[test]
@@ -603,13 +788,20 @@ mod tests {
         let devices = s.state().devices.clone();
         let mut cfg = s.config().clone();
         let is_watched = |d: &&crate::store::Device| crate::store::watches(&cfg.watch, d);
-        let (mine, other) = (devices.iter().find(is_watched).unwrap().clone(), devices.iter().find(|d| !is_watched(d)).unwrap().clone());
+        let (mine, other) = (
+            devices.iter().find(is_watched).unwrap().clone(),
+            devices.iter().find(|d| !is_watched(d)).unwrap().clone(),
+        );
         assert!(wanted(&cfg, &other, Gone) && wanted(&cfg, &other, New));
         cfg.new_only = true;
         assert!(wanted(&cfg, &other, New));
-        assert!(!wanted(&cfg, &other, Gone) && !wanted(&cfg, &mine, Back) && !wanted(&cfg, &mine, Gone));
+        assert!(
+            !wanted(&cfg, &other, Gone) && !wanted(&cfg, &mine, Back) && !wanted(&cfg, &mine, Gone)
+        );
         cfg.watch_only = true;
-        assert!(wanted(&cfg, &other, New) && wanted(&cfg, &mine, Back) && wanted(&cfg, &mine, Gone));
+        assert!(
+            wanted(&cfg, &other, New) && wanted(&cfg, &mine, Back) && wanted(&cfg, &mine, Gone)
+        );
         assert!(!wanted(&cfg, &other, Gone));
         cfg.new_only = false;
         assert!(!wanted(&cfg, &other, New) && wanted(&cfg, &mine, Gone));
@@ -618,7 +810,10 @@ mod tests {
     #[test]
     fn the_icon_can_be_read() {
         let icon = super::icon_data();
-        assert_eq!((icon.width, icon.height, icon.rgba.len()), (64, 64, 64 * 64 * 4));
+        assert_eq!(
+            (icon.width, icon.height, icon.rgba.len()),
+            (64, 64, 64 * 64 * 4)
+        );
         assert_eq!(icon.rgba[(32 * 64 + 8) * 4 + 3], 255);
     }
 }

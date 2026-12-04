@@ -225,13 +225,22 @@ pub fn default_columns() -> Vec<ColumnSetup> {
     // The connection is shown right after the maker.
     let tail = order.split_off(Col::Ping as usize);
     order.splice(Col::Info as usize..Col::Info as usize, tail);
-    order.into_iter().map(|col| ColumnSetup { col, shown: true, width: col.default_width() }).collect()
+    order
+        .into_iter()
+        .map(|col| ColumnSetup {
+            col,
+            shown: true,
+            width: col.default_width(),
+        })
+        .collect()
 }
 
 /// The one way an address is written in the watch list.
 pub fn watch_entry(s: &str) -> Option<String> {
     let s = s.trim();
-    net::parse_ip(s).map(net::ip_str).or_else(|| net::parse_mac(&s.replace(':', "-")).map(|m| net::mac_str(&m)))
+    net::parse_ip(s)
+        .map(net::ip_str)
+        .or_else(|| net::parse_mac(&s.replace(':', "-")).map(|m| net::mac_str(&m)))
 }
 
 pub fn watches_mac(list: &[String], mac: &Mac) -> bool {
@@ -312,18 +321,34 @@ impl Device {
 
     /// Here, but it keeps missing scans.
     pub fn unstable(&self) -> bool {
-        self.active && self.history.len() >= ENOUGH && self.reliability().is_some_and(|p| p < STEADY_PERCENT)
+        self.active
+            && self.history.len() >= ENOUGH
+            && self.reliability().is_some_and(|p| p < STEADY_PERCENT)
     }
 
     /// Answer times, fastest first.
     pub fn pings(&self) -> Vec<u32> {
-        let mut v: Vec<u32> = self.history.iter().filter_map(|s| if let Sample::Ping(ms) = s { Some(*ms) } else { None }).collect();
+        let mut v: Vec<u32> = self
+            .history
+            .iter()
+            .filter_map(|s| {
+                if let Sample::Ping(ms) = s {
+                    Some(*ms)
+                } else {
+                    None
+                }
+            })
+            .collect();
         v.sort_unstable();
         v
     }
 
     pub fn last_ping(&self) -> Option<u32> {
-        if let Some(Sample::Ping(ms)) = self.history.last() { Some(*ms) } else { None }
+        if let Some(Sample::Ping(ms)) = self.history.last() {
+            Some(*ms)
+        } else {
+            None
+        }
     }
 
     pub fn push_sample(&mut self, s: Sample) {
@@ -365,8 +390,14 @@ impl Device {
                 Some(Sample::Here) => "\u{2013}".to_owned(),
                 _ => String::new(),
             },
-            Col::Reliability => self.reliability().map_or(String::new(), |p| format!("{p}%")),
-            Col::History => self.history.iter().map(|s| if *s == Sample::Miss { '.' } else { '#' }).collect(),
+            Col::Reliability => self
+                .reliability()
+                .map_or(String::new(), |p| format!("{p}%")),
+            Col::History => self
+                .history
+                .iter()
+                .map(|s| if *s == Sample::Miss { '.' } else { '#' })
+                .collect(),
         }
     }
 }
@@ -444,10 +475,14 @@ pub fn edited_config() -> Option<Config> {
 
 /// Takes every value that makes sense and leaves the others as they are by default.
 fn parse_config(text: &str) -> Option<Config> {
-    let Ok(Value::Object(given)) = serde_json::from_str(text) else { return None };
+    let Ok(Value::Object(given)) = serde_json::from_str(text) else {
+        return None;
+    };
     let mut all = serde_json::to_value(Config::default()).ok()?;
     for (key, value) in given {
-        let Some(slot) = all.get_mut(&key) else { continue };
+        let Some(slot) = all.get_mut(&key) else {
+            continue;
+        };
         let old = std::mem::replace(slot, value);
         if Config::deserialize(&all).is_err() {
             all[&key] = old;
@@ -479,7 +514,11 @@ fn tidy(mut c: Config) -> Config {
         if s.col == Col::Mac && [128.0, 142.0].contains(&s.width) {
             s.width = s.col.default_width();
         }
-        s.width = if s.width.is_finite() { s.width.clamp(24.0, 1200.0) } else { s.col.default_width() };
+        s.width = if s.width.is_finite() {
+            s.width.clamp(24.0, 1200.0)
+        } else {
+            s.col.default_width()
+        };
     }
     if !c.columns.iter().any(|s| s.shown) {
         c.columns = default_columns();
@@ -493,12 +532,21 @@ fn tidy(mut c: Config) -> Config {
     c.watch = watch;
     c.tint = c.tint.min(100);
     c.size = c.size.clamp(*SIZES.start(), *SIZES.end());
-    c.repository = crate::update::clean_repository(&c.repository).unwrap_or_else(|| crate::update::REPO.to_owned());
+    c.repository = crate::update::clean_repository(&c.repository)
+        .unwrap_or_else(|| crate::update::REPO.to_owned());
     c.mini_at = c.mini_at.filter(|at| at.iter().all(|v| v.is_finite()));
-    c.text_size = if c.text_size.is_finite() { c.text_size.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end()) } else { TEXT_SIZE };
+    c.text_size = if c.text_size.is_finite() {
+        c.text_size.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end())
+    } else {
+        TEXT_SIZE
+    };
     c.interval_secs = c.interval_secs.clamp(5, 86_400);
     for v in &mut c.window {
-        *v = if v.is_finite() { v.clamp(300.0, 6000.0) } else { 800.0 };
+        *v = if v.is_finite() {
+            v.clamp(300.0, 6000.0)
+        } else {
+            800.0
+        };
     }
     c
 }
@@ -531,7 +579,9 @@ pub fn update_check_due() -> bool {
     const DAY: u64 = 86_400;
     const FILE: &str = "last-update-check";
     let now = crate::win::now();
-    let last = dir().and_then(|d| std::fs::read_to_string(d.join(FILE)).ok()).and_then(|t| t.trim().parse().ok());
+    let last = dir()
+        .and_then(|d| std::fs::read_to_string(d.join(FILE)).ok())
+        .and_then(|t| t.trim().parse().ok());
     // A time in the future is wrong.
     if last.is_some_and(|t: u64| t <= now && now - t < DAY) {
         return false;
@@ -584,7 +634,10 @@ pub fn save_devices(list: &[Device]) -> std::io::Result<()> {
             fresh: d.fresh,
         })
         .collect();
-    write("devices.json", serde_json::to_string(&v).unwrap_or_default())
+    write(
+        "devices.json",
+        serde_json::to_string(&v).unwrap_or_default(),
+    )
 }
 
 #[cfg(test)]
@@ -593,7 +646,10 @@ mod tests {
 
     #[test]
     fn one_damaged_value_leaves_the_others_alone() {
-        let c = parse_config(r#"{"grid_lines": true, "interval_secs": "soon", "theme": "dark", "unknown": 1}"#).unwrap();
+        let c = parse_config(
+            r#"{"grid_lines": true, "interval_secs": "soon", "theme": "dark", "unknown": 1}"#,
+        )
+        .unwrap();
         assert!(c.grid_lines && c.theme == Theme::Dark);
         assert_eq!(c.interval_secs, Config::default().interval_secs);
         assert!(parse_config("{\"grid_lines\": fal").is_none());
@@ -601,16 +657,29 @@ mod tests {
 
     #[test]
     fn settings_of_version_0_3_still_load() {
-        let c = parse_config(r#"{"auto_update": false, "watch": ["192.168.1.2"], "tint": 200, "glass": true}"#).unwrap();
+        let c = parse_config(
+            r#"{"auto_update": false, "watch": ["192.168.1.2"], "tint": 200, "glass": true}"#,
+        )
+        .unwrap();
         let c = tidy(c);
         assert!(!c.auto_update && c.glass == Glass::Acrylic && c.mini_at.is_none());
         assert_eq!((c.watch.len(), c.tint), (1, 100));
-        assert!(c.size == 100 && c.status_bar && !c.test_versions && c.repository == crate::update::REPO);
+        assert!(
+            c.size == 100
+                && c.status_bar
+                && !c.test_versions
+                && c.repository == crate::update::REPO
+        );
     }
 
     #[test]
     fn values_out_of_range_are_brought_back() {
-        let c = tidy(parse_config(r#"{"size": 900, "repository": "https://example.com/a/b/../c"}"#).unwrap());
-        assert_eq!((c.size, c.repository.as_str()), (*SIZES.end(), crate::update::REPO));
+        let c = tidy(
+            parse_config(r#"{"size": 900, "repository": "https://example.com/a/b/../c"}"#).unwrap(),
+        );
+        assert_eq!(
+            (c.size, c.repository.as_str()),
+            (*SIZES.end(), crate::update::REPO)
+        );
     }
 }
