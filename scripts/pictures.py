@@ -25,36 +25,45 @@ def shot(name, *args):
     return img
 
 
-def desktop():
-    """A calm, dark desktop with a few soft spots of light."""
-    img = Image.new("RGB", SIZE, (15, 19, 36))
-    for (x, y, r), colour in (((200, 820, 420), (44, 62, 128)), ((1300, 640, 460), (58, 52, 118)), ((760, 60, 300), (24, 34, 70))):
-        spot = Image.new("L", SIZE, 0)
-        ImageDraw.Draw(spot).ellipse((x - r, y - r // 2, x + r, y + r // 2), fill=200)
-        img.paste(Image.new("RGB", SIZE, colour), mask=spot.filter(ImageFilter.GaussianBlur(150)))
+# The app's colour (teal); the backdrop is tinted with it, so each app's pictures feel its own.
+ACCENT = (18, 163, 153)
+
+
+def mix(a, b, t):
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def desktop(dark=True):
+    """A plain, calm backdrop: a soft diagonal gradient and one faint glow of the app's colour."""
+    top, bottom = ((30, 40, 44), (14, 19, 22)) if dark else ((236, 243, 242), (214, 228, 226))
+    w, h = SIZE
+    ramp = Image.linear_gradient("L").resize((w * 2, h * 2)).rotate(-30, resample=Image.BICUBIC)
+    img = Image.composite(Image.new("RGB", SIZE, bottom), Image.new("RGB", SIZE, top), ramp.crop((w // 2, h // 2, w // 2 + w, h // 2 + h)))
+    glow = Image.new("L", SIZE, 0)
+    ImageDraw.Draw(glow).ellipse((-300, -420, 900, 420), fill=90 if dark else 70)
+    img.paste(Image.new("RGB", SIZE, mix(top, ACCENT, 0.35 if dark else 0.25)), mask=glow.filter(ImageFilter.GaussianBlur(180)))
     return img.convert("RGBA")
 
 
-def framed(window):
-    canvas = desktop()
-    at = ((SIZE[0] - window.width) // 2, (SIZE[1] - window.height) // 2)
+def drop_shadow(canvas, window, at, dark):
     shadow = Image.new("L", SIZE, 0)
-    shadow.paste(window.getchannel("A").point(lambda a: a * 120 // 255), (at[0], at[1] + 18))
-    canvas.paste((3, 5, 14, 255), mask=shadow.filter(ImageFilter.GaussianBlur(28)))
+    shadow.paste(window.getchannel("A").point(lambda a: a * (130 if dark else 70) // 255), (at[0], at[1] + 14))
+    canvas.paste((0, 0, 0, 255) if dark else (20, 40, 40, 255), mask=shadow.filter(ImageFilter.GaussianBlur(26)))
     canvas.alpha_composite(window, at)
+
+
+def framed(window, dark=True):
+    canvas = desktop(dark)
+    drop_shadow(canvas, window, ((SIZE[0] - window.width) // 2, (SIZE[1] - window.height) // 2), dark)
     return canvas
 
 
 def themes(light, dark):
-    """Two windows, one above the other."""
-    canvas = desktop()
+    """Two windows, one above the other, on the light backdrop."""
+    canvas = desktop(dark=False)
     width, height = 980, round(light.height * 980 / light.width)
-    for img, at in ((light, (50, 60)), (dark, (SIZE[0] - width - 50, SIZE[1] - height - 60))):
-        small = img.resize((width, height), Image.LANCZOS)
-        shadow = Image.new("L", SIZE, 0)
-        shadow.paste(small.getchannel("A").point(lambda a: a * 130 // 255), (at[0], at[1] + 16))
-        canvas.paste((3, 5, 14, 255), mask=shadow.filter(ImageFilter.GaussianBlur(26)))
-        canvas.alpha_composite(small, at)
+    for img, at, on_dark in ((light, (50, 60), False), (dark, (SIZE[0] - width - 50, SIZE[1] - height - 60), True)):
+        drop_shadow(canvas, img.resize((width, height), Image.LANCZOS), at, on_dark)
     return canvas
 
 
