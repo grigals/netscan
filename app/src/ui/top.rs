@@ -86,7 +86,11 @@ impl App {
     }
 
     pub(super) fn content(&mut self, ui: &mut Ui, r: Rect, cmds: &mut Vec<Cmd>, snap: &Snap) {
-        let status = if self.cfg.compact { 26.0 } else { 34.0 };
+        let status = match (self.cfg.status_bar, self.cfg.compact) {
+            (false, _) => 8.0,
+            (_, true) => 26.0,
+            _ => 34.0,
+        };
         panel(ui.painter(), r);
         let head = Rect::from_min_size(r.min + vec2(12.0, 12.0), vec2(r.width() - 24.0, 36.0));
         let foot = Rect::from_min_max(pos2(r.min.x + 16.0, r.max.y - status), pos2(r.max.x - 16.0, r.max.y));
@@ -94,8 +98,10 @@ impl App {
             Rect::from_min_max(pos2(r.min.x + 8.0, head.max.y + if self.cfg.compact { 2.0 } else { 8.0 }), pos2(r.max.x - 8.0, foot.min.y));
         ui.scope_builder(egui::UiBuilder::new().max_rect(head), |ui| self.command_bar(ui, cmds, snap));
         ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| self.table(ui, cmds));
-        ui.painter().hline(r.x_range(), foot.min.y, Stroke::new(1.0, pal::line()));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| self.status(ui, snap, cmds));
+        if self.cfg.status_bar {
+            ui.painter().hline(r.x_range(), foot.min.y, Stroke::new(1.0, pal::line()));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| self.status(ui, snap, cmds));
+        }
     }
 
     fn command_bar(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>, snap: &Snap) {

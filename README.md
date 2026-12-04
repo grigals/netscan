@@ -40,8 +40,8 @@ appears or drops off.
 
 Run `NetScan-Setup-x.y.z.exe` from the
 [newest release](https://github.com/grigals/netscan/releases). It installs for the
-current user and needs no administrator rights. The installer is not code-signed, so
-Windows SmartScreen may warn about it.
+current user and needs no administrator rights; remove it again in Windows' Settings > Apps.
+The installer is not code-signed, so Windows SmartScreen may warn about it.
 
 ## Use
 
@@ -58,7 +58,7 @@ Windows SmartScreen may warn about it.
 | Compact list | `Ctrl+L` |
 | Text size of the list | `Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`, or `Ctrl` + wheel |
 | Fit columns | `Ctrl+E` |
-| Settings | `F9` |
+| Settings / find a setting | `F9` / `Ctrl+F` there |
 
 A device turns red after four missed scans in a row. Connection history covers the
 current session only.
@@ -81,8 +81,8 @@ Settings and known devices are kept in `%APPDATA%\NetScan`. Changes saved to
 
 NetScan looks for a new release once a day and only tells you. When you choose to
 download it, the installer is checked against its published SHA-256 sum and runs when you
-close NetScan. Switch the check off in Settings > General. A copy that was not installed
-opens the download page instead.
+close NetScan. In Settings > Updates you can switch the check off, include test versions,
+or use another GitHub address. A copy that was not installed opens the download page instead.
 
 Releases after 0.3.0 carry build provenance:
 
@@ -101,7 +101,7 @@ cargo build --release
 cargo test
 ```
 
-`--no-default-features` leaves the updater out.
+`--no-default-features` leaves the updater and the installer out.
 
 | Path | Content |
 | --- | --- |
@@ -111,6 +111,7 @@ cargo test
 | `app/src/store.rs` | Settings and known devices |
 | `app/src/export.rs` | Reports |
 | `app/src/update.rs` | Self-update |
+| `app/src/install.rs` | Installing and removing |
 | `app/src/win.rs` | Tray, sounds, Windows calls |
 | `scripts/` | Maker list, licence notices, README pictures |
 
@@ -126,8 +127,9 @@ cargo test
    ```
 
 [The workflow](.github/workflows/release.yml) tests, builds and publishes
-[the installer](installer/netscan.iss) with its checksum and provenance, as a pre-release. Self-update takes the newest
-release that is not a pre-release. It uses no credentials, so the repository must be
+the installer with its checksum and provenance, as a pre-release. The installer is the program itself
+under another name. Self-update takes the newest release that is not a pre-release, unless test
+versions are included. It uses no credentials, so the repository must be
 public (`REPO` in `app/src/update.rs`). Once it is tested, offer it to
 everyone with `gh release edit v0.2.0 --prerelease=false --latest`.
 

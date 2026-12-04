@@ -34,6 +34,12 @@ pub mod ic {
     pub const COMMAND: char = '\u{E756}';
     pub const BRUSH: char = '\u{E771}';
     pub const INFO: char = '\u{E946}';
+    pub const MINUS: char = '\u{E738}';
+    pub const SYNC: char = '\u{E895}';
+    pub const DOWNLOAD: char = '\u{E896}';
+    pub const OPEN: char = '\u{E8A7}';
+    #[cfg(feature = "installer")]
+    pub const DELETE: char = '\u{E74D}';
     pub const SEEN: char = '\u{E7B3}';
     // Kinds of devices.
     pub const ROUTER: char = '\u{E968}';
@@ -103,18 +109,34 @@ pub fn panel(p: &Painter, r: Rect) {
 
 // ---------------------------------------------------------------- the window's own frame
 
-/// The program's mark: waves, as in its icon.
+/// The program's mark, drawn like assets/icon/colour; the small ones leave out fine parts.
 pub fn logo(p: &Painter, r: Rect) {
-    p.rect_filled(r, r.width() * 0.28, pal::accent());
-    let base = pos2(r.center().x, r.min.y + r.height() * 0.74);
-    let ink = pal::on_accent();
-    p.circle_filled(base, r.width() * 0.085, ink);
-    for size in [0.25, 0.43] {
-        let arc = (0..=12).map(|k| {
-            let a = (-135.0 + 90.0 * k as f32 / 12.0).to_radians();
-            base + vec2(a.cos(), a.sin()) * r.width() * size
-        });
-        p.add(Shape::line(arc.collect(), Stroke::new(r.width() * 0.085, ink)));
+    const SIDE: f32 = 96.0; // of the original
+    const TEAL: Color32 = Color32::from_rgb(0x10, 0xa3, 0x9a);
+    let ink = Color32::WHITE;
+    let s = r.width() / SIDE;
+    let at = |x: f32, y: f32| r.min + vec2(x, y) * s;
+    let (tiny, small) = (r.width() <= 20.0, r.width() <= 40.0);
+    let (dot, line) = if small { (8.0, 7.5) } else { (7.0, 6.0) };
+    p.rect_filled(r, 22.0 * s, TEAL);
+    let base = at(48.0, 66.0);
+    p.circle_filled(base, dot * s, ink);
+    let faint = pal::mix(TEAL, ink, 0.55);
+    let waves = [(16.0, ink), (30.0, ink), (44.0, faint)];
+    for (radius, colour) in waves.into_iter().take(if small { 2 } else { 3 }) {
+        let points: Vec<Pos2> = (0..=24)
+            .map(|k| {
+                let a = (-135.0 + 90.0 * k as f32 / 24.0).to_radians();
+                base + vec2(a.cos(), a.sin()) * radius * s
+            })
+            .collect();
+        for end in [points[0], points[24]] {
+            p.circle_filled(end, line * s / 2.0, colour);
+        }
+        p.add(Shape::line(points, Stroke::new(line * s, colour)));
+    }
+    if !tiny {
+        p.circle_filled(at(80.0, 16.0), 5.0 * s, ink);
     }
 }
 
@@ -488,21 +510,142 @@ pub fn divider(ui: &mut Ui) {
     ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, pal::line()));
 }
 
-/// One setting in its own box: what it is on the left, its control on the right.
-pub fn row(ui: &mut Ui, title: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
+/// Settings that belong together, in one box.
+pub fn group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     card(ui, |ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-        let up = if hint.is_empty() { 0.0 } else { 9.0 };
-        let mut left = ui.painter().clone();
-        left.shrink_clip_rect(r.expand2(vec2(0.0, 4.0)));
-        left.text(pos2(r.min.x, r.center().y - up), Align2::LEFT_CENTER, title, FontId::proportional(14.0), pal::text());
-        if !hint.is_empty() {
-            let at = pos2(r.min.x, r.center().y + 9.0);
-            left.text(at, Align2::LEFT_CENTER, hint, FontId::proportional(12.0), pal::faint());
-        }
-        let mut right = ui.new_child(UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(Align::Center)));
-        control(&mut right);
+        ui.spacing_mut().item_spacing.y = 8.0;
+        add(ui);
     });
+}
+
+/// Where a setting that was looked for is noted, with the time it was found.
+fn found_id() -> egui::Id {
+    egui::Id::unique("found setting")
+}
+
+pub fn mark_found(ctx: &egui::Context, title: &str) {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(found_id(), (title.to_owned(), now, true)));
+}
+
+/// Scrolls to a setting that was just found and keeps it framed for a moment.
+fn show_found(ui: &Ui, r: Rect, title: &str) {
+    const SHOWN: f64 = 2.5;
+    let Some((found, since, fresh)) = ui.data(|d| d.get_temp::<(String, f64, bool)>(found_id())) else { return };
+    let left = since + SHOWN - ui.input(|i| i.time);
+    if found != title || left <= 0.0 {
+        return;
+    }
+    if fresh {
+        ui.scroll_to_rect(r.expand(40.0), None);
+        ui.data_mut(|d| d.insert_temp(found_id(), (found, since, false)));
+    }
+    ui.painter().rect_stroke(r.expand2(vec2(8.0, 4.0)), 8.0, Stroke::new(1.5, pal::accent()), StrokeKind::Inside);
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+}
+
+/// Where the parts of a setting go.
+struct Places {
+    words: Rect,
+    control: Rect,
+    height: f32,
+}
+
+const ROW_HEIGHT: f32 = 40.0;
+const ROW_GAP: f32 = 16.0;
+
+/// The words keep clear of the control; without enough room beside it they go above it.
+fn words_width(width: f32, control: f32) -> (f32, bool) {
+    const LEAST: f32 = 130.0;
+    let beside = width - control - ROW_GAP;
+    if control <= 0.0 {
+        (width, false)
+    } else if beside < LEAST {
+        (width, true)
+    } else {
+        (beside, false)
+    }
+}
+
+fn places(at: Pos2, width: f32, words: Vec2, above: bool) -> Places {
+    let height = if above { words.y + 6.0 + ROW_HEIGHT } else { words.y.max(ROW_HEIGHT) };
+    let full = Rect::from_min_size(at, vec2(width, height));
+    let top = if above { at.y } else { full.center().y - words.y / 2.0 };
+    let control = if above { Rect::from_min_max(pos2(at.x, full.max.y - ROW_HEIGHT), full.max) } else { full };
+    Places { words: Rect::from_min_size(pos2(at.x, top), words), control, height }
+}
+
+/// One setting of a group: what it is on the left, its control on the right.
+pub fn row(ui: &mut Ui, title: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
+    if ui.min_rect().height() > 0.5 {
+        divider(ui);
+    }
+    // How wide the control is shows when it is drawn, so its width is remembered.
+    let id = ui.scope_id().with(("width of the control", title));
+    let known: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(200.0);
+    let width = ui.available_width();
+    let (room, above) = words_width(width, known);
+    let text = |t: &str, size: f32, c| ui.painter().layout(t.to_owned(), FontId::proportional(size), c, room);
+    let head = text(title, 14.0, pal::text());
+    let more = (!hint.is_empty()).then(|| text(hint, 12.0, pal::faint()));
+    let words = vec2(room, head.size().y + more.as_ref().map_or(0.0, |g| g.size().y));
+    let place = places(ui.available_rect_before_wrap().min, width, words, above);
+    let (r, _) = ui.allocate_exact_size(vec2(width, place.height), Sense::hover());
+    let below = place.words.min + vec2(0.0, head.size().y);
+    ui.painter().galley(place.words.min, head, pal::text());
+    if let Some(more) = more {
+        ui.painter().galley(below, more, pal::faint());
+    }
+    let mut right = ui.new_child(UiBuilder::new().max_rect(place.control).layout(egui::Layout::right_to_left(Align::Center)));
+    control(&mut right);
+    let wide = right.min_rect().width();
+    if (wide - known).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(id, wide));
+        ui.ctx().request_discard("the width of a control");
+    }
+    show_found(ui, r, title);
+}
+
+/// Minus, the value, plus; true when it was changed. For a place that fills from the right.
+pub fn stepper(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, step: f32, names: [&str; 2]) -> bool {
+    let was = *value;
+    if icon_button(ui, *value < *range.end(), ic::NEW, names[1]).clicked() {
+        *value += step;
+    }
+    let (r, _) = ui.allocate_exact_size(vec2(44.0, 30.0), Sense::hover());
+    ui.painter().rect(r, 8.0, pal::button(), Stroke::new(1.0, pal::line()), StrokeKind::Inside);
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, *value, FontId::proportional(13.0), pal::text());
+    if icon_button(ui, *value > *range.start(), ic::MINUS, names[0]).clicked() {
+        *value -= step;
+    }
+    *value = value.clamp(*range.start(), *range.end());
+    *value != was
+}
+
+/// A button with an icon before its words.
+pub fn open_button(ui: &mut Ui, text: &str) -> bool {
+    let words = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(13.0), pal::text());
+    let (r, resp) = ui.allocate_exact_size(vec2(words.size().x + 50.0, 32.0), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, text));
+    let hot = resp.hovered() || resp.has_focus();
+    let (fill, edge) = if hot { (pal::hover(), pal::accent_edge()) } else { (pal::button(), pal::line()) };
+    ui.painter().rect(r, 8.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+    icon_at(ui.painter(), pos2(r.min.x + 20.0, r.center().y), ic::OPEN, 13.0, pal::muted());
+    ui.painter().galley(pos2(r.min.x + 36.0, r.center().y - words.size().y / 2.0), words, pal::text());
+    resp.clicked()
+}
+
+/// A mark in a soft circle of its colour.
+pub fn medal(ui: &mut Ui, glyph: char, c: Color32, size: f32) {
+    let (r, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    ui.painter().circle_filled(r.center(), size / 2.0, pal::alpha(c, 38));
+    icon_at(ui.painter(), r.center(), glyph, size * 0.42, c);
+}
+
+/// Makes the track of a slider visible.
+pub fn slider_look(ui: &mut Ui) {
+    ui.visuals_mut().widgets.inactive.bg_fill = pal::mix(pal::page(), pal::text(), 0.22);
+    ui.visuals_mut().selection.bg_fill = pal::accent();
 }
 
 pub fn switch_row(ui: &mut Ui, title: &str, hint: &str, on: &mut bool) -> bool {
@@ -575,5 +718,38 @@ mod tests {
         let mut plain = devices[0].clone();
         (plain.is_router, plain.mac, plain.name) = (false, [2, 0, 0, 0, 0, 1], "atvise".into());
         assert_eq!(device_icon(&plain), ic::DEVICE);
+    }
+
+    #[test]
+    fn words_of_a_setting_never_run_behind_its_control() {
+        for width in [180.0, 300.0, 420.0, 800.0] {
+            for control in [0.0, 44.0, 200.0, 290.0] {
+                let (room, above) = words_width(width, control);
+                let place = places(Pos2::ZERO, width, vec2(room, 52.0), above);
+                let drawn = Rect::from_min_max(pos2(place.control.max.x - control, place.control.min.y), place.control.max);
+                assert!(control == 0.0 || !place.words.intersects(drawn), "{width} {control}");
+                assert!(place.words.max.y <= place.height && room <= width);
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_hint_makes_its_row_taller() {
+        let ctx = egui::Context::default();
+        look(&ctx);
+        let mut heights = Vec::new();
+        for _ in 0..3 {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(420.0, 400.0));
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                let hint = "Acrylic blurs what is behind, Mica takes the wallpaper's colours";
+                let start = ui.min_rect().height();
+                row(ui, "Glass", hint, |ui| {
+                    ui.allocate_exact_size(vec2(270.0, 34.0), Sense::hover());
+                });
+                heights.push(ui.min_rect().height() - start);
+            });
+            out.textures_delta.clear(); // nothing is drawn
+        }
+        assert!(heights.last().is_some_and(|h| *h > ROW_HEIGHT), "{heights:?}");
     }
 }

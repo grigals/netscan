@@ -4,13 +4,15 @@ mod bench;
 mod crash;
 mod engine;
 mod export;
+#[cfg(feature = "installer")]
+mod install;
 mod net;
 mod store;
 mod ui;
 mod update;
 mod win;
 
-use eframe::egui::{self, ViewportBuilder, WindowLevel};
+use eframe::egui::{ViewportBuilder, WindowLevel};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -36,6 +38,26 @@ fn main() -> eframe::Result {
     let shot = value("--screenshot").map(PathBuf::from);
     let open = value("--dialog").or_else(|| value("--open"));
     let typed = value("--type");
+    #[cfg(feature = "installer")]
+    {
+        let name = std::env::current_exe().ok().and_then(|e| Some(e.file_stem()?.to_string_lossy().into_owned())).unwrap_or_default();
+        let wish = if shot.is_some() {
+            open.as_deref().and_then(|o| match o {
+                "setup" => Some(install::Wish::Install),
+                "uninstall" => Some(install::Wish::Uninstall),
+                _ => None,
+            })
+        } else {
+            install::wish(&name, &args)
+        };
+        match wish {
+            Some(quiet @ (install::Wish::QuietInstall(_) | install::Wish::QuietUninstall)) => {
+                std::process::exit(!install::quietly(quiet) as i32)
+            }
+            Some(wish) => return setup_window(wish == install::Wish::Uninstall, shot),
+            None => {}
+        }
+    }
     // Made-up devices, only for pictures.
     let demo = shot.is_some() && args.iter().any(|a| a == "--demo");
     let theme = if args.iter().any(|a| a == "--dark") { store::Theme::Dark } else { store::Theme::Light };
@@ -45,9 +67,9 @@ fn main() -> eframe::Result {
         .with_title("NetScan")
         .with_decorations(false)
         .with_transparent(true)
-        .with_inner_size(config.window)
-        .with_min_inner_size([760.0, 420.0])
-        .with_icon(egui::IconData { rgba: win::icon_rgba(64), width: 64, height: 64 });
+        .with_inner_size(config.window.map(|v| v * f32::from(config.size) / 100.0))
+        .with_min_inner_size(ui::LEAST)
+        .with_icon(win::icon_data());
     if shot.is_some() {
         viewport = viewport.with_active(false);
         if cfg!(windows) {
@@ -64,6 +86,22 @@ fn main() -> eframe::Result {
     update::apply_on_exit();
     // Don't wait for probes that are still listening for an answer.
     std::process::exit(result.is_err() as i32);
+}
+
+#[cfg(feature = "installer")]
+fn setup_window(remove: bool, shot: Option<PathBuf>) -> eframe::Result {
+    let mut viewport = ViewportBuilder::default()
+        .with_title("NetScan Setup")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_inner_size(ui::setup::SIZE)
+        .with_icon(win::icon_data());
+    if shot.is_some() {
+        viewport = viewport.with_active(false).with_window_level(WindowLevel::AlwaysOnBottom);
+    }
+    let options = eframe::NativeOptions { viewport, persist_window: false, centered: true, ..Default::default() };
+    eframe::run_native("NetScan Setup", options, Box::new(move |cc| Ok(Box::new(ui::setup::Setup::new(cc, remove, shot)))))
 }
 
 fn save_and_quit(file: &str, kind: &str) -> eframe::Result {

@@ -88,6 +88,9 @@ pub struct ColumnSetup {
 pub const TEXT_SIZE: f32 = 13.5;
 pub const TEXT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=20.0;
 
+/// How large everything can be, in percent.
+pub const SIZES: std::ops::RangeInclusive<u16> = 80..=150;
+
 /// What shows through the window. Files of older versions hold true or false here.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -123,6 +126,10 @@ pub struct Config {
     pub balloon_gone: bool,
     pub tray: bool,
     pub auto_update: bool,
+    /// Also pre-releases.
+    pub test_versions: bool,
+    /// Where updates come from, as owner/name on GitHub.
+    pub repository: String,
     /// Sounds and tray messages only for the devices in `watch`.
     pub watch_only: bool,
     /// Only when a device joins that was never seen before. With `watch_only`, both kinds.
@@ -144,6 +151,9 @@ pub struct Config {
     /// Such as "#5B8CFF".
     pub accent: String,
     pub theme: Theme,
+    /// Of everything in the window, in percent.
+    pub size: u16,
+    pub status_bar: bool,
     /// The side list shows only its icons.
     pub side_small: bool,
     /// The small window in a corner, and where it is.
@@ -171,6 +181,8 @@ impl Default for Config {
             balloon_gone: false,
             tray: false,
             auto_update: true,
+            test_versions: false,
+            repository: crate::update::REPO.to_owned(),
             watch_only: false,
             new_only: false,
             watch: Vec::new(),
@@ -185,6 +197,8 @@ impl Default for Config {
             tint: 42,
             accent: "#5B8CFF".to_owned(),
             theme: Theme::System,
+            size: 100,
+            status_bar: true,
             side_small: false,
             mini: false,
             mini_at: None,
@@ -474,6 +488,8 @@ fn tidy(mut c: Config) -> Config {
     }
     c.watch = watch;
     c.tint = c.tint.min(100);
+    c.size = c.size.clamp(*SIZES.start(), *SIZES.end());
+    c.repository = crate::update::clean_repository(&c.repository).unwrap_or_else(|| crate::update::REPO.to_owned());
     c.mini_at = c.mini_at.filter(|at| at.iter().all(|v| v.is_finite()));
     c.text_size = if c.text_size.is_finite() { c.text_size.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end()) } else { TEXT_SIZE };
     c.interval_secs = c.interval_secs.clamp(5, 86_400);
@@ -585,5 +601,12 @@ mod tests {
         let c = tidy(c);
         assert!(!c.auto_update && c.glass == Glass::Acrylic && c.mini_at.is_none());
         assert_eq!((c.watch.len(), c.tint), (1, 100));
+        assert!(c.size == 100 && c.status_bar && !c.test_versions && c.repository == crate::update::REPO);
+    }
+
+    #[test]
+    fn values_out_of_range_are_brought_back() {
+        let c = tidy(parse_config(r#"{"size": 900, "repository": "https://example.com/a/b/../c"}"#).unwrap());
+        assert_eq!((c.size, c.repository.as_str()), (*SIZES.end(), crate::update::REPO));
     }
 }
