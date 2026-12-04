@@ -72,8 +72,8 @@ fn main() -> eframe::Result {
             None => {}
         }
     }
-    // Made-up devices, only for pictures.
-    let demo = shot.is_some() && args.iter().any(|a| a == "--demo");
+    // Made-up devices, for pictures and for the CPU and memory probe: no network scan, nothing saved.
+    let demo = args.iter().any(|a| a == "--demo");
     let theme = if args.iter().any(|a| a == "--dark") {
         store::Theme::Dark
     } else {
