@@ -43,6 +43,7 @@ pub mod ic {
     #[cfg(feature = "installer")]
     pub const DELETE: char = '\u{E74D}';
     pub const SEEN: char = '\u{E7B3}';
+    pub const GRIP: char = '\u{E76F}';
     // Kinds of devices.
     pub const ROUTER: char = '\u{E968}';
     pub const PC: char = '\u{E977}';
@@ -370,15 +371,15 @@ pub fn close_button(ui: &mut Ui) -> bool {
 
 pub fn star_button(ui: &mut Ui, on: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-    resp.widget_info(|| WidgetInfo::selected(egui::Role::CheckBox, true, on, "Watch"));
+    resp.widget_info(|| WidgetInfo::selected(egui::Role::CheckBox, true, on, "Monitor"));
     if resp.hovered() || resp.has_focus() {
         ui.painter().rect_filled(r, 8.0, pal::hover());
     }
     star(ui.painter(), r.center(), 16.0, on, resp.hovered());
     resp.on_hover_text(if on {
-        "Watched; click to stop"
+        "Monitored; click to stop"
     } else {
-        "Watch this device"
+        "Monitor this device"
     })
     .clicked()
 }
@@ -696,11 +697,6 @@ pub fn section(ui: &mut Ui, title: &str) {
             .font(semibold(13.0))
             .color(pal::muted()),
     );
-}
-
-pub fn section_beta(ui: &mut Ui, title: &str) {
-    ui.add_space(8.0);
-    heading_beta(ui, title, 13.0);
 }
 
 pub fn divider(ui: &mut Ui) {

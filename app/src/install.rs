@@ -187,6 +187,7 @@ pub fn install(from: &Path, places: &Places, o: Options) -> Result<PathBuf, Stri
     for name in OLD_FILES {
         let _ = std::fs::remove_file(places.program.join(name));
     }
+    win::refresh_icons();
     Ok(exe)
 }
 

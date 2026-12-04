@@ -20,7 +20,7 @@ impl Show {
         (Show::Online, "Online"),
         (Show::Unstable, "Unstable"),
         (Show::Offline, "Offline"),
-        (Show::Watched, "Watched"),
+        (Show::Watched, "Monitored"),
         (Show::New, "New"),
     ];
 
@@ -54,7 +54,7 @@ impl App {
                 ui,
                 ic::MINI,
                 "Mini monitor",
-                Tail::Beta,
+                Tail::Nothing,
                 self.cfg.mini,
                 None,
             ) {
@@ -212,7 +212,7 @@ impl App {
         item(ui, scanning, "Stop scanning", "F8", Cmd::Stop);
         ui.separator();
         item(ui, any, "Device details", "Enter", Cmd::Properties);
-        item(ui, any, "Watch or stop watching", "Ctrl+T", Cmd::Star);
+        item(ui, any, "Monitor or stop monitoring", "Ctrl+T", Cmd::Star);
         item(ui, any, "Copy selected", "Ctrl+C", Cmd::Copy);
         item(ui, rows, "Select all", "Ctrl+A", Cmd::SelectAll);
         item(ui, any, "Deselect all", "Ctrl+D", Cmd::SelectNone);
@@ -249,7 +249,7 @@ impl App {
         ui.separator();
         item(ui, true, "Small or wide side list", "Ctrl+B", Cmd::Side);
         item(ui, true, "Mini monitor", "Ctrl+M", Cmd::Mini);
-        item(ui, true, "Watch list", "", Cmd::Watch);
+        item(ui, true, "Monitored devices", "", Cmd::Watch);
         item(ui, true, "Settings", "F9", Cmd::Options);
         item(ui, true, "Check for updates", "", Cmd::CheckUpdate);
         item(ui, true, "About", "", Cmd::About);

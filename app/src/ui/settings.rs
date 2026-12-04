@@ -53,7 +53,7 @@ const PAGES: [(Page, char, &str, &str, bool); 10] = [
     (
         Page::Watch,
         ic::STAR,
-        "Watch list",
+        "Monitored devices",
         "The devices you care about",
         true,
     ),
@@ -83,7 +83,7 @@ const PAGES: [(Page, char, &str, &str, bool); 10] = [
         ic::SYNC,
         "Updates",
         "New versions from GitHub",
-        true,
+        false,
     ),
     (
         Page::About,
@@ -138,13 +138,13 @@ const TITLES: [(Page, &[&str]); 10] = [
         &[
             "Tray message",
             "Sound",
-            "Only devices on the watch list",
+            "Only monitored devices",
             "Only devices never seen before",
         ],
     ),
     (
         Page::Watch,
-        &["Alert me about watched devices", "IP or MAC address"],
+        &["Alert me about monitored devices", "IP or MAC address"],
     ),
     (
         Page::Commands,
@@ -174,7 +174,7 @@ const KEYS: [(&str, &str); 19] = [
     ("Devices", ""),
     ("Scan / stop", "F5 / F8"),
     ("Open a device", "Enter, F2 or Alt+Enter"),
-    ("Watch a device", "Ctrl+T"),
+    ("Monitor a device", "Ctrl+T"),
     ("Select all / none", "Ctrl+A / Ctrl+D"),
     ("Copy whole rows", "Ctrl+C"),
     ("Save the selected devices", "Ctrl+S"),
@@ -481,7 +481,7 @@ impl App {
             row(
                 ui,
                 "Reset all settings",
-                "Known devices and the watch list stay",
+                "Known and monitored devices stay",
                 |ui| {
                     if !set.resetting {
                         set.resetting = ui.button("Reset...").clicked();
@@ -751,7 +751,7 @@ impl App {
         group(ui, |ui| {
             d |= switch_row(
                 ui,
-                "Only devices on the watch list",
+                "Only monitored devices",
                 "When one disconnects or comes back",
                 &mut self.cfg.watch_only,
             );
@@ -763,7 +763,7 @@ impl App {
             );
             row(
                 ui,
-                "Watch list",
+                "Monitored devices",
                 &format!("{} address(es)", self.cfg.watch.len()),
                 |ui| {
                     if ui.button("Edit").clicked() {
@@ -775,7 +775,7 @@ impl App {
         ui.add_space(6.0);
         muted(
             ui,
-            "With both off, every device is announced. With both on, watched devices and new ones are.",
+            "With both off, every device is announced. With both on, monitored devices and new ones are.",
         );
         let c = &self.cfg;
         if !c.background && c.alerts_on() {
@@ -793,7 +793,7 @@ impl App {
         if c.watch_only && !c.new_only && c.watch.is_empty() {
             ui.colored_label(
                 pal::dark_amber(),
-                "The watch list is empty, so nothing will be announced.",
+                "No devices are monitored yet, so nothing will be announced.",
             );
         }
         d
@@ -804,7 +804,7 @@ impl App {
         let mut remove = None;
         muted(
             ui,
-            "1.  Click the star next to a device in the list. Devices you watch have their own filter there.",
+            "1.  Click the star next to a device in the list. Monitored devices have their own filter there.",
         );
         muted(
             ui,
@@ -816,7 +816,7 @@ impl App {
             let mut on = covered && self.cfg.balloon_new && self.cfg.balloon_gone;
             if switch_row(
                 ui,
-                "Alert me about watched devices",
+                "Alert me about monitored devices",
                 "A tray message when one disconnects or comes back",
                 &mut on,
             ) {
@@ -864,7 +864,7 @@ impl App {
                 },
             );
         });
-        section(ui, "Watched");
+        section(ui, "Monitored");
         let devices = self.s.state().devices.clone();
         group(ui, |ui| {
             if self.cfg.watch.is_empty() {
@@ -924,7 +924,7 @@ impl App {
         ui.add_space(6.0);
         muted(
             ui,
-            "%ip% and %mac% are replaced with the device's addresses. Commands run for every device, watched or not.",
+            "%ip% and %mac% are replaced with the device's addresses. Commands run for every device, monitored or not.",
         );
         left && self.take_commands(set)
     }
@@ -951,7 +951,12 @@ impl App {
                 "Low rows, so more devices fit on the screen (Ctrl+L)",
                 &mut self.cfg.compact,
             );
-            d |= switch_row(ui, "Striped rows", "", &mut self.cfg.shade_rows);
+            d |= switch_row(
+                ui,
+                "Striped rows",
+                "Every other row is shaded, so a line is easier to follow",
+                &mut self.cfg.shade_rows,
+            );
             d |= switch_row(ui, "Grid lines", "", &mut self.cfg.grid_lines);
             d |= switch_row(
                 ui,
@@ -967,13 +972,13 @@ impl App {
             );
             d |= switch_row(ui, "Status bar", "Below the list", &mut self.cfg.status_bar);
         });
-        section_beta(ui, "Mini monitor");
+        section(ui, "Mini monitor");
         group(ui, |ui| {
             let mut on = self.cfg.mini;
             if switch_row(
                 ui,
                 "Show the mini monitor",
-                "A small window with the live ping of watched devices (Ctrl+M)",
+                "A small window with the live ping of monitored devices (Ctrl+M)",
                 &mut on,
             ) {
                 cmds.push(Cmd::Mini);
@@ -982,16 +987,17 @@ impl App {
         section(ui, "Columns");
         group(ui, |ui| {
             let shown = self.cfg.columns.iter().filter(|c| c.shown).count();
-            row(
-                ui,
-                "Columns and their order",
-                &format!("{shown} of {} shown", self.cfg.columns.len()),
-                |ui| {
-                    if ui.button("Choose").clicked() {
-                        cmds.push(Cmd::Columns);
-                    }
-                },
+            let hint = format!(
+                "{shown} of {} shown. Drag to change the order, here or by their headings in the list",
+                self.cfg.columns.len()
             );
+            row(ui, "Columns and their order", &hint, |ui| {
+                if ui.button("Default").clicked() {
+                    self.cfg.columns = store::default_columns();
+                    d = true;
+                }
+            });
+            d |= column_list(ui, &mut self.cfg.columns);
         });
         d
     }
@@ -1295,6 +1301,85 @@ fn findings(ui: &mut Ui, main: Rect, set: &mut Settings) {
     );
 }
 
+/// Every column with a switch, in their order; dragged by the grip to move.
+fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
+    const HEIGHT: f32 = 38.0;
+    let mut dirty = false;
+    let mut rows = Vec::with_capacity(cols.len());
+    let mut moving = None;
+    for k in 0..cols.len() {
+        divider(ui);
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::drag());
+        let title = cols[k].col.title();
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, title));
+        let held = resp.dragged() || resp.drag_stopped();
+        if held {
+            moving = Some((k, resp.drag_stopped()));
+        }
+        let resp = resp.on_hover_cursor(if held {
+            CursorIcon::Grabbing
+        } else {
+            CursorIcon::Grab
+        });
+        if resp.hovered() || held {
+            ui.painter()
+                .rect_filled(r.shrink2(vec2(0.0, 2.0)), 6.0, pal::hover());
+        }
+        let p = ui.painter();
+        icon_at(
+            p,
+            pos2(r.min.x + 12.0, r.center().y),
+            ic::GRIP,
+            13.0,
+            pal::faint(),
+        );
+        let colour = if cols[k].shown {
+            pal::text()
+        } else {
+            pal::muted()
+        };
+        p.text(
+            pos2(r.min.x + 32.0, r.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(14.0),
+            colour,
+        );
+        let place = Rect::from_min_max(pos2(r.max.x - 60.0, r.min.y), r.max);
+        let mut right = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(place)
+                .layout(egui::Layout::right_to_left(Align::Center)),
+        );
+        let mut on = cols[k].shown;
+        if switch(&mut right, &mut on, title) {
+            dirty |= store::show_column(cols, k, on);
+        }
+        rows.push(r);
+    }
+    let Some((from, dropped)) = moving else {
+        return dirty;
+    };
+    let Some(at) = ui.ctx().pointer_interact_pos() else {
+        return dirty;
+    };
+    let before = rows.iter().position(|r| at.y < r.center().y);
+    let y = before.map_or_else(|| rows.last().map_or(0.0, |r| r.max.y), |b| rows[b].min.y);
+    let x = rows
+        .first()
+        .map_or(ui.max_rect().x_range(), |r| r.x_range());
+    ui.painter().hline(x, y, Stroke::new(2.0, pal::accent()));
+    if dropped
+        && before != Some(from)
+        && before != Some(from + 1)
+        && !(before.is_none() && from + 1 == cols.len())
+    {
+        store::move_column(cols, from, before);
+        dirty = true;
+    }
+    dirty
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1359,5 +1444,11 @@ mod tests {
                 );
             }
         }
+        assert!(
+            TITLES
+                .iter()
+                .any(|(_, t)| t.contains(&super::super::COLUMNS_TITLE)),
+            "the column menu leads to a setting"
+        );
     }
 }

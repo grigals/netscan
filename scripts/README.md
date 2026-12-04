@@ -17,3 +17,4 @@ With Visual Studio's C++ tools installed, delete `app/.cargo` and `app/.toolchai
 - `make_oui.py` packs the public IEEE maker list (`app/rawdata/oui.csv`)
 - Third-party licences: `python ../app-standards/scripts/appkit.py notices`
 - `pictures.py` draws the README pictures and the GIF
+- `try.py` builds and starts NetScan, then deletes old build files from `app/target`

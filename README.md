@@ -39,10 +39,11 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Connection quality:** ping time, reliability and history over the last 20 scans; unstable devices turn amber
 - **Live ping:** double-click a device for a graph with average, best, worst, jitter and lost answers
 - **Alerts** (beta): sounds, tray messages or your own commands when a device appears or leaves
-- **Watch list** (beta): star the devices you care about, and get alerts only for those
+- **Monitored devices** (beta): star the devices you care about, and get alerts only for those
 - **New devices** (beta): a filter for devices never seen before, and alerts only for those
-- **Mini monitor** (beta): a small window in a corner with the live ping of the devices you watch
+- **Mini monitor**: a small window in a corner with the live ping of the devices you monitor
 - **Looks at home on Windows:** light and dark, your accent colour, and Acrylic or Mica glass (Windows 11 22H2 or newer)
+- **Your columns:** drag a heading to move its column, right-click it to hide or show columns
 - **Export:** text, CSV, tab-separated, HTML, XML or JSON
 - **Private:** nothing leaves your PC except the update check, which can be turned off
 
@@ -55,7 +56,7 @@ current session only.
 | --- | --- |
 | `F5` / `F8` | Scan / stop |
 | `Enter`, or double-click | Open a device |
-| `Ctrl+T`, or click its star | Watch a device |
+| `Ctrl+T`, or click its star | Monitor a device |
 | `Ctrl+B` | Side list: names or only icons |
 | `Ctrl+M` | Mini monitor (also in the tray menu) |
 | Right-click the device | Copy IP or MAC address |

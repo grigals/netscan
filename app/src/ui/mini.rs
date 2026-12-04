@@ -98,7 +98,7 @@ impl Mini {
         p.text(
             pos2(rect.min.x + 36.0, middle),
             Align2::LEFT_CENTER,
-            "Watched devices",
+            "Monitored devices",
             semibold(12.5),
             pal::muted(),
         );

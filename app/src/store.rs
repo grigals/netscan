@@ -220,6 +220,28 @@ impl Config {
     }
 }
 
+/// Moves column `from` so it stands before column `before`, or last without one.
+pub fn move_column(cols: &mut Vec<ColumnSetup>, from: usize, before: Option<usize>) {
+    if from >= cols.len() || before == Some(from) {
+        return;
+    }
+    let c = cols.remove(from);
+    let to = before
+        .map_or(cols.len(), |b| if b > from { b - 1 } else { b })
+        .min(cols.len());
+    cols.insert(to, c);
+}
+
+/// Shows or hides a column, but never hides the last one shown.
+pub fn show_column(cols: &mut [ColumnSetup], at: usize, on: bool) -> bool {
+    if !on && cols.iter().filter(|c| c.shown).count() <= 1 {
+        return false;
+    }
+    let was = cols[at].shown;
+    cols[at].shown = on;
+    was != on
+}
+
 pub fn default_columns() -> Vec<ColumnSetup> {
     let mut order = Col::ALL.to_vec();
     // The connection is shown right after the maker.
@@ -681,5 +703,33 @@ mod tests {
             (c.size, c.repository.as_str()),
             (*SIZES.end(), crate::update::REPO)
         );
+    }
+
+    #[test]
+    fn a_column_moves_before_another_or_to_the_end() {
+        let order = |c: &[ColumnSetup]| c.iter().map(|c| c.col).collect::<Vec<_>>();
+        let mut c = default_columns();
+        let (a, b, last) = (c[0].col, c[1].col, c[c.len() - 1].col);
+        move_column(&mut c, 0, Some(2));
+        assert_eq!(order(&c)[..2], [b, a]);
+        move_column(&mut c, 1, Some(0));
+        assert_eq!(order(&c)[..2], [a, b]);
+        move_column(&mut c, 0, None);
+        assert_eq!(order(&c)[c.len() - 2..], [last, a]);
+        let before = order(&c);
+        move_column(&mut c, 3, Some(3));
+        move_column(&mut c, 99, None);
+        assert_eq!(order(&c), before);
+    }
+
+    #[test]
+    fn the_last_column_shown_cannot_be_hidden() {
+        let mut c = default_columns();
+        for k in 1..c.len() {
+            assert!(show_column(&mut c, k, false));
+        }
+        assert!(!show_column(&mut c, 0, false));
+        assert!(c[0].shown);
+        assert!(show_column(&mut c, 1, true));
     }
 }
