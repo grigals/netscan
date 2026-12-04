@@ -130,7 +130,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
     let now = crate::win::now();
     // Host, maker, name, information, own text, missed scans (one bit each).
     type Made = (u32, [u8; 3], &'static str, &'static str, &'static str, u32);
-    let sample: [Made; 11] = [
+    let sample: [Made; 12] = [
         (1, [0xe4, 0x8d, 0x8c], "router", "", "", 0),
         (10, [0x00, 0x23, 0xae], "DESKTOP-01", "", "", 0),
         (12, [0x1c, 0x57, 0xdc], "MacBook", "", "", 0b1000),
@@ -141,6 +141,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
         (40, [0x30, 0x76, 0xf5], "sensor-kitchen", "", "", 0b1),
         (41, [0x30, 0x76, 0xf5], "sensor-attic", "", "", 0b0010_0100_0100),
         (50, [0xc4, 0x79, 0x05], "", "Camera", "Front door", 0),
+        (55, [0xda, 0xa1, 0x19], "", "", "Guest phone", 0b10),
         (60, [0x00, 0x07, 0x68], "", "", "Heating", 0xfffff),
     ];
     let mut devices = Vec::new();

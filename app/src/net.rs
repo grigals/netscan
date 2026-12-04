@@ -241,10 +241,17 @@ pub fn parse_mac(s: &str) -> Option<Mac> {
 
 static OUI: &[u8] = include_bytes!("../assets/oui.bin");
 
+/// Set by the device rather than the maker: phones and PCs make these up for privacy,
+/// but virtual adapters and Docker use them too, so it is a strong hint, not proof.
+pub fn is_random(m: &Mac) -> bool {
+    const LOCALLY_ADMINISTERED: u8 = 0x02;
+    m[0] & LOCALLY_ADMINISTERED != 0
+}
+
 /// Company that owns the first half of a hardware address (public IEEE list).
 pub fn vendor(m: &Mac) -> &'static str {
-    if m[0] & 0x02 != 0 {
-        return "(private / randomized address)";
+    if is_random(m) {
+        return "(randomized address)";
     }
     let u32_at = |o: usize| u32::from_le_bytes([OUI[o], OUI[o + 1], OUI[o + 2], OUI[o + 3]]) as usize;
     let (n, names) = (u32_at(0), u32_at(4));
@@ -528,7 +535,15 @@ mod tests {
         let m = [0x28, 0x6f, 0xb9, 1, 2, 3];
         assert_eq!(parse_mac(&mac_str(&m)), Some(m));
         assert!(vendor(&m).starts_with("Nokia Shanghai Bell"));
-        assert!(vendor(&[0x02, 0, 0, 0, 0, 0]).contains("private"));
+        assert!(vendor(&[0x02, 0, 0, 0, 0, 0]).contains("randomized"));
+    }
+
+    #[test]
+    fn a_made_up_address_is_told_from_a_makers_one() {
+        let random = ["DA-A1-19-00-00-01", "06-00-00-00-00-01", "AE-00-00-00-00-01", "7E-00-00-00-00-01"];
+        let real = ["28-6F-B9-01-02-03", "00-15-5D-00-00-01", "FC-00-00-00-00-01"];
+        assert!(random.iter().all(|s| is_random(&parse_mac(s).unwrap())));
+        assert!(real.iter().all(|s| !is_random(&parse_mac(s).unwrap())));
     }
 
     #[test]
