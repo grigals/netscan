@@ -163,6 +163,7 @@ fn hicon() -> HICON {
 
 /// Tells Explorer to drop the icons it has kept, so the taskbar, Start and the desktop show
 /// the new one after an install or update instead of the picture of an older version.
+#[cfg(feature = "installer")]
 pub fn refresh_icons() {
     // SAFETY: takes no item lists for this event.
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null()) };
