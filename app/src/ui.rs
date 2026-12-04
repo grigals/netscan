@@ -1230,21 +1230,23 @@ fn cell_text(p: &Painter, cell: Rect, left: f32, text: &str, font: &FontId, colo
     end
 }
 
-const RANDOM_TIP: &str = "Randomized address: the device made it up for privacy, so it may change and its maker \
-     can't be looked up. Virtual adapters and Docker use such addresses too.";
+const RANDOM_MARK: &str = "R";
+const RANDOM_TIP: &str = "Randomised MAC";
 
-/// After a made-up MAC address, a small "RANDOM" label; dropped when the column is too narrow.
+/// After a made-up MAC address, a small "R" label; dropped when the column is too narrow.
 fn mac_cell(ui: &Ui, p: &Painter, cell: Rect, text: &str, font: &FontId, color: Color32, id: egui::Id) {
     const GAP: f32 = 6.0;
-    let pill = pill_size(p, "RANDOM");
+    let pill = pill_size(p, RANDOM_MARK);
     let text_w = p.layout_no_wrap(text.to_owned(), font.clone(), color).size().x;
     if 7.0 + text_w + GAP + pill.x + 5.0 > cell.width() {
         cell_text(p, cell, 7.0, text, font, color);
         return;
     }
     let end = cell_text(p, cell, 7.0, text, font, color);
-    let r = widgets::pill(p, pos2(end + GAP, cell.center().y), "RANDOM", pal::blue(), pal::alpha(pal::blue(), 34));
-    ui.interact(r, id, Sense::hover()).on_hover_text(RANDOM_TIP);
+    let r = widgets::pill(p, pos2(end + GAP, cell.center().y), RANDOM_MARK, pal::blue(), pal::alpha(pal::blue(), 34));
+    let hit = ui.interact(r, id, Sense::hover());
+    hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, RANDOM_TIP));
+    hit.on_hover_text(RANDOM_TIP);
 }
 
 /// One bar per scan, the newest on the right.

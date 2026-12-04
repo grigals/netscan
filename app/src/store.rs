@@ -63,7 +63,7 @@ impl Col {
         match self {
             Col::Ip => 176.0,
             Col::Name => 140.0,
-            Col::Mac => 196.0,
+            Col::Mac => 160.0,
             Col::Company => 190.0,
             Col::Info => 130.0,
             Col::User => 90.0,
@@ -472,7 +472,7 @@ fn tidy(mut c: Config) -> Config {
         if s.col == Col::Ip && [118.0, 146.0].contains(&s.width) {
             s.width = s.col.default_width();
         }
-        // Nor for the RANDOM label after a made-up MAC address.
+        // Nor for the R label after a made-up MAC address.
         if s.col == Col::Mac && [128.0, 142.0].contains(&s.width) {
             s.width = s.col.default_width();
         }
