@@ -3,6 +3,16 @@
 Issues and pull requests are welcome. For anything larger than a small fix, open an issue
 first so we can agree on the approach.
 
+## Trying a change
+
+```powershell
+python scripts/try.py
+```
+
+Builds NetScan, starts it, and deletes build files in `app/target` that no build has used
+for 3 days, so the folder stops growing. `--release` tries the optimised build, `--no-run`
+only builds and tidies, and anything after `--` goes to NetScan (`python scripts/try.py -- --demo`).
+
 ## Checks
 
 Every pull request must pass the same checks as CI:
