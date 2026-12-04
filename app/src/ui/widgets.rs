@@ -232,11 +232,26 @@ pub fn star(p: &Painter, c: Pos2, size: f32, on: bool, hover: bool) {
 
 /// Marks what has not been tried much yet. Draws left of `right`, the middle of its right end.
 pub fn beta(p: &Painter, right: Pos2) {
-    let text = p.layout_no_wrap("BETA".to_owned(), semibold(9.5), pal::dark_amber());
-    let size = text.size() + vec2(12.0, 4.0);
-    let r = Rect::from_min_size(right - vec2(size.x, size.y / 2.0), size);
-    p.rect_filled(r, 7.0, pal::badge());
-    p.galley(r.center() - text.size() / 2.0, text, pal::dark_amber());
+    let size = pill_size(p, "BETA");
+    pill(p, right - vec2(size.x, 0.0), "BETA", pal::dark_amber(), pal::badge());
+}
+
+const PILL_FONT: f32 = 9.5;
+const PILL_PAD: Vec2 = vec2(12.0, 4.0);
+
+/// Room a `pill` with this text takes.
+pub fn pill_size(p: &Painter, text: &str) -> Vec2 {
+    p.layout_no_wrap(text.to_owned(), semibold(PILL_FONT), Color32::WHITE).size() + PILL_PAD
+}
+
+/// A small rounded label; `left` is the middle of its left end. Returns where it went.
+pub fn pill(p: &Painter, left: Pos2, text: &str, fg: Color32, bg: Color32) -> Rect {
+    let galley = p.layout_no_wrap(text.to_owned(), semibold(PILL_FONT), fg);
+    let size = galley.size() + PILL_PAD;
+    let r = Rect::from_min_size(left - vec2(0.0, size.y / 2.0), size);
+    p.rect_filled(r, 7.0, bg);
+    p.galley(r.center() - galley.size() / 2.0, galley, fg);
+    r
 }
 
 pub fn heading(ui: &mut Ui, text: &str, size: f32) {

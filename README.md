@@ -126,7 +126,7 @@ cargo test
    git push origin v0.2.0
    ```
 
-[The workflow](.github/workflows/release.yml) tests, builds and publishes
+[The workflow](.github/workflows/release.yml) runs the same checks and build as CI, then publishes that exe as
 the installer with its checksum and provenance, as a pre-release. The installer is the program itself
 under another name. Self-update takes the newest release that is not a pre-release, unless test
 versions are included. It uses no credentials, so the repository must be

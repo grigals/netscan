@@ -32,7 +32,7 @@ mod widgets;
 use device::Properties;
 use settings::{Page, Settings};
 use top::Show;
-use widgets::{semibold, star, tile};
+use widgets::{pill_size, semibold, star, tile};
 
 type RowKey = (Mac, u32);
 
@@ -766,7 +766,12 @@ impl App {
                     };
                     let bold = semibold(z.font);
                     let font = if c.col == Col::Ip && row.dev.fresh { &bold } else { &font };
-                    cell_text(painter, cell, left, &row.cells[c.col as usize], font, color);
+                    let text = &row.cells[c.col as usize];
+                    if c.col == Col::Mac && k != 0 && net::is_random(&row.dev.mac) {
+                        mac_cell(ui, painter, cell, text, font, color, ui.scope_id().with((row.dev.key(), "random")));
+                    } else {
+                        cell_text(painter, cell, left, text, font, color);
+                    }
                 }
                 if self.cfg.grid_lines {
                     painter.hline(r.x_range(), r.max.y - 0.5, Stroke::new(1.0, pal::line()));
@@ -1210,16 +1215,38 @@ fn row_menu(ui: &mut Ui, active: bool, mac_on: bool, ip_on: bool, cmds: &mut Vec
 }
 
 /// One line of text in a cell, cut with "..." when it doesn't fit.
-fn cell_text(p: &Painter, cell: Rect, left: f32, text: &str, font: &FontId, color: Color32) {
+/// Returns where the text ends, so something can follow it.
+fn cell_text(p: &Painter, cell: Rect, left: f32, text: &str, font: &FontId, color: Color32) -> f32 {
     let room = cell.width() - left - 5.0;
     if text.is_empty() || room < 4.0 {
-        return;
+        return cell.min.x + left;
     }
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font.clone(), color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(room);
     let g = p.layout_job(job);
     let y = (cell.center().y - g.size().y / 2.0).round();
+    let end = cell.min.x + left + g.size().x;
     p.galley(pos2(cell.min.x + left, y), g, color);
+    end
+}
+
+const RANDOM_MARK: &str = "R";
+const RANDOM_TIP: &str = "Randomised MAC";
+
+/// After a made-up MAC address, a small "R" label; dropped when the column is too narrow.
+fn mac_cell(ui: &Ui, p: &Painter, cell: Rect, text: &str, font: &FontId, color: Color32, id: egui::Id) {
+    const GAP: f32 = 6.0;
+    let pill = pill_size(p, RANDOM_MARK);
+    let text_w = p.layout_no_wrap(text.to_owned(), font.clone(), color).size().x;
+    if 7.0 + text_w + GAP + pill.x + 5.0 > cell.width() {
+        cell_text(p, cell, 7.0, text, font, color);
+        return;
+    }
+    let end = cell_text(p, cell, 7.0, text, font, color);
+    let r = widgets::pill(p, pos2(end + GAP, cell.center().y), RANDOM_MARK, pal::blue(), pal::alpha(pal::blue(), 34));
+    let hit = ui.interact(r, id, Sense::hover());
+    hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, RANDOM_TIP));
+    hit.on_hover_text(RANDOM_TIP);
 }
 
 /// One bar per scan, the newest on the right.

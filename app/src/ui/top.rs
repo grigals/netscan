@@ -244,6 +244,6 @@ mod tests {
         let cfg = s.config().clone();
         let list = visible(&s.state(), &cfg);
         let count = |show: Show| list.iter().filter(|d| show.takes(d, &cfg.watch)).count();
-        assert_eq!(Show::EVERY.map(|(show, _)| count(show)), [11, 10, 2, 1, 2, 1]);
+        assert_eq!(Show::EVERY.map(|(show, _)| count(show)), [12, 11, 2, 1, 2, 1]);
     }
 }
