@@ -1,0 +1,5 @@
+# Managed by grigals/app-standards. One Rust version for every app, local and CI.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

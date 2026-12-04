@@ -32,7 +32,8 @@ fn main() {
     }
     let ico = std::fs::read("assets/netscan.ico").expect("assets/netscan.ico");
     let u16_at = |i: usize| u16::from_le_bytes([ico[i], ico[i + 1]]);
-    let u32_at = |i: usize| u32::from_le_bytes([ico[i], ico[i + 1], ico[i + 2], ico[i + 3]]) as usize;
+    let u32_at =
+        |i: usize| u32::from_le_bytes([ico[i], ico[i + 1], ico[i + 2], ico[i + 3]]) as usize;
 
     let mut res = Vec::new();
     resource(&mut res, 0, 0, &[]); // how every resource file starts
@@ -80,10 +81,24 @@ fn version_details() -> Vec<u8> {
     let low = part("CARGO_PKG_VERSION_PATCH") << 16;
     const WINDOWS: u32 = 0x0004_0004;
     const PROGRAM: u32 = 1;
-    let fixed: Vec<u8> = [0xfeef_04bd, 0x0001_0000, high, low, high, low, 0x3f, 0, WINDOWS, PROGRAM, 0, 0, 0]
-        .into_iter()
-        .flat_map(u32::to_le_bytes)
-        .collect();
+    let fixed: Vec<u8> = [
+        0xfeef_04bd,
+        0x0001_0000,
+        high,
+        low,
+        high,
+        low,
+        0x3f,
+        0,
+        WINDOWS,
+        PROGRAM,
+        0,
+        0,
+        0,
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
     let mut texts = Vec::new();
     for (key, text) in [
         ("FileDescription", "NetScan"), // Windows shows this as the program's name
@@ -110,7 +125,12 @@ enum Value<'a> {
 
 /// One part of the version details: lengths, its name, its value, the parts in it.
 fn block(key: &str, value: Value, children: &[u8]) -> Vec<u8> {
-    let wide = |s: &str| -> Vec<u8> { s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect() };
+    let wide = |s: &str| -> Vec<u8> {
+        s.encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    };
     let (bytes, length, is_text) = match value {
         Value::None => (Vec::new(), 0, 1u16),
         // Text counts in letters, everything else in bytes.

@@ -13,7 +13,11 @@ struct Look {
     tint: Option<u8>,
 }
 
-static LOOK: RwLock<Look> = RwLock::new(Look { dark: false, accent: rgb(0x5b8cff), tint: None });
+static LOOK: RwLock<Look> = RwLock::new(Look {
+    dark: false,
+    accent: rgb(0x5b8cff),
+    tint: None,
+});
 
 fn look() -> Look {
     *LOOK.read().unwrap_or_else(PoisonError::into_inner)
@@ -25,7 +29,11 @@ pub fn set(cfg: &Config, system_dark: bool, glass: bool) {
         Theme::Light => false,
         Theme::Dark => true,
     };
-    let new = Look { dark, accent: hex(&cfg.accent), tint: glass.then_some(cfg.tint) };
+    let new = Look {
+        dark,
+        accent: hex(&cfg.accent),
+        tint: glass.then_some(cfg.tint),
+    };
     *LOOK.write().unwrap_or_else(PoisonError::into_inner) = new;
 }
 
@@ -56,7 +64,9 @@ pub const ACCENTS: [(&str, &str); 8] = [
 /// A colour such as "#5B8CFF"; the usual blue for anything else.
 pub fn hex(text: &str) -> Color32 {
     let digits = text.trim().strip_prefix('#').filter(|d| d.len() == 6);
-    rgb(digits.and_then(|d| u32::from_str_radix(d, 16).ok()).unwrap_or(0x5b8cff))
+    rgb(digits
+        .and_then(|d| u32::from_str_radix(d, 16).ok())
+        .unwrap_or(0x5b8cff))
 }
 
 pub fn alpha(c: Color32, a: u8) -> Color32 {
@@ -102,20 +112,32 @@ fn veil(light: Color32, dark: u8) -> Color32 {
 
 pub fn accent() -> Color32 {
     let l = look();
-    if l.dark { l.accent } else { mix(l.accent, Color32::BLACK, 0.12) }
+    if l.dark {
+        l.accent
+    } else {
+        mix(l.accent, Color32::BLACK, 0.12)
+    }
 }
 
 /// For text and lines in the accent colour.
 pub fn blue() -> Color32 {
     let a = accent();
-    if is_dark() { mix(a, Color32::WHITE, 0.15) } else { mix(a, Color32::BLACK, 0.18) }
+    if is_dark() {
+        mix(a, Color32::WHITE, 0.15)
+    } else {
+        mix(a, Color32::BLACK, 0.18)
+    }
 }
 
 /// Black or white, whichever reads better on the accent.
 pub fn on_accent() -> Color32 {
     let c = accent();
     let light = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
-    if light > 160.0 { rgb(0x0c101c) } else { Color32::WHITE }
+    if light > 160.0 {
+        rgb(0x0c101c)
+    } else {
+        Color32::WHITE
+    }
 }
 
 pub fn accent_soft() -> Color32 {
@@ -153,11 +175,17 @@ pub fn rim() -> Color32 {
 
 /// What lies behind the list and the settings.
 pub fn panel() -> Color32 {
-    pick(Color32::from_white_alpha(120), Color32::from_black_alpha(52))
+    pick(
+        Color32::from_white_alpha(120),
+        Color32::from_black_alpha(52),
+    )
 }
 
 pub fn field() -> Color32 {
-    pick(Color32::from_white_alpha(200), Color32::from_black_alpha(70))
+    pick(
+        Color32::from_white_alpha(200),
+        Color32::from_black_alpha(70),
+    )
 }
 
 pub fn button() -> Color32 {
@@ -181,9 +209,19 @@ pub fn badge() -> Color32 {
 pub fn wallpaper() -> [Color32; 4] {
     let spot = |colour, a| alpha(rgb(colour), a);
     if is_dark() {
-        [rgb(0x141a3a), spot(0x603cbe, 235), spot(0x1484aa, 225), spot(0xe05c96, 120)]
+        [
+            rgb(0x141a3a),
+            spot(0x603cbe, 235),
+            spot(0x1484aa, 225),
+            spot(0xe05c96, 120),
+        ]
     } else {
-        [rgb(0xb0caf6), spot(0xceb2fa, 235), spot(0xa0e4ec, 225), spot(0xe05c96, 70)]
+        [
+            rgb(0xb0caf6),
+            spot(0xceb2fa, 235),
+            spot(0xa0e4ec, 225),
+            spot(0xe05c96, 70),
+        ]
     }
 }
 
@@ -193,7 +231,14 @@ pub fn tint() -> Color32 {
     const WITHOUT_GLASS: u8 = 50;
     let t = f32::from(tint.unwrap_or(WITHOUT_GLASS)) / 100.0;
     let part = |least: f32, most: f32| (least + (most - least) * t) as u8;
-    alpha(page(), if dark { part(70.0, 250.0) } else { part(110.0, 255.0) })
+    alpha(
+        page(),
+        if dark {
+            part(70.0, 250.0)
+        } else {
+            part(110.0, 255.0)
+        },
+    )
 }
 
 #[cfg(test)]
@@ -203,6 +248,9 @@ mod tests {
     #[test]
     fn a_colour_that_is_none_becomes_the_usual_blue() {
         assert_eq!(hex("#3CCB9B"), rgb(0x3ccb9b));
-        assert_eq!((hex("teal"), hex("#12"), hex("")), (rgb(0x5b8cff), rgb(0x5b8cff), rgb(0x5b8cff)));
+        assert_eq!(
+            (hex("teal"), hex("#12"), hex("")),
+            (rgb(0x5b8cff), rgb(0x5b8cff), rgb(0x5b8cff))
+        );
     }
 }

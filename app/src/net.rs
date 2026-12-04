@@ -27,10 +27,18 @@ pub struct Adapter {
 impl Adapter {
     /// First and last usable address of the adapter's subnet.
     pub fn subnet(&self) -> (u32, u32) {
-        let mask = if self.prefix == 0 { 0 } else { u32::MAX << (32 - self.prefix) };
+        let mask = if self.prefix == 0 {
+            0
+        } else {
+            u32::MAX << (32 - self.prefix)
+        };
         let base = self.ip & mask;
         let top = base | !mask;
-        if self.prefix >= 31 { (base, top) } else { (base + 1, top - 1) }
+        if self.prefix >= 31 {
+            (base, top)
+        } else {
+            (base + 1, top - 1)
+        }
     }
 }
 
@@ -76,7 +84,13 @@ pub fn adapters() -> Vec<Adapter> {
         buf.resize(size as usize / 8 + 1, 0);
         // SAFETY: Windows writes at most `size` bytes, and `buf` has that many.
         let rc = unsafe {
-            GetAdaptersAddresses(AF_INET as _, GAA_FLAG_INCLUDE_GATEWAYS as _, std::ptr::null(), buf.as_mut_ptr().cast(), &mut size)
+            GetAdaptersAddresses(
+                AF_INET as _,
+                GAA_FLAG_INCLUDE_GATEWAYS as _,
+                std::ptr::null(),
+                buf.as_mut_ptr().cast(),
+                &mut size,
+            )
         };
         match rc {
             0 => {
@@ -98,7 +112,11 @@ pub fn adapters() -> Vec<Adapter> {
             let a = &*p;
             p = a.Next;
             // Up, and not loopback (24) or tunnel (131).
-            if a.OperStatus != 1 || a.IfType == 24 || a.IfType == 131 || a.PhysicalAddressLength != 6 {
+            if a.OperStatus != 1
+                || a.IfType == 24
+                || a.IfType == 131
+                || a.PhysicalAddressLength != 6
+            {
                 continue;
             }
             let mut mac = [0u8; 6];
@@ -113,7 +131,9 @@ pub fn adapters() -> Vec<Adapter> {
             while !u.is_null() {
                 if let Some(ip) = sockaddr_v4((*u).Address.lpSockaddr as _) {
                     out.push(Adapter {
-                        id: std::ffi::CStr::from_ptr(a.AdapterName as _).to_string_lossy().into_owned(),
+                        id: std::ffi::CStr::from_ptr(a.AdapterName as _)
+                            .to_string_lossy()
+                            .into_owned(),
                         name: wide(a.FriendlyName),
                         description: wide(a.Description),
                         if_index: a.Anonymous1.Anonymous.IfIndex,
@@ -163,7 +183,11 @@ pub fn arp(ip: u32, adapter: &Adapter) -> Option<Mac> {
     let src = inet(adapter.ip);
     // SAFETY: both structures live through the call.
     let rc = unsafe { ResolveIpNetEntry2(&mut row, &src) };
-    if rc as u32 == 0 { six(&row.PhysicalAddress, row.PhysicalAddressLength) } else { None }
+    if rc as u32 == 0 {
+        six(&row.PhysicalAddress, row.PhysicalAddressLength)
+    } else {
+        None
+    }
 }
 
 /// Milliseconds an address takes to answer an echo request. Unlike `arp` it keeps the cached
@@ -225,7 +249,10 @@ pub fn parse_ip(s: &str) -> Option<u32> {
 }
 
 pub fn mac_str(m: &Mac) -> String {
-    format!("{:02X}-{:02X}-{:02X}-{:02X}-{:02X}-{:02X}", m[0], m[1], m[2], m[3], m[4], m[5])
+    format!(
+        "{:02X}-{:02X}-{:02X}-{:02X}-{:02X}-{:02X}",
+        m[0], m[1], m[2], m[3], m[4], m[5]
+    )
 }
 
 pub fn parse_mac(s: &str) -> Option<Mac> {
@@ -253,7 +280,8 @@ pub fn vendor(m: &Mac) -> &'static str {
     if is_random(m) {
         return "(randomized address)";
     }
-    let u32_at = |o: usize| u32::from_le_bytes([OUI[o], OUI[o + 1], OUI[o + 2], OUI[o + 3]]) as usize;
+    let u32_at =
+        |o: usize| u32::from_le_bytes([OUI[o], OUI[o + 1], OUI[o + 2], OUI[o + 3]]) as usize;
     let (n, names) = (u32_at(0), u32_at(4));
     let keys = &OUI[8..8 + n * 3];
     let want = &m[..3];
@@ -303,7 +331,8 @@ pub struct Identity {
 /// has to ask about letting the app through the firewall.
 fn connected(from: u32, to: u32, port: u16) -> Option<UdpSocket> {
     let s = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::from(from), 0)).ok()?;
-    s.connect(SocketAddrV4::new(Ipv4Addr::from(to), port)).ok()?;
+    s.connect(SocketAddrV4::new(Ipv4Addr::from(to), port))
+        .ok()?;
     s.set_nonblocking(true).ok()?;
     Some(s)
 }
@@ -358,7 +387,9 @@ fn ask(from: u32, ip: u32) -> Identity {
         {
             let text = String::from_utf8_lossy(&buf[..n]).into_owned();
             location = header(&text, "location");
-            server = header(&text, "server").map(|s| clean(&s)).unwrap_or_default();
+            server = header(&text, "server")
+                .map(|s| clean(&s))
+                .unwrap_or_default();
         }
         if !id.name.is_empty() && location.is_some() {
             break;
@@ -368,7 +399,10 @@ fn ask(from: u32, ip: u32) -> Identity {
     if let Some(xml) = location.and_then(|l| fetch_description(&l, ip)) {
         let friendly = tag(&xml, "friendlyName");
         let model = tag(&xml, "modelName");
-        id.info = match (friendly.is_empty(), model.is_empty() || friendly.contains(&model)) {
+        id.info = match (
+            friendly.is_empty(),
+            model.is_empty() || friendly.contains(&model),
+        ) {
             (true, _) => model,
             (false, true) => friendly,
             (false, false) => format!("{friendly} ({model})"),
@@ -407,7 +441,14 @@ fn netbios_name(b: &[u8]) -> Option<String> {
 fn ptr_query(ip: u32) -> Vec<u8> {
     let o = ip.to_be_bytes();
     let mut q = vec![0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
-    for part in [o[3].to_string(), o[2].to_string(), o[1].to_string(), o[0].to_string(), "in-addr".into(), "arpa".into()] {
+    for part in [
+        o[3].to_string(),
+        o[2].to_string(),
+        o[1].to_string(),
+        o[0].to_string(),
+        "in-addr".into(),
+        "arpa".into(),
+    ] {
         q.push(part.len() as u8);
         q.extend(part.as_bytes());
     }
@@ -459,13 +500,18 @@ fn ptr_answer(b: &[u8]) -> Option<String> {
 }
 
 fn ssdp_query(ip: u32) -> String {
-    format!("M-SEARCH * HTTP/1.1\r\nHOST: {}:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: upnp:rootdevice\r\n\r\n", ip_str(ip))
+    format!(
+        "M-SEARCH * HTTP/1.1\r\nHOST: {}:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: upnp:rootdevice\r\n\r\n",
+        ip_str(ip)
+    )
 }
 
 fn header(text: &str, name: &str) -> Option<String> {
     text.lines().find_map(|l| {
         let (k, v) = l.split_once(':')?;
-        k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_owned())
+        k.trim()
+            .eq_ignore_ascii_case(name)
+            .then(|| v.trim().to_owned())
     })
 }
 
@@ -480,7 +526,11 @@ fn fetch_description(url: &str, ip: u32) -> Option<String> {
     let addr = SocketAddr::from((Ipv4Addr::from(ip), port.parse().ok()?));
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).ok()?;
     s.set_read_timeout(Some(Duration::from_millis(800))).ok()?;
-    write!(s, "GET /{path} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n").ok()?;
+    write!(
+        s,
+        "GET /{path} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    )
+    .ok()?;
     let mut out = Vec::new();
     let mut buf = [0u8; 4096];
     let start = Instant::now();
@@ -495,10 +545,19 @@ fn fetch_description(url: &str, ip: u32) -> Option<String> {
 
 fn tag(xml: &str, name: &str) -> String {
     let open = format!("<{name}>");
-    let Some(a) = xml.find(&open) else { return String::new() };
+    let Some(a) = xml.find(&open) else {
+        return String::new();
+    };
     let rest = &xml[a + open.len()..];
-    let Some(b) = rest.find("</") else { return String::new() };
-    let t = rest[..b].replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
+    let Some(b) = rest.find("</") else {
+        return String::new();
+    };
+    let t = rest[..b]
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
     clean(&t)
 }
 
@@ -540,17 +599,33 @@ mod tests {
 
     #[test]
     fn a_made_up_address_is_told_from_a_makers_one() {
-        let random = ["DA-A1-19-00-00-01", "06-00-00-00-00-01", "AE-00-00-00-00-01", "7E-00-00-00-00-01"];
-        let real = ["28-6F-B9-01-02-03", "00-15-5D-00-00-01", "FC-00-00-00-00-01"];
+        let random = [
+            "DA-A1-19-00-00-01",
+            "06-00-00-00-00-01",
+            "AE-00-00-00-00-01",
+            "7E-00-00-00-00-01",
+        ];
+        let real = [
+            "28-6F-B9-01-02-03",
+            "00-15-5D-00-00-01",
+            "FC-00-00-00-00-01",
+        ];
         assert!(random.iter().all(|s| is_random(&parse_mac(s).unwrap())));
         assert!(real.iter().all(|s| !is_random(&parse_mac(s).unwrap())));
     }
 
     #[test]
     fn subnet_range() {
-        let a = Adapter { ip: parse_ip("192.168.1.77").unwrap(), prefix: 24, ..Default::default() };
+        let a = Adapter {
+            ip: parse_ip("192.168.1.77").unwrap(),
+            prefix: 24,
+            ..Default::default()
+        };
         let (lo, hi) = a.subnet();
-        assert_eq!((ip_str(lo), ip_str(hi)), ("192.168.1.1".into(), "192.168.1.254".into()));
+        assert_eq!(
+            (ip_str(lo), ip_str(hi)),
+            ("192.168.1.1".into(), "192.168.1.254".into())
+        );
     }
 
     #[test]
@@ -581,6 +656,12 @@ mod tests {
     #[test]
     fn description_stays_on_device() {
         assert!(fetch_description("http://example.com/x", 0x0a000001).is_none());
-        assert_eq!(tag("<a><friendlyName>TV &amp; Box</friendlyName></a>", "friendlyName"), "TV & Box");
+        assert_eq!(
+            tag(
+                "<a><friendlyName>TV &amp; Box</friendlyName></a>",
+                "friendlyName"
+            ),
+            "TV & Box"
+        );
     }
 }

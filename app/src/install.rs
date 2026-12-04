@@ -12,8 +12,13 @@ const OLD_ENTRY: &str = "{6F1B7A52-3C0E-4E0B-9D55-7A2C41E8B390}_is1";
 /// Up to 0.6.0 the third-party licences were called notices.
 const OLD_FILES: [&str; 3] = ["unins000.exe", "unins000.dat", "THIRD-PARTY-NOTICES.txt"];
 /// Installed beside the program.
-const LICENCES: [(&str, &str); 2] =
-    [("LICENSE.txt", include_str!("../../LICENSE")), ("THIRD-PARTY-LICENSES.txt", include_str!("../../THIRD-PARTY-LICENSES.txt"))];
+const LICENCES: [(&str, &str); 2] = [
+    ("LICENSE.txt", include_str!("../../LICENSE")),
+    (
+        "THIRD-PARTY-LICENSES.txt",
+        include_str!("../../THIRD-PARTY-LICENSES.txt"),
+    ),
+];
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -36,12 +41,19 @@ pub struct Places {
 
 impl Places {
     pub fn usual() -> Option<Self> {
-        let folder = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let folder = |name: &str| {
+            std::env::var_os(name)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
         let (local, roaming) = (folder("LOCALAPPDATA")?, folder("APPDATA")?);
         // The desktop may have been moved (OneDrive), so Windows is asked.
-        let desktop = win::read_string("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "Desktop")
-            .map(PathBuf::from)
-            .or_else(|| Some(folder("USERPROFILE")?.join("Desktop")))?;
+        let desktop = win::read_string(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders",
+            "Desktop",
+        )
+        .map(PathBuf::from)
+        .or_else(|| Some(folder("USERPROFILE")?.join("Desktop")))?;
         Some(Places {
             program: local.join("Programs").join("NetScan"),
             start_link: roaming.join("Microsoft\\Windows\\Start Menu\\Programs\\NetScan.lnk"),
@@ -58,7 +70,10 @@ impl Places {
 
     /// What an update keeps: the choices made the first time.
     pub fn kept_options(&self) -> Options {
-        Options { desktop: self.desktop_link.exists(), launch: true }
+        Options {
+            desktop: self.desktop_link.exists(),
+            launch: true,
+        }
     }
 
     fn entry(&self) -> String {
@@ -68,7 +83,9 @@ impl Places {
 
 /// Is the running program the one that was installed?
 pub fn is_installed_copy() -> bool {
-    let (Ok(me), Some(places)) = (std::env::current_exe(), Places::usual()) else { return false };
+    let (Ok(me), Some(places)) = (std::env::current_exe(), Places::usual()) else {
+        return false;
+    };
     same_file(&me, &places.program.join(EXE))
 }
 
@@ -87,7 +104,8 @@ fn copy_program(from: &Path, dir: &Path) -> Result<PathBuf, String> {
     std::fs::copy(from, &new).map_err(|e| format!("The program could not be copied: {e}"))?;
     let _ = std::fs::remove_file(&old);
     if to.exists() {
-        std::fs::rename(&to, &old).map_err(|e| format!("The old version could not be replaced: {e}"))?;
+        std::fs::rename(&to, &old)
+            .map_err(|e| format!("The old version could not be replaced: {e}"))?;
     }
     if let Err(e) = std::fs::rename(&new, &to) {
         // The old version again rather than nothing.
@@ -99,7 +117,10 @@ fn copy_program(from: &Path, dir: &Path) -> Result<PathBuf, String> {
 }
 
 fn shortcut(link: &Path, target: &Path) -> Result<(), String> {
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile};
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        IPersistFile,
+    };
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
     use windows::core::{HSTRING, Interface};
     if let Some(dir) = link.parent() {
@@ -133,12 +154,19 @@ fn register(places: &Places, exe: &Path) {
         ("Publisher", "grigals".to_owned()),
         ("InstallLocation", places.program.display().to_string()),
         ("UninstallString", format!("\"{path}\" --uninstall")),
-        ("QuietUninstallString", format!("\"{path}\" --uninstall --silent")),
+        (
+            "QuietUninstallString",
+            format!("\"{path}\" --uninstall --silent"),
+        ),
     ] {
         win::write_string(&entry, name, &value);
     }
     let kilobytes = std::fs::metadata(exe).map_or(0, |m| (m.len() / 1024) as u32);
-    for (name, value) in [("NoModify", 1), ("NoRepair", 1), ("EstimatedSize", kilobytes)] {
+    for (name, value) in [
+        ("NoModify", 1),
+        ("NoRepair", 1),
+        ("EstimatedSize", kilobytes),
+    ] {
         win::write_number(&entry, name, value);
     }
 }
@@ -147,7 +175,8 @@ pub fn install(from: &Path, places: &Places, o: Options) -> Result<PathBuf, Stri
     close_running(places)?;
     let exe = copy_program(from, &places.program)?;
     for (name, text) in LICENCES {
-        std::fs::write(places.program.join(name), text).map_err(|e| format!("The licences could not be copied: {e}"))?;
+        std::fs::write(places.program.join(name), text)
+            .map_err(|e| format!("The licences could not be copied: {e}"))?;
     }
     shortcut(&places.start_link, &exe)?;
     if o.desktop {
@@ -191,7 +220,12 @@ pub fn uninstall(places: &Places, with_data: bool) -> Result<(), String> {
 
 /// Deletes only what NetScan itself made; a folder goes only when that leaves it empty.
 fn remove_data(dir: &Path) {
-    for name in ["settings.json", "settings.damaged.json", "devices.json", "last-update-check"] {
+    for name in [
+        "settings.json",
+        "settings.damaged.json",
+        "devices.json",
+        "last-update-check",
+    ] {
         let _ = std::fs::remove_file(dir.join(name));
         let _ = std::fs::remove_file(dir.join(format!("{name}.new")));
     }
@@ -218,12 +252,20 @@ fn remove_updates(dir: &Path) {
 
 /// A running program can't be deleted, but it can be moved: it ends up with the temporary files.
 pub fn remove_program(places: &Places, temp: &Path) {
-    for name in LICENCES.map(|l| l.0).into_iter().chain(OLD_FILES).chain(["NetScan.old.exe", "NetScan.new.exe"]) {
+    for name in LICENCES
+        .map(|l| l.0)
+        .into_iter()
+        .chain(OLD_FILES)
+        .chain(["NetScan.old.exe", "NetScan.new.exe"])
+    {
         let _ = std::fs::remove_file(places.program.join(name));
     }
     let exe = places.program.join(EXE);
     if std::fs::remove_file(&exe).is_err() {
-        let _ = std::fs::rename(&exe, temp.join(format!("NetScan-removed-{}.exe", std::process::id())));
+        let _ = std::fs::rename(
+            &exe,
+            temp.join(format!("NetScan-removed-{}.exe", std::process::id())),
+        );
     }
     let _ = std::fs::remove_dir(&places.program);
 }
@@ -248,17 +290,31 @@ pub fn wish(name: &str, args: &[String]) -> Option<Wish> {
     // Versions up to 0.4.0 start an update with /VERYSILENT.
     let quiet = has("--silent") || has("/VERYSILENT") || has("/SILENT");
     if has("--uninstall") {
-        return Some(if quiet { Wish::QuietUninstall } else { Wish::Uninstall });
+        return Some(if quiet {
+            Wish::QuietUninstall
+        } else {
+            Wish::Uninstall
+        });
     }
     let setup = name.to_lowercase().contains("setup");
-    setup.then(|| if quiet { Wish::QuietInstall(has("/relaunch=1")) } else { Wish::Install })
+    setup.then(|| {
+        if quiet {
+            Wish::QuietInstall(has("/relaunch=1"))
+        } else {
+            Wish::Install
+        }
+    })
 }
 
 /// Without a window; true when it worked.
 pub fn quietly(wish: Wish) -> bool {
-    let (Ok(me), Some(places)) = (std::env::current_exe(), Places::usual()) else { return false };
+    let (Ok(me), Some(places)) = (std::env::current_exe(), Places::usual()) else {
+        return false;
+    };
     if let Wish::QuietInstall(then_start) = wish {
-        let Ok(exe) = install(&me, &places, places.kept_options()) else { return false };
+        let Ok(exe) = install(&me, &places, places.kept_options()) else {
+            return false;
+        };
         if then_start {
             launch(&exe);
         }
@@ -291,7 +347,11 @@ mod tests {
     }
 
     fn files(dir: &Path) -> Vec<String> {
-        let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+        let mut v: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|f| f.file_name().to_string_lossy().into_owned())
+            .collect();
         v.sort();
         v
     }
@@ -303,16 +363,38 @@ mod tests {
         std::fs::write(&setup, b"one").unwrap();
         // As the old installer left it.
         std::fs::create_dir_all(&p.program).unwrap();
-        for name in [EXE, "unins000.exe", "unins000.dat", "THIRD-PARTY-NOTICES.txt"] {
+        for name in [
+            EXE,
+            "unins000.exe",
+            "unins000.dat",
+            "THIRD-PARTY-NOTICES.txt",
+        ] {
             std::fs::write(p.program.join(name), b"old").unwrap();
         }
         win::write_string(&format!("{}{OLD_ENTRY}", p.list), "DisplayName", "NetScan");
-        let exe = install(&setup, &p, Options { desktop: true, launch: false }).unwrap();
+        let exe = install(
+            &setup,
+            &p,
+            Options {
+                desktop: true,
+                launch: false,
+            },
+        )
+        .unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"one");
-        assert_eq!(files(&p.program), ["LICENSE.txt", EXE, "THIRD-PARTY-LICENSES.txt"]);
+        assert_eq!(
+            files(&p.program),
+            ["LICENSE.txt", EXE, "THIRD-PARTY-LICENSES.txt"]
+        );
         assert!(p.start_link.exists() && p.desktop_link.exists());
-        assert_eq!(win::read_string(&p.entry(), "DisplayVersion").as_deref(), Some(env!("CARGO_PKG_VERSION")));
-        assert_eq!(win::read_string(&format!("{}{OLD_ENTRY}", p.list), "DisplayName"), None);
+        assert_eq!(
+            win::read_string(&p.entry(), "DisplayVersion").as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+        assert_eq!(
+            win::read_string(&format!("{}{OLD_ENTRY}", p.list), "DisplayName"),
+            None
+        );
         assert!(p.installed() && p.kept_options().desktop);
 
         std::fs::write(&setup, b"two").unwrap();
@@ -333,7 +415,12 @@ mod tests {
         let data = p.data.clone().unwrap();
         std::fs::create_dir_all(data.join("crashes")).unwrap();
         std::fs::create_dir_all(&p.updates).unwrap();
-        for name in ["settings.json", "devices.json", "mine.txt", "crashes/crash-1.txt"] {
+        for name in [
+            "settings.json",
+            "devices.json",
+            "mine.txt",
+            "crashes/crash-1.txt",
+        ] {
             std::fs::write(data.join(name), b"x").unwrap();
         }
         std::fs::write(p.updates.join("NetScan-Setup-1.0.0.exe"), b"x").unwrap();
@@ -349,8 +436,11 @@ mod tests {
         let setup = t.join("setup.exe");
         std::fs::copy(std::env::current_exe().unwrap(), &setup).unwrap();
         let exe = copy_program(&setup, &p.program).unwrap();
-        let mut child =
-            std::process::Command::new(&exe).args(["--ignored", "waits_a_while"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut child = std::process::Command::new(&exe)
+            .args(["--ignored", "waits_a_while"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
         std::thread::sleep(Duration::from_millis(300));
         std::fs::write(&setup, b"new").unwrap();
         copy_program(&setup, &p.program).unwrap();
@@ -371,12 +461,32 @@ mod tests {
     #[test]
     fn updates_from_older_versions_install_quietly() {
         let args = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        let old = args(&["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=1"]);
-        assert_eq!(wish("NetScan-Setup-0.5.0", &old), Some(Wish::QuietInstall(true)));
-        assert_eq!(wish("NetScan-Setup-0.5.0", &args(&["/VERYSILENT", "/relaunch=0"])), Some(Wish::QuietInstall(false)));
+        let old = args(&[
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/relaunch=1",
+        ]);
+        assert_eq!(
+            wish("NetScan-Setup-0.5.0", &old),
+            Some(Wish::QuietInstall(true))
+        );
+        assert_eq!(
+            wish(
+                "NetScan-Setup-0.5.0",
+                &args(&["/VERYSILENT", "/relaunch=0"])
+            ),
+            Some(Wish::QuietInstall(false))
+        );
         assert_eq!(wish("NetScan-Setup-0.5.0", &[]), Some(Wish::Install));
-        assert_eq!(wish("NetScan", &args(&["--uninstall"])), Some(Wish::Uninstall));
-        assert_eq!(wish("NetScan", &args(&["--uninstall", "--silent"])), Some(Wish::QuietUninstall));
+        assert_eq!(
+            wish("NetScan", &args(&["--uninstall"])),
+            Some(Wish::Uninstall)
+        );
+        assert_eq!(
+            wish("NetScan", &args(&["--uninstall", "--silent"])),
+            Some(Wish::QuietUninstall)
+        );
         assert_eq!(wish("NetScan", &[]), None);
     }
 }

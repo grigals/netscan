@@ -1,72 +1,19 @@
+# Managed by grigals/app-standards (appkit.py sync). Change it there.
 name: CI
-
 on:
   push:
-    branches: ["**"]
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
-  # The release runs this too and publishes the exe it builds.
-  workflow_call:
-
-permissions:
-  contents: read
-
-# The same flags as the release, so CI tests the exe that ships.
-env:
-  RUSTFLAGS: -C target-feature=+crt-static
-
-# A newer push to the same branch makes an older run pointless.
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  workflow_dispatch:
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
 jobs:
-  check:
-    # A branch of this repository is already checked by its push; pull requests from forks are not.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: windows-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: app
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Rust
-        # Installs the version in rust-toolchain.toml.
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: app
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo clippy --all-targets --locked --no-default-features -- -D warnings
-      - run: cargo test --locked
-      - run: cargo build --release --locked
-      - name: Install and remove
-        run: |
-          Copy-Item target/release/netscan.exe NetScan-Setup-0.0.0.exe
-          function Run($file, $arguments) {
-            $p = Start-Process $file -ArgumentList $arguments -PassThru -Wait
-            if ($p.ExitCode -ne 0) { throw "$file $arguments failed" }
-          }
-          $dir = "$env:LOCALAPPDATA\Programs\NetScan"
-          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\NetScan"
-          $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\NetScan.lnk"
-          foreach ($time in 1..2) {
-            Run ".\NetScan-Setup-0.0.0.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=0"
-            foreach ($made in "$dir\NetScan.exe", "$dir\THIRD-PARTY-LICENSES.txt", $key, $link) {
-              if (-not (Test-Path $made)) { throw "$made is missing" }
-            }
-          }
-          Run "$dir\NetScan.exe" "--uninstall", "--silent"
-          foreach ($left in $dir, $key, $link) {
-            if (Test-Path $left) { throw "$left is still there" }
-          }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: netscan
-          path: app/target/release/netscan.exe
-          if-no-files-found: error
-          retention-days: 7
+  ci:
+    uses: grigals/app-standards/.github/workflows/app-ci.yml@v1.0.1
+    with:
+      standards-ref: v1.0.1

@@ -50,11 +50,25 @@ impl App {
         let foot = Rect::from_min_max(pos2(r.min.x, list.max.y), r.max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            if nav(ui, ic::MINI, "Mini monitor", Tail::Nothing, self.cfg.mini, None) {
+            if nav(
+                ui,
+                ic::MINI,
+                "Mini monitor",
+                Tail::Nothing,
+                self.cfg.mini,
+                None,
+            ) {
                 cmds.push(Cmd::Mini);
             }
             let waiting = matches!(update::status(), Status::Available(_) | Status::Ready(..));
-            if nav(ui, ic::SETTINGS, "Settings", if waiting { Tail::Dot } else { Tail::Nothing }, false, None) {
+            if nav(
+                ui,
+                ic::SETTINGS,
+                "Settings",
+                if waiting { Tail::Dot } else { Tail::Nothing },
+                false,
+                None,
+            ) {
                 cmds.push(Cmd::Options);
             }
             ui.add_space(8.0);
@@ -72,7 +86,14 @@ impl App {
                 Show::Watched => (ic::STAR_ON, Some(pal::gold())),
                 Show::New => (ic::NEW, Some(pal::blue())),
             };
-            if nav(ui, glyph, name, Tail::Count(self.counts[i]), self.show == show, tint) {
+            if nav(
+                ui,
+                glyph,
+                name,
+                Tail::Count(self.counts[i]),
+                self.show == show,
+                tint,
+            ) {
                 self.show = show;
                 self.built = None;
             }
@@ -93,14 +114,29 @@ impl App {
         };
         panel(ui.painter(), r);
         let head = Rect::from_min_size(r.min + vec2(12.0, 12.0), vec2(r.width() - 24.0, 36.0));
-        let foot = Rect::from_min_max(pos2(r.min.x + 16.0, r.max.y - status), pos2(r.max.x - 16.0, r.max.y));
-        let list =
-            Rect::from_min_max(pos2(r.min.x + 8.0, head.max.y + if self.cfg.compact { 2.0 } else { 8.0 }), pos2(r.max.x - 8.0, foot.min.y));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(head), |ui| self.command_bar(ui, cmds, snap));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| self.table(ui, cmds));
+        let foot = Rect::from_min_max(
+            pos2(r.min.x + 16.0, r.max.y - status),
+            pos2(r.max.x - 16.0, r.max.y),
+        );
+        let list = Rect::from_min_max(
+            pos2(
+                r.min.x + 8.0,
+                head.max.y + if self.cfg.compact { 2.0 } else { 8.0 },
+            ),
+            pos2(r.max.x - 8.0, foot.min.y),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(head), |ui| {
+            self.command_bar(ui, cmds, snap)
+        });
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+            self.table(ui, cmds)
+        });
         if self.cfg.status_bar {
-            ui.painter().hline(r.x_range(), foot.min.y, Stroke::new(1.0, pal::line()));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| self.status(ui, snap, cmds));
+            ui.painter()
+                .hline(r.x_range(), foot.min.y, Stroke::new(1.0, pal::line()));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| {
+                self.status(ui, snap, cmds)
+            });
         }
     }
 
@@ -109,17 +145,33 @@ impl App {
         let rows = !self.rows.is_empty();
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            let (glyph, text, tip) =
-                if snap.scanning { (ic::STOP, "Stop", "Stop scanning (F8)") } else { (ic::PLAY, "Scan", "Scan now (F5)") };
-            let filled = snap.scanning.then(|| snap.done as f32 / snap.total.max(1) as f32);
-            if primary(ui, glyph, text, filled).on_hover_text(tip).clicked() {
+            let (glyph, text, tip) = if snap.scanning {
+                (ic::STOP, "Stop", "Stop scanning (F8)")
+            } else {
+                (ic::PLAY, "Scan", "Scan now (F5)")
+            };
+            let filled = snap
+                .scanning
+                .then(|| snap.done as f32 / snap.total.max(1) as f32);
+            if primary(ui, glyph, text, filled)
+                .on_hover_text(tip)
+                .clicked()
+            {
                 cmds.push(if snap.scanning { Cmd::Stop } else { Cmd::Start });
             }
             ui.add_space(4.0);
             let more = icon_button(ui, true, ic::MORE, "More");
             egui::Popup::menu(&more).show(|ui| self.more_menu(ui, cmds, snap.scanning));
-            let tip = if self.cfg.compact { "Roomy list (Ctrl+L)" } else { "Compact list (Ctrl+L)" };
-            let rows_glyph = if self.cfg.compact { ic::ROOMY } else { ic::COMPACT };
+            let tip = if self.cfg.compact {
+                "Roomy list (Ctrl+L)"
+            } else {
+                "Compact list (Ctrl+L)"
+            };
+            let rows_glyph = if self.cfg.compact {
+                ic::ROOMY
+            } else {
+                ic::COMPACT
+            };
             if icon_button(ui, true, rows_glyph, tip).clicked() {
                 cmds.push(Cmd::Compact);
             }
@@ -148,7 +200,10 @@ impl App {
         let rows = !self.rows.is_empty();
         ui.set_min_width(250.0);
         let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
-            if ui.add_enabled(on, Button::new(text).shortcut_text(key)).clicked() {
+            if ui
+                .add_enabled(on, Button::new(text).shortcut_text(key))
+                .clicked()
+            {
                 cmds.push(c);
                 ui.close();
             }
@@ -162,7 +217,13 @@ impl App {
         item(ui, rows, "Select all", "Ctrl+A", Cmd::SelectAll);
         item(ui, any, "Deselect all", "Ctrl+D", Cmd::SelectNone);
         item(ui, any, "Forget disconnected", "", Cmd::Forget);
-        item(ui, self.counts[Show::New as usize] > 0, "Mark new devices as seen", "", Cmd::AllSeen);
+        item(
+            ui,
+            self.counts[Show::New as usize] > 0,
+            "Mark new devices as seen",
+            "",
+            Cmd::AllSeen,
+        );
         ui.separator();
         item(ui, any, "Save selected...", "Ctrl+S", Cmd::Save);
         item(ui, rows, "Save list...", "", Cmd::SaveAll);
@@ -171,7 +232,17 @@ impl App {
         ui.separator();
         item(ui, true, "Choose columns...", "", Cmd::Columns);
         item(ui, rows, "Fit columns", "Ctrl+E", Cmd::AutoSize);
-        item(ui, true, if self.cfg.compact { "Roomy list" } else { "Compact list" }, "Ctrl+L", Cmd::Compact);
+        item(
+            ui,
+            true,
+            if self.cfg.compact {
+                "Roomy list"
+            } else {
+                "Compact list"
+            },
+            "Ctrl+L",
+            Cmd::Compact,
+        );
         item(ui, true, "Larger text", "Ctrl+Plus", Cmd::Bigger);
         item(ui, true, "Smaller text", "Ctrl+Minus", Cmd::Smaller);
         item(ui, true, "Usual text size", "Ctrl+0", Cmd::UsualSize);
@@ -207,7 +278,9 @@ impl App {
                 }
                 let mut t = match (snap.scanning, snap.last_ms) {
                     (true, _) => format!("Scanning {} of {}", snap.done, snap.total),
-                    (_, Some(ms)) => format!("{} addresses in {:.1} s", snap.total, ms as f32 / 1000.0),
+                    (_, Some(ms)) => {
+                        format!("{} addresses in {:.1} s", snap.total, ms as f32 / 1000.0)
+                    }
                     _ => "Ready".to_owned(),
                 };
                 if let (false, Some(s)) = (snap.scanning, snap.next_in) {
@@ -222,16 +295,38 @@ impl App {
 /// Which network is scanned, below the side list.
 fn network(ui: &mut Ui, name_and_address: &str) {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-    let (name, address) = name_and_address.split_once("  ").unwrap_or(("No network", ""));
+    let (name, address) = name_and_address
+        .split_once("  ")
+        .unwrap_or(("No network", ""));
     if r.width() < ICONS_ONLY {
         icon_at(ui.painter(), r.center(), ic::NETWORK, 15.0, pal::faint());
         resp.on_hover_text(name_and_address);
         return;
     }
     let (p, x, width) = (ui.painter(), r.min.x + 40.0, r.width() - 44.0);
-    icon_at(p, pos2(r.min.x + 22.0, r.center().y), ic::NETWORK, 15.0, pal::faint());
-    one_line(p, pos2(x, r.center().y - 8.0), name, semibold(12.0), pal::muted(), width);
-    one_line(p, pos2(x, r.center().y + 8.0), address, FontId::proportional(11.5), pal::faint(), width);
+    icon_at(
+        p,
+        pos2(r.min.x + 22.0, r.center().y),
+        ic::NETWORK,
+        15.0,
+        pal::faint(),
+    );
+    one_line(
+        p,
+        pos2(x, r.center().y - 8.0),
+        name,
+        semibold(12.0),
+        pal::muted(),
+        width,
+    );
+    one_line(
+        p,
+        pos2(x, r.center().y + 8.0),
+        address,
+        FontId::proportional(11.5),
+        pal::faint(),
+        width,
+    );
 }
 
 #[cfg(test)]
@@ -244,6 +339,9 @@ mod tests {
         let cfg = s.config().clone();
         let list = visible(&s.state(), &cfg);
         let count = |show: Show| list.iter().filter(|d| show.takes(d, &cfg.watch)).count();
-        assert_eq!(Show::EVERY.map(|(show, _)| count(show)), [12, 11, 2, 1, 2, 1]);
+        assert_eq!(
+            Show::EVERY.map(|(show, _)| count(show)),
+            [12, 11, 2, 1, 2, 1]
+        );
     }
 }

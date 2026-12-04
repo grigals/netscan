@@ -30,7 +30,11 @@ pub struct Mini {
 
 /// The watched devices, those that are here first.
 fn watched(devices: &[Device], watch: &[String]) -> Vec<Device> {
-    let mut list: Vec<Device> = devices.iter().filter(|d| store::watches(watch, d)).cloned().collect();
+    let mut list: Vec<Device> = devices
+        .iter()
+        .filter(|d| store::watches(watch, d))
+        .cloned()
+        .collect();
     list.sort_by_key(|d| (!d.active, d.ip));
     list.truncate(MOST);
     list
@@ -52,7 +56,13 @@ impl Mini {
         lives.retain(|k, _| list.iter().any(|d| d.key() == *k));
         list.iter()
             .map(|d| {
-                let new = || if self.s.demo { Live::demo() } else { Live::start(d.ip, &self.s, ctx, window_id()) };
+                let new = || {
+                    if self.s.demo {
+                        Live::demo()
+                    } else {
+                        Live::start(d.ip, &self.s, ctx, window_id())
+                    }
+                };
                 lives.entry(d.key()).or_insert_with(new).samples()
             })
             .collect()
@@ -64,7 +74,13 @@ impl Mini {
         let samples = self.samples(&list, &ctx);
         // Nothing is blurred behind a window that is not in front, so it is less clear than glass.
         let rim = Stroke::new(1.0, pal::rim());
-        ui.painter().rect(rect, 12.0, pal::alpha(pal::page(), SOLID), rim, StrokeKind::Inside);
+        ui.painter().rect(
+            rect,
+            12.0,
+            pal::alpha(pal::page(), SOLID),
+            rim,
+            StrokeKind::Inside,
+        );
         let whole = ui.interact(rect, ui.scope_id().with("mini"), Sense::DRAG | Sense::CLICK);
         if whole.drag_started_by(egui::PointerButton::Primary) {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
@@ -75,11 +91,22 @@ impl Mini {
         }
         let p = ui.painter();
         let middle = rect.min.y + HEAD_HEIGHT / 2.0 + 2.0;
-        logo(p, Rect::from_center_size(pos2(rect.min.x + 20.0, middle), Vec2::splat(16.0)));
-        p.text(pos2(rect.min.x + 36.0, middle), Align2::LEFT_CENTER, "Monitored devices", semibold(12.5), pal::muted());
+        logo(
+            p,
+            Rect::from_center_size(pos2(rect.min.x + 20.0, middle), Vec2::splat(16.0)),
+        );
+        p.text(
+            pos2(rect.min.x + 36.0, middle),
+            Align2::LEFT_CENTER,
+            "Monitored devices",
+            semibold(12.5),
+            pal::muted(),
+        );
         let corner = Rect::from_center_size(pos2(rect.max.x - 22.0, middle), Vec2::splat(34.0));
         let mut top = ui.new_child(egui::UiBuilder::new().max_rect(corner));
-        if icon_button(&mut top, true, ic::CLOSE, "Close").clicked() || ui.input(|i| i.viewport().close_requested()) {
+        if icon_button(&mut top, true, ic::CLOSE, "Close").clicked()
+            || ui.input(|i| i.viewport().close_requested())
+        {
             self.close.store(true, Atomic::Relaxed);
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
@@ -87,11 +114,25 @@ impl Mini {
         if list.is_empty() {
             let at = pos2(rect.center().x, rect.min.y + HEAD_HEIGHT + LINE / 2.0);
             let text = "Click the star next to a device to see it here";
-            p.text(at, Align2::CENTER_CENTER, text, FontId::proportional(12.0), pal::faint());
+            p.text(
+                at,
+                Align2::CENTER_CENTER,
+                text,
+                FontId::proportional(12.0),
+                pal::faint(),
+            );
         }
         for (i, (d, v)) in list.iter().zip(&samples).enumerate() {
-            let min = pos2(rect.min.x + MARGIN, rect.min.y + HEAD_HEIGHT + i as f32 * LINE);
-            line(p, Rect::from_min_size(min, vec2(rect.width() - 2.0 * MARGIN, LINE - 2.0)), d, v);
+            let min = pos2(
+                rect.min.x + MARGIN,
+                rect.min.y + HEAD_HEIGHT + i as f32 * LINE,
+            );
+            line(
+                p,
+                Rect::from_min_size(min, vec2(rect.width() - 2.0 * MARGIN, LINE - 2.0)),
+                d,
+                v,
+            );
         }
     }
 }
@@ -101,18 +142,39 @@ fn line(p: &Painter, r: Rect, d: &Device, v: &[Option<u32>]) {
     const GRAPH: f32 = 76.0;
     const NOW: f32 = 54.0;
     p.rect_filled(r, 9.0, pal::card());
-    tile(p, Rect::from_center_size(pos2(r.min.x + 20.0, r.center().y), Vec2::splat(26.0)), d);
+    tile(
+        p,
+        Rect::from_center_size(pos2(r.min.x + 20.0, r.center().y), Vec2::splat(26.0)),
+        d,
+    );
     let room = r.width() - 42.0 - GRAPH - NOW - 10.0;
-    one_line(p, pos2(r.min.x + 42.0, r.center().y), &name_of(d), FontId::proportional(13.0), pal::text(), room);
+    one_line(
+        p,
+        pos2(r.min.x + 42.0, r.center().y),
+        &name_of(d),
+        FontId::proportional(13.0),
+        pal::text(),
+        room,
+    );
     let end = r.max.x - NOW;
-    graph(p, Rect::from_min_max(pos2(end - GRAPH, r.min.y + 9.0), pos2(end, r.max.y - 9.0)), v);
+    graph(
+        p,
+        Rect::from_min_max(pos2(end - GRAPH, r.min.y + 9.0), pos2(end, r.max.y - 9.0)),
+        v,
+    );
     let now = v.last().copied().flatten();
     let (text, ink) = match now {
         None if !d.active => ("offline".to_owned(), pal::red()),
         None => (ms(None), pal::faint()),
         now => (ms(now), pal::blue()),
     };
-    p.text(pos2(r.max.x - 8.0, r.center().y), Align2::RIGHT_CENTER, text, semibold(12.5), ink);
+    p.text(
+        pos2(r.max.x - 8.0, r.center().y),
+        Align2::RIGHT_CENTER,
+        text,
+        semibold(12.5),
+        ink,
+    );
 }
 
 /// The last pings as a line; red where an answer is missing.
@@ -123,12 +185,22 @@ fn graph(p: &Painter, r: Rect, v: &[Option<u32>]) {
     let mut run = Vec::new();
     for i in 0..=v.len() {
         match v.get(i) {
-            Some(Some(ms)) => run.push(pos2(x(i), r.max.y - r.height() * (*ms as f32 / top).min(1.0))),
+            Some(Some(ms)) => run.push(pos2(
+                x(i),
+                r.max.y - r.height() * (*ms as f32 / top).min(1.0),
+            )),
             end => {
                 if end.is_some() {
-                    p.vline(x(i), r.y_range(), Stroke::new(1.5, pal::alpha(pal::red(), 60)));
+                    p.vline(
+                        x(i),
+                        r.y_range(),
+                        Stroke::new(1.5, pal::alpha(pal::red(), 60)),
+                    );
                 }
-                p.add(egui::Shape::line(std::mem::take(&mut run), Stroke::new(1.5, pal::blue())));
+                p.add(egui::Shape::line(
+                    std::mem::take(&mut run),
+                    Stroke::new(1.5, pal::blue()),
+                ));
             }
         }
     }
@@ -163,11 +235,15 @@ impl App {
     fn mini_start(&self, ctx: &egui::Context) -> Pos2 {
         const FROM_EDGE: Vec2 = vec2(16.0, 64.0); // above the taskbar
         let scale = ctx.pixels_per_point();
-        let last = self.cfg.mini_at.filter(|[x, y]| win::on_screen((x + WIDTH / 2.0) * scale, (y + HEAD_HEIGHT / 2.0) * scale));
+        let last = self.cfg.mini_at.filter(|[x, y]| {
+            win::on_screen((x + WIDTH / 2.0) * scale, (y + HEAD_HEIGHT / 2.0) * scale)
+        });
         if let Some([x, y]) = last {
             return pos2(x, y);
         }
-        let screen = ctx.input(|i| i.viewport().monitor_size).unwrap_or(vec2(1280.0, 720.0));
+        let screen = ctx
+            .input(|i| i.viewport().monitor_size)
+            .unwrap_or(vec2(1280.0, 720.0));
         let devices = self.s.state().devices.clone();
         (screen - size(watched(&devices, &self.cfg.watch).len()) - FROM_EDGE).to_pos2()
     }
@@ -178,17 +254,28 @@ impl App {
             self.mini = None;
             return;
         }
-        let start = self.mini.as_ref().map_or_else(|| self.mini_start(&ctx), |m| m.start);
+        let start = self
+            .mini
+            .as_ref()
+            .map_or_else(|| self.mini_start(&ctx), |m| m.start);
         let shared = self.s.clone();
         let new = || {
-            Arc::new(Mini { s: shared, lives: Mutex::default(), start, close: AtomicBool::new(false), open_main: AtomicBool::new(false) })
+            Arc::new(Mini {
+                s: shared,
+                lives: Mutex::default(),
+                start,
+                close: AtomicBool::new(false),
+                open_main: AtomicBool::new(false),
+            })
         };
         let mini = self.mini.get_or_insert_with(new).clone();
         let size = size(mini.devices().len());
         if self.shot.is_some() {
             // Part of the picture.
             let at = ui.max_rect().max - size - vec2(28.0, 60.0);
-            let area = egui::Area::new(egui::Id::unique("mini")).fixed_pos(at).order(egui::Order::Foreground);
+            let area = egui::Area::new(egui::Id::unique("mini"))
+                .fixed_pos(at)
+                .order(egui::Order::Foreground);
             area.show(&ctx, |ui| {
                 let rect = Rect::from_min_size(at, size);
                 ui.allocate_rect(rect, Sense::hover());
@@ -208,7 +295,9 @@ impl App {
             .with_always_on_top();
         ctx.show_viewport_deferred(window_id(), window, move |ui, _| {
             mini.ui(ui, ui.max_rect());
-            let at = ui.input(|i| i.viewport().outer_rect).map(|r| [r.min.x, r.min.y]);
+            let at = ui
+                .input(|i| i.viewport().outer_rect)
+                .map(|r| [r.min.x, r.min.y]);
             if at.is_some() {
                 mini.s.config().mini_at = at;
             }
@@ -228,7 +317,10 @@ mod tests {
         let online = devices.iter().rfind(|d| d.active).unwrap();
         let watch = [net::mac_str(&offline.mac), net::mac_str(&online.mac)];
         let list = watched(&devices, &watch);
-        assert_eq!(list.iter().map(|d| d.ip).collect::<Vec<_>>(), [online.ip, offline.ip]);
+        assert_eq!(
+            list.iter().map(|d| d.ip).collect::<Vec<_>>(),
+            [online.ip, offline.ip]
+        );
         assert!(watched(&devices, &[]).is_empty());
     }
 
@@ -238,12 +330,32 @@ mod tests {
         look(&ctx);
         let flag = || AtomicBool::new(false);
         let s = crate::engine::start_demo();
-        let m = Mini { s, lives: Mutex::default(), start: Pos2::ZERO, close: flag(), open_main: flag() };
+        let m = Mini {
+            s,
+            lives: Mutex::default(),
+            start: Pos2::ZERO,
+            close: flag(),
+            open_main: flag(),
+        };
         let rect = Rect::from_min_size(Pos2::ZERO, size(2));
         let at = pos2(rect.max.x - 22.0, HEAD_HEIGHT / 2.0);
-        let press = |pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-        for events in [vec![], vec![Event::PointerMoved(at)], vec![press(true)], vec![press(false)]] {
-            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+        let press = |pressed| Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for events in [
+            vec![],
+            vec![Event::PointerMoved(at)],
+            vec![press(true)],
+            vec![press(false)],
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(rect),
+                events,
+                ..Default::default()
+            };
             let mut out = ctx.run_ui(input, |ui| m.ui(ui, rect));
             out.textures_delta.clear(); // nothing is drawn
         }
