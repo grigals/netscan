@@ -14,6 +14,6 @@ permissions:
   contents: read
 jobs:
   ci:
-    uses: grigals/app-standards/.github/workflows/app-ci.yml@1d1c5db8b95f5c1b4e8d90baffc409c11312daa5
+    uses: grigals/app-standards/.github/workflows/app-ci.yml@v1.0.1
     with:
-      standards-ref: 1d1c5db8b95f5c1b4e8d90baffc409c11312daa5
+      standards-ref: v1.0.1

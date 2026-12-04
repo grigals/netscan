@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   release:
-    uses: grigals/app-standards/.github/workflows/app-release.yml@1d1c5db8b95f5c1b4e8d90baffc409c11312daa5
+    uses: grigals/app-standards/.github/workflows/app-release.yml@v1.0.1
     permissions:
       contents: write
       actions: read
