@@ -148,13 +148,52 @@ pub fn announce(s: &Shared, d: &Device, change: Change) {
 
 // ---------------------------------------------------------------- icon
 
-/// The app's icon, from its own resources (see build.rs), in the size the tray wants.
-fn hicon() -> HICON {
+/// The app's icon, from its own resources (see build.rs), in the given size.
+fn icon_sized(size: i32) -> HICON {
     const FIRST: *const u16 = std::ptr::without_provenance(1);
     // SAFETY: the name is a resource number, which Windows tells apart by its size.
-    unsafe {
-        let (w, h) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-        LoadImageW(GetModuleHandleW(null()) as _, FIRST, IMAGE_ICON, w, h, LR_DEFAULTCOLOR) as HICON
+    unsafe { LoadImageW(GetModuleHandleW(null()) as _, FIRST, IMAGE_ICON, size, size, LR_DEFAULTCOLOR) as HICON }
+}
+
+/// The icon in the size the tray wants.
+fn hicon() -> HICON {
+    // SAFETY: takes no pointers.
+    icon_sized(unsafe { GetSystemMetrics(SM_CXSMICON) })
+}
+
+/// Tells Explorer to drop the icons it has kept, so the taskbar, Start and the desktop show
+/// the new one after an install or update instead of the picture of an older version.
+#[cfg(feature = "installer")]
+pub fn refresh_icons() {
+    // SAFETY: takes no item lists for this event.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null()) };
+}
+
+/// The icons this program gave its main window, so the old ones can go when the DPI changes.
+static WINDOW_ICONS: [AtomicIsize; 2] = [AtomicIsize::new(0), AtomicIsize::new(0)];
+
+/// Gives the window the drawn icon sizes for its screen: winit only has the one 64 px
+/// picture, which Windows shrinks into a blurry title bar and taskbar icon.
+fn sharp_icons(h: HWND) {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    // SAFETY: takes no pointers; a window that is gone is refused.
+    let dpi = unsafe { GetDpiForWindow(h) };
+    if dpi == 0 {
+        return;
+    }
+    for (k, (kind, metric)) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)].into_iter().enumerate() {
+        // SAFETY: takes no pointers.
+        let icon = icon_sized(unsafe { GetSystemMetricsForDpi(metric, dpi) });
+        if icon.is_null() {
+            continue;
+        }
+        // SAFETY: the window copies nothing; the icon stays alive until it is replaced here.
+        unsafe { SendMessageW(h, WM_SETICON, kind as WPARAM, icon as LPARAM) };
+        let old = WINDOW_ICONS[k].swap(icon as isize, Ordering::Relaxed);
+        if old != 0 {
+            // SAFETY: an icon this function loaded, which the window no longer uses.
+            unsafe { DestroyIcon(old as HICON) };
+        }
     }
 }
 
@@ -338,6 +377,9 @@ unsafe extern "system" fn keep_frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _i
     if msg == WM_SETTINGCHANGE {
         match_frame();
     }
+    if msg == WM_DPICHANGED {
+        sharp_icons(h);
+    }
     result
 }
 
@@ -383,6 +425,7 @@ pub fn set_main_window(hwnd: isize) {
     MAIN.store(hwnd, Ordering::Relaxed);
     // SAFETY: called on the window's own thread; `keep_frame` lives as long as the program.
     unsafe { SetWindowSubclass(hwnd as HWND, Some(keep_frame), 1, 0) };
+    sharp_icons(hwnd as HWND);
 }
 
 /// Starts the tray's own small message loop.
