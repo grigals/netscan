@@ -609,7 +609,7 @@ impl App {
             let shown = self.cfg.columns.iter().filter(|c| c.shown).count();
             let hint =
                 format!("{shown} of {} shown. Drag to change the order, here or by their headings in the list", self.cfg.columns.len());
-            row(ui, super::COLUMNS_TITLE, &hint, |ui| {
+            row(ui, "Columns and their order", &hint, |ui| {
                 if ui.button("Default").clicked() {
                     self.cfg.columns = store::default_columns();
                     d = true;
@@ -900,5 +900,6 @@ mod tests {
                 assert!(code.contains(&bare(&format!("(ui, \"{title}\","))), "{title}");
             }
         }
+        assert!(TITLES.iter().any(|(_, t)| t.contains(&super::super::COLUMNS_TITLE)), "the column menu leads to a setting");
     }
 }
