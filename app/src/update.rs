@@ -44,7 +44,10 @@ pub struct Source {
 
 impl Source {
     pub fn of(cfg: &crate::store::Config) -> Self {
-        Source { repo: cfg.repository.clone(), test_versions: cfg.test_versions }
+        Source {
+            repo: cfg.repository.clone(),
+            test_versions: cfg.test_versions,
+        }
     }
 
     /// A matching checksum only proves the file is the one published beside it, not that the
@@ -69,7 +72,9 @@ pub fn clean_repository(text: &str) -> Option<String> {
     let good = |part: &str| {
         (1..=LONGEST).contains(&part.len())
             && !part.starts_with('.')
-            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
     };
     (good(owner) && good(name)).then(|| format!("{owner}/{name}"))
 }
@@ -101,13 +106,19 @@ pub fn releases_page(repo: &str) -> String {
 }
 
 fn version(s: &str) -> Option<(u32, u32, u32)> {
-    let mut p = s.strip_prefix('v').unwrap_or(s).split('.').map(|x| x.parse().ok());
+    let mut p = s
+        .strip_prefix('v')
+        .unwrap_or(s)
+        .split('.')
+        .map(|x| x.parse().ok());
     let v = (p.next()??, p.next()??, p.next()??);
     p.next().is_none().then_some(v)
 }
 
 fn newer(tag: &str) -> bool {
-    version(tag).zip(version(env!("CARGO_PKG_VERSION"))).is_some_and(|(a, b)| a > b)
+    version(tag)
+        .zip(version(env!("CARGO_PKG_VERSION")))
+        .is_some_and(|(a, b)| a > b)
 }
 
 /// Put here by the installer, so a newer one can replace it.
@@ -155,7 +166,10 @@ pub fn download_now(ctx: eframe::egui::Context, source: Source) {
 }
 
 fn check(ctx: &eframe::egui::Context, source: &Source) {
-    work(ctx, |_| Ok(newest(releases(source)?, source).map_or(Status::UpToDate, |rel| Status::Available(rel.tag_name))));
+    work(ctx, |_| {
+        Ok(newest(releases(source)?, source)
+            .map_or(Status::UpToDate, |rel| Status::Available(rel.tag_name)))
+    });
 }
 
 /// The newest release that counts, if it is newer than this program.
@@ -190,19 +204,29 @@ fn fetch(rel: &Release, source: &Source, tell: &dyn Fn(Status)) -> Result<Status
         return Err("updates from another address are only shown, not installed".into());
     }
     let want = format!("NetScan-Setup-{}.exe", rel.tag_name.trim_start_matches('v'));
-    let asset = |name: &str| rel.assets.iter().find(|a| a.name == name).ok_or(format!("the release has no {name}"));
+    let asset = |name: &str| {
+        rel.assets
+            .iter()
+            .find(|a| a.name == name)
+            .ok_or(format!("the release has no {name}"))
+    };
     let (setup, sums) = (asset(&want)?, asset(SUMS)?);
     if !(from_there(setup, source) && from_there(sums, source)) {
         return Err("the release points somewhere else".into());
     }
     tell(Status::Downloading(rel.tag_name.clone()));
-    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("no LOCALAPPDATA")?).join("NetScan").join("updates");
+    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("no LOCALAPPDATA")?)
+        .join("NetScan")
+        .join("updates");
     // Installers of earlier updates are no longer needed.
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let (file, list) = (dir.join(&want), dir.join(SUMS));
     download(sums, &list)?;
-    let expected = std::fs::read_to_string(&list).ok().and_then(|t| sum_for(&t, &want)).ok_or("the release has no checksum")?;
+    let expected = std::fs::read_to_string(&list)
+        .ok()
+        .and_then(|t| sum_for(&t, &want))
+        .ok_or("the release has no checksum")?;
     download(setup, &file)?;
     if checksum(&file).as_deref() != Some(expected.as_str()) {
         let _ = std::fs::remove_file(&file);
@@ -214,12 +238,18 @@ fn fetch(rel: &Release, source: &Source, tell: &dyn Fn(Status)) -> Result<Status
 /// Is the file kept where the release is?
 fn from_there(asset: &Asset, source: &Source) -> bool {
     let home = format!("https://github.com/{}/releases/download/", source.repo);
-    asset.browser_download_url.get(..home.len()).is_some_and(|start| start.eq_ignore_ascii_case(&home))
+    asset
+        .browser_download_url
+        .get(..home.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(&home))
 }
 
 /// The checksum a list ("<hex>  <file>" in each line) has for a file.
 fn sum_for(list: &str, name: &str) -> Option<String> {
-    let line = list.lines().map(str::split_whitespace).find(|l| l.clone().nth(1) == Some(name))?;
+    let line = list
+        .lines()
+        .map(str::split_whitespace)
+        .find(|l| l.clone().nth(1) == Some(name))?;
     let sum = line.clone().next()?.to_lowercase();
     (sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit())).then_some(sum)
 }
@@ -242,7 +272,10 @@ fn download(_asset: &Asset, _file: &Path) -> Result<(), String> {
 #[cfg(feature = "self-update")]
 fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-    let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
     ureq::Agent::config_builder()
         .tls_config(tls)
         .https_only(true)
@@ -256,11 +289,20 @@ fn agent() -> ureq::Agent {
 #[cfg(feature = "self-update")]
 fn releases(source: &Source) -> Result<Vec<Release>, String> {
     // The list has the test versions too.
-    let what = if source.test_versions { "?per_page=20" } else { "/latest" };
-    let url = format!("https://api.github.com/repos/{}/releases{what}", source.repo);
+    let what = if source.test_versions {
+        "?per_page=20"
+    } else {
+        "/latest"
+    };
+    let url = format!(
+        "https://api.github.com/repos/{}/releases{what}",
+        source.repo
+    );
     let text = match agent().get(&url).call() {
         Ok(mut r) => r.body_mut().read_to_string().map_err(|e| e.to_string())?,
-        Err(ureq::Error::StatusCode(404)) => return Err("no releases were found at that GitHub address".into()),
+        Err(ureq::Error::StatusCode(404)) => {
+            return Err("no releases were found at that GitHub address".into());
+        }
         Err(e) => return Err(e.to_string()),
     };
     parse(&text)
@@ -271,7 +313,10 @@ fn download(asset: &Asset, file: &Path) -> Result<(), String> {
     if asset.size > MAX_BYTES {
         return Err("the download is too large".into());
     }
-    let mut r = agent().get(&asset.browser_download_url).call().map_err(|e| e.to_string())?;
+    let mut r = agent()
+        .get(&asset.browser_download_url)
+        .call()
+        .map_err(|e| e.to_string())?;
     let mut body = r.body_mut().with_config().limit(MAX_BYTES).reader();
     let part = file.with_extension("part");
     let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
@@ -302,8 +347,14 @@ pub fn relaunch() {
 /// Called as the program closes: hands over to a downloaded installer.
 pub fn apply_on_exit() {
     if let Status::Ready(_, file) = status() {
-        let again = if RELAUNCH.load(Ordering::Relaxed) { "/relaunch=1" } else { "/relaunch=0" };
-        let _ = Command::new(file).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", again]).spawn();
+        let again = if RELAUNCH.load(Ordering::Relaxed) {
+            "/relaunch=1"
+        } else {
+            "/relaunch=0"
+        };
+        let _ = Command::new(file)
+            .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", again])
+            .spawn();
     }
 }
 
@@ -323,10 +374,24 @@ mod tests {
 
     #[test]
     fn a_github_address_is_owner_and_name() {
-        for good in ["grigals/netscan", " https://github.com/grigals/netscan/ ", "github.com/grigals/netscan.git"] {
+        for good in [
+            "grigals/netscan",
+            " https://github.com/grigals/netscan/ ",
+            "github.com/grigals/netscan.git",
+        ] {
             assert_eq!(clean_repository(good).as_deref(), Some("grigals/netscan"));
         }
-        for bad in ["", "netscan", "a/b/c", "a/../b", "https://example.com/a/b", "http://github.com/a/b", "a/b?x", "a b/c", "a/.."] {
+        for bad in [
+            "",
+            "netscan",
+            "a/b/c",
+            "a/../b",
+            "https://example.com/a/b",
+            "http://github.com/a/b",
+            "a/b?x",
+            "a b/c",
+            "a/..",
+        ] {
             assert_eq!(clean_repository(bad), None, "{bad}");
         }
     }
@@ -335,37 +400,80 @@ mod tests {
     fn test_versions_count_only_when_asked_for() {
         let text = r#"[{"tag_name":"v999.2.0","draft":true,"assets":[]},{"tag_name":"v999.1.0","prerelease":true,"assets":[]},
             {"tag_name":"v999.0.0","assets":[]},{"tag_name":"v0.0.1","assets":[]}]"#;
-        let pick = |test_versions| newest(parse(text).unwrap(), &Source { repo: REPO.into(), test_versions }).map(|r| r.tag_name);
-        assert_eq!((pick(false).as_deref(), pick(true).as_deref()), (Some("v999.0.0"), Some("v999.1.0")));
-        assert_eq!(parse(r#"{"tag_name":"v1.0.0","assets":[]}"#).unwrap().len(), 1);
+        let pick = |test_versions| {
+            newest(
+                parse(text).unwrap(),
+                &Source {
+                    repo: REPO.into(),
+                    test_versions,
+                },
+            )
+            .map(|r| r.tag_name)
+        };
+        assert_eq!(
+            (pick(false).as_deref(), pick(true).as_deref()),
+            (Some("v999.0.0"), Some("v999.1.0"))
+        );
+        assert_eq!(
+            parse(r#"{"tag_name":"v1.0.0","assets":[]}"#).unwrap().len(),
+            1
+        );
         assert!(parse("<html>").is_err());
     }
 
     #[test]
     fn files_from_elsewhere_are_refused() {
-        let source = Source { repo: "grigals/netscan".into(), test_versions: false };
-        let text = |url: &str| format!(r#"{{"tag_name":"v1.0.0","assets":[{{"name":"a","size":1,"browser_download_url":"{url}"}}]}}"#);
+        let source = Source {
+            repo: "grigals/netscan".into(),
+            test_versions: false,
+        };
+        let text = |url: &str| {
+            format!(
+                r#"{{"tag_name":"v1.0.0","assets":[{{"name":"a","size":1,"browser_download_url":"{url}"}}]}}"#
+            )
+        };
         let ok = |url: &str| from_there(&parse(&text(url)).unwrap()[0].assets[0], &source);
-        assert!(ok("https://github.com/Grigals/NetScan/releases/download/v1.0.0/a"));
-        assert!(!ok("https://github.com/other/netscan/releases/download/v1.0.0/a"));
-        assert!(!ok("https://github.com.example.com/grigals/netscan/releases/download/a"));
+        assert!(ok(
+            "https://github.com/Grigals/NetScan/releases/download/v1.0.0/a"
+        ));
+        assert!(!ok(
+            "https://github.com/other/netscan/releases/download/v1.0.0/a"
+        ));
+        assert!(!ok(
+            "https://github.com.example.com/grigals/netscan/releases/download/a"
+        ));
         assert!(!ok("short"));
     }
 
     #[test]
     fn updates_from_another_address_are_only_shown() {
-        let from = |repo: &str| Source { repo: repo.into(), test_versions: false };
+        let from = |repo: &str| Source {
+            repo: repo.into(),
+            test_versions: false,
+        };
         assert!(from(REPO).may_install() && from("Grigals/NetScan").may_install());
         assert!(!from("someone/netscan").may_install());
-        let rel = parse(r#"{"tag_name":"v999.0.0","assets":[]}"#).unwrap().remove(0);
-        let err = fetch(&rel, &from("someone/netscan"), &|_| panic!("nothing may be downloaded")).err();
-        assert_eq!(err.as_deref(), Some("updates from another address are only shown, not installed"));
+        let rel = parse(r#"{"tag_name":"v999.0.0","assets":[]}"#)
+            .unwrap()
+            .remove(0);
+        let err = fetch(&rel, &from("someone/netscan"), &|_| {
+            panic!("nothing may be downloaded")
+        })
+        .err();
+        assert_eq!(
+            err.as_deref(),
+            Some("updates from another address are only shown, not installed")
+        );
     }
 
     #[test]
     fn checksums_are_found_by_file_name() {
         let sum = "c2342e4f958ba6be98b278ed85f6d107cdda6f30de695ee0059276942d7704d4";
-        let list = format!("{}  other.exe\r\n{}  Setup.exe\r\n", "0".repeat(64), sum.to_uppercase());
+        let list = format!(
+            "{}  other.exe\r\n{}  Setup.exe\r\n",
+            "0".repeat(64),
+            sum.to_uppercase()
+        );
         assert_eq!(sum_for(&list, "Setup.exe").as_deref(), Some(sum));
         assert_eq!(sum_for(&list, "missing.exe"), None);
         assert_eq!(sum_for("12ab  Setup.exe", "Setup.exe"), None);
@@ -373,8 +481,17 @@ mod tests {
 
     #[test]
     fn a_changed_file_has_another_checksum() {
-        let hex = |data: &[u8]| crate::win::sha256(data).unwrap().iter().map(|b| format!("{b:02x}")).collect::<String>();
-        assert_eq!(hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let hex = |data: &[u8]| {
+            crate::win::sha256(data)
+                .unwrap()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        assert_eq!(
+            hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         assert_ne!(hex(b"abd"), hex(b"abc"));
     }
 
@@ -383,9 +500,16 @@ mod tests {
     #[ignore = "needs the internet"]
     #[cfg(feature = "self-update")]
     fn github_answers() {
-        let source = Source { repo: "cli/cli".into(), test_versions: false };
+        let source = Source {
+            repo: "cli/cli".into(),
+            test_versions: false,
+        };
         let r = releases(&source).unwrap().remove(0);
-        let a = r.assets.iter().find(|a| a.name.ends_with("checksums.txt")).unwrap();
+        let a = r
+            .assets
+            .iter()
+            .find(|a| a.name.ends_with("checksums.txt"))
+            .unwrap();
         assert!(from_there(a, &source));
         let f = std::env::temp_dir().join("netscan-update-test.txt");
         download(a, &f).unwrap();

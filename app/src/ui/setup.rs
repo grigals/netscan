@@ -37,9 +37,15 @@ impl Setup {
         use_look(&cc.egui_ctx, &Config::default(), shot.is_some());
         let places = Places::usual().filter(|_| shot.is_none());
         let update = !remove && places.as_ref().is_some_and(Places::installed);
-        let fresh = Options { desktop: true, launch: true };
+        let fresh = Options {
+            desktop: true,
+            launch: true,
+        };
         Setup {
-            options: places.as_ref().filter(|_| update).map_or(fresh, Places::kept_options),
+            options: places
+                .as_ref()
+                .filter(|_| update)
+                .map_or(fresh, Places::kept_options),
             places,
             remove,
             update,
@@ -74,7 +80,12 @@ impl Setup {
         ui.spacing_mut().item_spacing.y = 8.0;
         if self.remove {
             group(ui, |ui| {
-                switch_row(ui, "Delete my settings and devices too", "Off: they are kept for next time", &mut self.with_data);
+                switch_row(
+                    ui,
+                    "Delete my settings and devices too",
+                    "Off: they are kept for next time",
+                    &mut self.with_data,
+                );
             });
             return;
         }
@@ -101,11 +112,23 @@ impl Setup {
                 ui.vertical_centered(|ui| {
                     ui.add(egui::Spinner::new().size(34.0).color(pal::accent()));
                     ui.add_space(8.0);
-                    ui.label(if self.remove { "Removing..." } else { "Installing..." });
+                    ui.label(if self.remove {
+                        "Removing..."
+                    } else {
+                        "Installing..."
+                    });
                 });
             }
-            Stage::Done(_) if self.remove => message(ui, ic::ONLINE, pal::green(), "NetScan was removed", ""),
-            Stage::Done(_) => message(ui, ic::ONLINE, pal::green(), "NetScan is ready", "You find it in the Start menu"),
+            Stage::Done(_) if self.remove => {
+                message(ui, ic::ONLINE, pal::green(), "NetScan was removed", "")
+            }
+            Stage::Done(_) => message(
+                ui,
+                ic::ONLINE,
+                pal::green(),
+                "NetScan is ready",
+                "You find it in the Start menu",
+            ),
             Stage::Failed(e) => message(ui, ic::WARN, pal::dark_amber(), "That didn't work", e),
         }
     }
@@ -122,7 +145,9 @@ impl Setup {
                 if done {
                     match (exe, &self.places) {
                         (Some(exe), _) if self.options.launch => install::launch(exe),
-                        (None, Some(places)) => install::remove_program(places, &std::env::temp_dir()),
+                        (None, Some(places)) => {
+                            install::remove_program(places, &std::env::temp_dir())
+                        }
                         _ => {}
                     }
                 }
@@ -136,7 +161,9 @@ impl Setup {
                     _ => (ic::DOWNLOAD, "Install"),
                 };
                 let start = primary(ui, glyph, text, None).clicked() || enter;
-                let cancel = ui.add(Button::new("Cancel").min_size(vec2(88.0, 36.0))).clicked();
+                let cancel = ui
+                    .add(Button::new("Cancel").min_size(vec2(88.0, 36.0)))
+                    .clicked();
                 drop(stage);
                 if start {
                     self.start(ui.ctx());
@@ -148,7 +175,9 @@ impl Setup {
 
     /// Runs on its own thread, so the window stays alive.
     fn start(&self, ctx: &egui::Context) {
-        let Some(places) = self.places.clone() else { return };
+        let Some(places) = self.places.clone() else {
+            return;
+        };
         let (stage, ctx) = (self.stage.clone(), ctx.clone());
         let (options, remove, with_data) = (self.options, self.remove, self.with_data);
         *stage.lock().unwrap_or_else(PoisonError::into_inner) = Stage::Working;
@@ -157,20 +186,26 @@ impl Setup {
                 install::uninstall(&places, with_data).map(|()| None)
             } else {
                 let me = std::env::current_exe().map_err(|e| e.to_string());
-                me.and_then(|me| install::install(&me, &places, options)).map(Some)
+                me.and_then(|me| install::install(&me, &places, options))
+                    .map(Some)
             };
-            *stage.lock().unwrap_or_else(PoisonError::into_inner) = result.map_or_else(Stage::Failed, Stage::Done);
+            *stage.lock().unwrap_or_else(PoisonError::into_inner) =
+                result.map_or_else(Stage::Failed, Stage::Done);
             ctx.request_repaint();
         });
     }
 
     fn take_picture(&mut self, ctx: &egui::Context) {
         const SETTLED: u32 = 60;
-        let Some((file, frames)) = &mut self.shot else { return };
+        let Some((file, frames)) = &mut self.shot else {
+            return;
+        };
         *frames += 1;
         if *frames == SETTLED {
             let file = file.clone();
-            ctx.request_screenshot(move |img| std::process::exit(write_png(&file, &img).is_err() as i32));
+            ctx.request_screenshot(move |img| {
+                std::process::exit(write_png(&file, &img).is_err() as i32)
+            });
         }
         ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         ctx.request_repaint_after(Duration::from_millis(16));
@@ -211,18 +246,34 @@ impl eframe::App for Setup {
         let rect = ui.max_rect();
         backdrop(ui.painter(), rect, CORNER);
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 44.0));
-        if ui.interact(bar, ui.scope_id().with("titlebar"), Sense::DRAG).drag_started() {
+        if ui
+            .interact(bar, ui.scope_id().with("titlebar"), Sense::DRAG)
+            .drag_started()
+        {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
-        let mut corner = ui
-            .new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(rect.max.x - 40.0, rect.min.y + 6.0), Vec2::splat(34.0))));
-        let working = matches!(&*self.stage.lock().unwrap_or_else(PoisonError::into_inner), Stage::Working);
+        let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
+            pos2(rect.max.x - 40.0, rect.min.y + 6.0),
+            Vec2::splat(34.0),
+        )));
+        let working = matches!(
+            &*self.stage.lock().unwrap_or_else(PoisonError::into_inner),
+            Stage::Working
+        );
         let mut close = close_button(&mut corner) || ui.input(|i| i.key_pressed(Key::Escape));
-        let inner = Rect::from_min_max(pos2(rect.min.x + SIDE, rect.min.y + 52.0), rect.max - vec2(SIDE, 80.0));
+        let inner = Rect::from_min_max(
+            pos2(rect.min.x + SIDE, rect.min.y + 52.0),
+            rect.max - vec2(SIDE, 80.0),
+        );
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| self.body(ui));
-        let foot = Rect::from_min_max(pos2(rect.min.x + SIDE, rect.max.y - 66.0), rect.max - vec2(SIDE, 26.0));
+        let foot = Rect::from_min_max(
+            pos2(rect.min.x + SIDE, rect.max.y - 66.0),
+            rect.max - vec2(SIDE, 26.0),
+        );
         let layout = egui::Layout::right_to_left(Align::Center);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(foot).layout(layout), |ui| close |= self.buttons(ui));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(foot).layout(layout), |ui| {
+            close |= self.buttons(ui)
+        });
         // Not in the middle of copying.
         if close && !working {
             ctx.send_viewport_cmd(ViewportCommand::Close);

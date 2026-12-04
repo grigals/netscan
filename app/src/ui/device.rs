@@ -17,9 +17,22 @@ pub struct Live {
 }
 
 impl Live {
-    pub(super) fn start(ip: u32, s: &Arc<Shared>, ctx: &egui::Context, window: egui::ViewportId) -> Self {
-        let live = Live { samples: Arc::default(), stop: Arc::default() };
-        let (samples, stop, s, ctx) = (live.samples.clone(), live.stop.clone(), s.clone(), ctx.clone());
+    pub(super) fn start(
+        ip: u32,
+        s: &Arc<Shared>,
+        ctx: &egui::Context,
+        window: egui::ViewportId,
+    ) -> Self {
+        let live = Live {
+            samples: Arc::default(),
+            stop: Arc::default(),
+        };
+        let (samples, stop, s, ctx) = (
+            live.samples.clone(),
+            live.stop.clone(),
+            s.clone(),
+            ctx.clone(),
+        );
         std::thread::spawn(move || {
             while !stop.load(Atomic::Relaxed) {
                 let start = Instant::now();
@@ -38,7 +51,10 @@ impl Live {
 
     /// Made-up answers for pictures.
     pub(super) fn demo() -> Self {
-        let live = Live { samples: Arc::default(), stop: Arc::default() };
+        let live = Live {
+            samples: Arc::default(),
+            stop: Arc::default(),
+        };
         for i in 0..POINTS as u32 {
             let ms = 9 + (i * 37 + i * i * 11) % 13 + if i % 17 == 9 { 34 } else { 0 };
             push(&live.samples, (i != 22 && i != 47).then_some(ms));
@@ -47,7 +63,12 @@ impl Live {
     }
 
     pub(super) fn samples(&self) -> Vec<Option<u32>> {
-        self.samples.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().collect()
+        self.samples
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .copied()
+            .collect()
     }
 }
 
@@ -85,8 +106,13 @@ fn summary(v: &[Option<u32>]) -> Summary {
         average: (n > 0).then(|| (ok.iter().map(|x| *x as u64).sum::<u64>() / n) as u32),
         best: ok.iter().min().copied(),
         worst: ok.iter().max().copied(),
-        jitter: (!steps.is_empty()).then(|| (steps.iter().sum::<u64>() / steps.len() as u64) as u32),
-        loss: if v.is_empty() { 0 } else { ((v.len() - ok.len()) * 100 / v.len()) as u32 },
+        jitter: (!steps.is_empty())
+            .then(|| (steps.iter().sum::<u64>() / steps.len() as u64) as u32),
+        loss: if v.is_empty() {
+            0
+        } else {
+            ((v.len() - ok.len()) * 100 / v.len()) as u32
+        },
     }
 }
 
@@ -99,99 +125,138 @@ pub struct Properties {
 /// What to call a device: your own text first.
 pub fn name_of(d: &Device) -> String {
     let names = [d.user.as_str(), d.name.as_str(), net::vendor(&d.mac)];
-    names.into_iter().find(|t| !t.is_empty()).unwrap_or("Unknown device").to_owned()
+    names
+        .into_iter()
+        .find(|t| !t.is_empty())
+        .unwrap_or("Unknown device")
+        .to_owned()
 }
 
 impl Properties {
     pub fn new(d: &Device, s: &Arc<Shared>, ctx: &egui::Context) -> Self {
-        let live = if s.demo { Live::demo() } else { Live::start(d.ip, s, ctx, egui::ViewportId::ROOT) };
-        Properties { key: d.key(), user: d.user.clone(), live }
+        let live = if s.demo {
+            Live::demo()
+        } else {
+            Live::start(d.ip, s, ctx, egui::ViewportId::ROOT)
+        };
+        Properties {
+            key: d.key(),
+            user: d.user.clone(),
+            live,
+        }
     }
 }
 
 impl App {
     pub(super) fn properties_dialog(&mut self, ctx: &egui::Context) {
-        let Some(mut p) = self.properties.take() else { return };
-        let dev = self.s.state().devices.iter().find(|d| d.key() == p.key).cloned();
+        let Some(mut p) = self.properties.take() else {
+            return;
+        };
+        let dev = self
+            .s
+            .state()
+            .devices
+            .iter()
+            .find(|d| d.key() == p.key)
+            .cloned();
         let Some(dev) = dev else { return };
         let v: Vec<Option<u32>> = p.live.samples();
         let (mut done, mut left, mut watch) = (false, false, false);
-        let frame = egui::Frame::window(&ctx.global_style()).fill(pal::solid()).inner_margin(egui::Margin::same(14));
-        dialog(ctx, "Device").title_bar(false).frame(frame).show(ctx, |ui| {
-            let room = ctx.content_rect().size();
-            ui.set_width((room.x - 60.0).clamp(320.0, 720.0));
-            ScrollArea::vertical().max_height((room.y - 60.0).max(120.0)).min_scrolled_height((room.y - 60.0).max(120.0)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-                    tile(ui.painter(), r, &dev);
-                    heading(ui, &name_of(&dev), 18.0);
-                    let state = if !dev.active {
-                        "Offline"
-                    } else if dev.unstable() {
-                        "Unstable"
-                    } else {
-                        "Online"
-                    };
-                    ui.label(RichText::new(state).color(state_colour(&dev)).size(12.5));
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        done = close_button(ui);
-                        watch = star_button(ui, store::watches(&self.cfg.watch, &dev));
-                    });
-                });
-                ui.add_space(6.0);
-                card(ui, |ui| ping_card(ui, &v, dev.active));
-                ui.add_space(8.0);
-                card(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 28.0;
-                    ui.columns(2, |col| {
-                        col.iter_mut().for_each(|ui| ui.spacing_mut().item_spacing.x = 8.0);
-                        let ui = &mut col[0];
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        for c in [Col::Ip, Col::Mac] {
-                            let mut copy = false;
-                            detail(ui, c.title(), |ui| {
-                                copy = ui.button("Copy").clicked();
-                                value(ui, &dev.cell(c));
+        let frame = egui::Frame::window(&ctx.global_style())
+            .fill(pal::solid())
+            .inner_margin(egui::Margin::same(14));
+        dialog(ctx, "Device")
+            .title_bar(false)
+            .frame(frame)
+            .show(ctx, |ui| {
+                let room = ctx.content_rect().size();
+                ui.set_width((room.x - 60.0).clamp(320.0, 720.0));
+                ScrollArea::vertical()
+                    .max_height((room.y - 60.0).max(120.0))
+                    .min_scrolled_height((room.y - 60.0).max(120.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+                            tile(ui.painter(), r, &dev);
+                            heading(ui, &name_of(&dev), 18.0);
+                            let state = if !dev.active {
+                                "Offline"
+                            } else if dev.unstable() {
+                                "Unstable"
+                            } else {
+                                "Online"
+                            };
+                            ui.label(RichText::new(state).color(state_colour(&dev)).size(12.5));
+                            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                                done = close_button(ui);
+                                watch = star_button(ui, store::watches(&self.cfg.watch, &dev));
                             });
-                            divider(ui);
-                            if copy {
-                                ctx.copy_text(dev.cell(c));
-                                self.note = format!("{} copied", c.title());
-                            }
-                        }
-                        for (title, c) in [("Name", Col::Name), ("Maker", Col::Company)] {
-                            detail(ui, title, |ui| value(ui, &dev.cell(c)));
-                            divider(ui);
-                        }
-                        detail(ui, "Your text", |ui| {
-                            let r = ui.add(TextEdit::singleline(&mut p.user).desired_width(190.0).hint_text("a name or note"));
-                            left = r.lost_focus();
-                            if r.changed() {
-                                if let Some(d) = self.s.state().devices.iter_mut().find(|d| d.key() == p.key) {
-                                    d.user = p.user.trim().to_owned();
-                                }
-                                self.s.changed();
-                            }
                         });
-                        let ui = &mut col[1];
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        let rest = [
-                            ("Reliability", Col::Reliability),
-                            ("First seen", Col::First),
-                            ("Last seen", Col::Last),
-                            ("Times seen", Col::Count),
-                            ("Information", Col::Info),
-                        ];
-                        for (i, (title, c)) in rest.into_iter().enumerate() {
-                            if i > 0 {
-                                divider(ui);
-                            }
-                            detail(ui, title, |ui| value(ui, &dev.cell(c)));
-                        }
+                        ui.add_space(6.0);
+                        card(ui, |ui| ping_card(ui, &v, dev.active));
+                        ui.add_space(8.0);
+                        card(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 28.0;
+                            ui.columns(2, |col| {
+                                col.iter_mut()
+                                    .for_each(|ui| ui.spacing_mut().item_spacing.x = 8.0);
+                                let ui = &mut col[0];
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                for c in [Col::Ip, Col::Mac] {
+                                    let mut copy = false;
+                                    detail(ui, c.title(), |ui| {
+                                        copy = ui.button("Copy").clicked();
+                                        value(ui, &dev.cell(c));
+                                    });
+                                    divider(ui);
+                                    if copy {
+                                        ctx.copy_text(dev.cell(c));
+                                        self.note = format!("{} copied", c.title());
+                                    }
+                                }
+                                for (title, c) in [("Name", Col::Name), ("Maker", Col::Company)] {
+                                    detail(ui, title, |ui| value(ui, &dev.cell(c)));
+                                    divider(ui);
+                                }
+                                detail(ui, "Your text", |ui| {
+                                    let r = ui.add(
+                                        TextEdit::singleline(&mut p.user)
+                                            .desired_width(190.0)
+                                            .hint_text("a name or note"),
+                                    );
+                                    left = r.lost_focus();
+                                    if r.changed() {
+                                        if let Some(d) = self
+                                            .s
+                                            .state()
+                                            .devices
+                                            .iter_mut()
+                                            .find(|d| d.key() == p.key)
+                                        {
+                                            d.user = p.user.trim().to_owned();
+                                        }
+                                        self.s.changed();
+                                    }
+                                });
+                                let ui = &mut col[1];
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                let rest = [
+                                    ("Reliability", Col::Reliability),
+                                    ("First seen", Col::First),
+                                    ("Last seen", Col::Last),
+                                    ("Times seen", Col::Count),
+                                    ("Information", Col::Info),
+                                ];
+                                for (i, (title, c)) in rest.into_iter().enumerate() {
+                                    if i > 0 {
+                                        divider(ui);
+                                    }
+                                    detail(ui, title, |ui| value(ui, &dev.cell(c)));
+                                }
+                            });
+                        });
                     });
-                });
             });
-        });
         if watch {
             self.toggle_watch(&dev);
         }
@@ -206,8 +271,18 @@ impl App {
 
 fn detail(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 29.0), Sense::hover());
-    ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, title, FontId::proportional(FONT), pal::muted());
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(Align::Center)));
+    ui.painter().text(
+        pos2(r.min.x, r.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(FONT),
+        pal::muted(),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(r)
+            .layout(egui::Layout::right_to_left(Align::Center)),
+    );
     right(&mut child);
 }
 
@@ -228,7 +303,9 @@ fn ping_card(ui: &mut Ui, v: &[Option<u32>], active: bool) {
     let s = summary(v);
     ui.horizontal(|ui| {
         heading(ui, "Live ping", 13.0);
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| muted(ui, "last 60 pings"));
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            muted(ui, "last 60 pings")
+        });
     });
     graph(ui, v, active);
     ui.add_space(4.0);
@@ -238,33 +315,61 @@ fn ping_card(ui: &mut Ui, v: &[Option<u32>], active: bool) {
         ("Best", ms(s.best), pal::text()),
         ("Worst", ms(s.worst), pal::text()),
         ("Jitter", ms(s.jitter), pal::text()),
-        ("Lost", format!("{}%", s.loss), if s.loss > 0 { pal::red() } else { pal::text() }),
+        (
+            "Lost",
+            format!("{}%", s.loss),
+            if s.loss > 0 { pal::red() } else { pal::text() },
+        ),
     ];
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
     let w = r.width() / tiles.len() as f32;
     for (i, (name, text, color)) in tiles.iter().enumerate() {
         let x = r.min.x + i as f32 * w;
-        ui.painter().text(pos2(x, r.min.y + 8.0), Align2::LEFT_CENTER, name, FontId::proportional(11.0), pal::muted());
-        ui.painter().text(pos2(x, r.min.y + 27.0), Align2::LEFT_CENTER, text, semibold(16.0), *color);
+        ui.painter().text(
+            pos2(x, r.min.y + 8.0),
+            Align2::LEFT_CENTER,
+            name,
+            FontId::proportional(11.0),
+            pal::muted(),
+        );
+        ui.painter().text(
+            pos2(x, r.min.y + 27.0),
+            Align2::LEFT_CENTER,
+            text,
+            semibold(16.0),
+            *color,
+        );
     }
 }
 
 /// The top of the scale: a round number a little above the slowest answer.
 pub fn scale(worst: u32) -> u32 {
     let need = (worst as f32 * 1.15) as u32;
-    [10, 20, 50, 100, 200, 500, 1000].into_iter().find(|t| *t >= need).unwrap_or(2000)
+    [10, 20, 50, 100, 200, 500, 1000]
+        .into_iter()
+        .find(|t| *t >= need)
+        .unwrap_or(2000)
 }
 
 fn graph(ui: &mut Ui, v: &[Option<u32>], active: bool) {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 130.0), Sense::hover());
-    let plot = Rect::from_min_max(pos2(r.min.x + 36.0, r.min.y + 8.0), pos2(r.max.x - 4.0, r.max.y - 8.0));
+    let plot = Rect::from_min_max(
+        pos2(r.min.x + 36.0, r.min.y + 8.0),
+        pos2(r.max.x - 4.0, r.max.y - 8.0),
+    );
     let p = ui.painter();
     let top = scale(v.iter().flatten().max().copied().unwrap_or(0));
     for k in 0..3 {
         let y = plot.min.y + plot.height() * k as f32 / 2.0;
         p.hline(plot.x_range(), y, Stroke::new(1.0, pal::line()));
         let t = format!("{}", top * (2 - k) / 2);
-        p.text(pos2(plot.min.x - 8.0, y), Align2::RIGHT_CENTER, t, FontId::proportional(10.5), pal::muted());
+        p.text(
+            pos2(plot.min.x - 8.0, y),
+            Align2::RIGHT_CENTER,
+            t,
+            FontId::proportional(10.5),
+            pal::muted(),
+        );
     }
     if v.iter().flatten().next().is_none() {
         let t = match (v.len() < 4, active) {
@@ -272,7 +377,13 @@ fn graph(ui: &mut Ui, v: &[Option<u32>], active: bool) {
             (_, true) => "This device does not answer ping",
             _ => "No answer",
         };
-        p.text(plot.center(), Align2::CENTER_CENTER, t, FontId::proportional(13.0), pal::muted());
+        p.text(
+            plot.center(),
+            Align2::CENTER_CENTER,
+            t,
+            FontId::proportional(13.0),
+            pal::muted(),
+        );
         return;
     }
     let step = plot.width() / (POINTS - 1) as f32;
@@ -280,7 +391,10 @@ fn graph(ui: &mut Ui, v: &[Option<u32>], active: bool) {
     let y = |ms: u32| plot.max.y - plot.height() * (ms as f32 / top as f32).min(1.0);
     // Lost answers: a soft red band.
     for (i, _) in v.iter().enumerate().filter(|(_, s)| s.is_none()) {
-        let band = Rect::from_center_size(pos2(x(i), plot.center().y), vec2(step.max(3.0), plot.height()));
+        let band = Rect::from_center_size(
+            pos2(x(i), plot.center().y),
+            vec2(step.max(3.0), plot.height()),
+        );
         p.rect_filled(band.intersect(plot), 0.0, pal::red().gamma_multiply(0.18));
     }
     // Each unbroken run: a filled area and a line.
@@ -303,7 +417,10 @@ fn graph(ui: &mut Ui, v: &[Option<u32>], active: bool) {
                 }
             }
             p.add(egui::Shape::mesh(mesh));
-            p.add(egui::Shape::line(std::mem::take(&mut run), Stroke::new(1.8, pal::blue())));
+            p.add(egui::Shape::line(
+                std::mem::take(&mut run),
+                Stroke::new(1.8, pal::blue()),
+            ));
         } else if let Some(a) = run.pop() {
             p.circle_filled(a, 1.8, pal::blue());
         }
@@ -330,14 +447,27 @@ mod tests {
     #[test]
     fn summary_counts_losses_but_does_not_average_them() {
         let s = summary(&[Some(10), None, Some(20), Some(30)]);
-        assert_eq!(s, Summary { now: Some(30), average: Some(20), best: Some(10), worst: Some(30), jitter: Some(10), loss: 25 });
+        assert_eq!(
+            s,
+            Summary {
+                now: Some(30),
+                average: Some(20),
+                best: Some(10),
+                worst: Some(30),
+                jitter: Some(10),
+                loss: 25
+            }
+        );
         assert_eq!(summary(&[None]).loss, 100);
         assert_eq!(summary(&[]).average, None);
     }
 
     #[test]
     fn scale_leaves_room() {
-        assert_eq!((scale(0), scale(8), scale(46), scale(1000)), (10, 10, 100, 2000));
+        assert_eq!(
+            (scale(0), scale(8), scale(46), scale(1000)),
+            (10, 10, 100, 2000)
+        );
     }
 
     #[test]

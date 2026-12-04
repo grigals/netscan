@@ -12,13 +12,24 @@ pub const KINDS: [(&str, &str); 6] = [
 ];
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// Device names come from the network, so a spreadsheet must not run them.
 fn csv(s: &str) -> String {
-    let guard = if s.starts_with(['=', '+', '-', '@']) { "'" } else { "" };
-    if s.contains([',', '"', '\n']) || !guard.is_empty() { format!("\"{guard}{}\"", s.replace('"', "\"\"")) } else { s.to_owned() }
+    let guard = if s.starts_with(['=', '+', '-', '@']) {
+        "'"
+    } else {
+        ""
+    };
+    if s.contains([',', '"', '\n']) || !guard.is_empty() {
+        format!("\"{guard}{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_owned()
+    }
 }
 
 fn element(c: Col) -> String {
@@ -29,23 +40,39 @@ pub fn render(kind: &str, list: &[Device], cols: &[Col]) -> String {
     let mut o = String::new();
     match kind {
         "csv" => {
-            o += &cols.iter().map(|c| csv(c.title())).collect::<Vec<_>>().join(",");
+            o += &cols
+                .iter()
+                .map(|c| csv(c.title()))
+                .collect::<Vec<_>>()
+                .join(",");
             o += "\r\n";
             for d in list {
-                o += &cols.iter().map(|c| csv(&d.cell(*c))).collect::<Vec<_>>().join(",");
+                o += &cols
+                    .iter()
+                    .map(|c| csv(&d.cell(*c)))
+                    .collect::<Vec<_>>()
+                    .join(",");
                 o += "\r\n";
             }
         }
         "tsv" => o = tabbed(list, cols, true),
         "html" => {
             o += "<!doctype html><html><head><meta charset=\"utf-8\"><title>Network devices</title><style>body{font:13px 'Segoe UI',sans-serif;margin:24px}table{border-collapse:collapse}th,td{border:1px solid #c8ccd2;padding:4px 8px;text-align:left}th{background:#eef1f5}tr.off td{color:#8a8f98}</style></head><body><h2>Network devices</h2>";
-            o += &format!("<p>{} devices, {}</p><table><tr>", list.len(), esc(&crate::win::format_time(crate::win::now())));
+            o += &format!(
+                "<p>{} devices, {}</p><table><tr>",
+                list.len(),
+                esc(&crate::win::format_time(crate::win::now()))
+            );
             for c in cols {
                 o += &format!("<th>{}</th>", c.title());
             }
             o += "</tr>\r\n";
             for d in list {
-                o += if d.active { "<tr>" } else { "<tr class=\"off\">" };
+                o += if d.active {
+                    "<tr>"
+                } else {
+                    "<tr class=\"off\">"
+                };
                 for c in cols {
                     o += &format!("<td>{}</td>", esc(&d.cell(*c)));
                 }
@@ -66,8 +93,14 @@ pub fn render(kind: &str, list: &[Device], cols: &[Col]) -> String {
             o += "</network_devices_list>\r\n";
         }
         "json" => {
-            let v: Vec<serde_json::Map<String, serde_json::Value>> =
-                list.iter().map(|d| cols.iter().map(|c| (c.title().to_owned(), d.cell(*c).into())).collect()).collect();
+            let v: Vec<serde_json::Map<String, serde_json::Value>> = list
+                .iter()
+                .map(|d| {
+                    cols.iter()
+                        .map(|c| (c.title().to_owned(), d.cell(*c).into()))
+                        .collect()
+                })
+                .collect();
             o = serde_json::to_string_pretty(&v).unwrap_or_default();
         }
         _ => {
@@ -86,11 +119,19 @@ pub fn render(kind: &str, list: &[Device], cols: &[Col]) -> String {
 pub fn tabbed(list: &[Device], cols: &[Col], header: bool) -> String {
     let mut o = String::new();
     if header {
-        o += &cols.iter().map(|c| c.title()).collect::<Vec<_>>().join("\t");
+        o += &cols
+            .iter()
+            .map(|c| c.title())
+            .collect::<Vec<_>>()
+            .join("\t");
         o += "\r\n";
     }
     for d in list {
-        o += &cols.iter().map(|c| d.cell(*c)).collect::<Vec<_>>().join("\t");
+        o += &cols
+            .iter()
+            .map(|c| d.cell(*c))
+            .collect::<Vec<_>>()
+            .join("\t");
         o += "\r\n";
     }
     o

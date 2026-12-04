@@ -95,19 +95,42 @@ pub fn backdrop(painter: &Painter, rect: Rect, round: f32) {
     if !pal::is_glass() {
         let [base, spots @ ..] = pal::wallpaper();
         painter.rect_filled(rect, round, base);
-        let places = [(vec2(0.12, 0.2), 0.5), (vec2(0.85, 0.85), 0.55), (vec2(0.68, 0.0), 0.3)];
+        let places = [
+            (vec2(0.12, 0.2), 0.5),
+            (vec2(0.85, 0.85), 0.55),
+            (vec2(0.68, 0.0), 0.3),
+        ];
         for ((at, size), colour) in places.into_iter().zip(spots) {
-            p.add(blob(rect.min + vec2(w * at.x, rect.height() * at.y), w * size, colour));
+            p.add(blob(
+                rect.min + vec2(w * at.x, rect.height() * at.y),
+                w * size,
+                colour,
+            ));
         }
     }
     painter.rect_filled(rect, round, pal::tint());
-    p.add(blob(rect.left_top() + vec2(60.0, 0.0), w * 0.45, pal::alpha(pal::accent(), if dark { 24 } else { 18 })));
-    painter.rect_stroke(rect.shrink(0.5), round, Stroke::new(1.0, pal::rim()), StrokeKind::Inside);
+    p.add(blob(
+        rect.left_top() + vec2(60.0, 0.0),
+        w * 0.45,
+        pal::alpha(pal::accent(), if dark { 24 } else { 18 }),
+    ));
+    painter.rect_stroke(
+        rect.shrink(0.5),
+        round,
+        Stroke::new(1.0, pal::rim()),
+        StrokeKind::Inside,
+    );
 }
 
 /// The rounded area the list and the settings lie in.
 pub fn panel(p: &Painter, r: Rect) {
-    p.rect(r, 14.0, pal::panel(), Stroke::new(1.0, pal::line()), StrokeKind::Inside);
+    p.rect(
+        r,
+        14.0,
+        pal::panel(),
+        Stroke::new(1.0, pal::line()),
+        StrokeKind::Inside,
+    );
 }
 
 // ---------------------------------------------------------------- the window's own frame
@@ -147,14 +170,22 @@ pub fn logo(p: &Painter, r: Rect) {
 pub fn caption_buttons(ui: &mut Ui, bar: Rect) {
     let ctx = ui.ctx().clone();
     let maxed = ctx.input(|i| i.viewport().maximized == Some(true));
-    let drag = ui.interact(bar, ui.scope_id().with("titlebar"), Sense::DRAG | Sense::CLICK);
+    let drag = ui.interact(
+        bar,
+        ui.scope_id().with("titlebar"),
+        Sense::DRAG | Sense::CLICK,
+    );
     if drag.drag_started_by(egui::PointerButton::Primary) {
         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }
     if drag.double_clicked() {
         ctx.send_viewport_cmd(ViewportCommand::Maximized(!maxed));
     }
-    let (grow, grow_name) = if maxed { (ic::RESTORE, "Restore") } else { (ic::MAX, "Maximise") };
+    let (grow, grow_name) = if maxed {
+        (ic::RESTORE, "Restore")
+    } else {
+        (ic::MAX, "Maximise")
+    };
     let buttons = [
         (ic::CLOSE, "Close", ViewportCommand::Close),
         (grow, grow_name, ViewportCommand::Maximized(!maxed)),
@@ -169,9 +200,23 @@ pub fn caption_buttons(ui: &mut Ui, bar: Rect) {
         let hot = resp.hovered() || resp.has_focus();
         let red = hot && glyph == ic::CLOSE;
         if hot {
-            ui.painter().rect_filled(r, 7.0, if red { Color32::from_rgb(214, 50, 62) } else { pal::hover() });
+            ui.painter().rect_filled(
+                r,
+                7.0,
+                if red {
+                    Color32::from_rgb(214, 50, 62)
+                } else {
+                    pal::hover()
+                },
+            );
         }
-        icon_at(ui.painter(), r.center(), glyph, 10.0, if red { Color32::WHITE } else { pal::muted() });
+        icon_at(
+            ui.painter(),
+            r.center(),
+            glyph,
+            10.0,
+            if red { Color32::WHITE } else { pal::muted() },
+        );
         if resp.on_hover_text(name).clicked() {
             ctx.send_viewport_cmd(command);
         }
@@ -185,7 +230,9 @@ pub fn resize_edges(ctx: &egui::Context, rect: Rect) {
     if ctx.input(|i| i.viewport().maximized == Some(true)) {
         return;
     }
-    let Some(m) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+    let Some(m) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
     let (left, right) = (m.x < rect.min.x + EDGE, m.x > rect.max.x - EDGE);
     let (top, bottom) = (m.y < rect.min.y + EDGE, m.y > rect.max.y - EDGE);
     let (direction, cursor) = match (left, right, top, bottom) {
@@ -212,7 +259,13 @@ pub fn semibold(size: f32) -> FontId {
 }
 
 pub fn icon_at(p: &Painter, at: Pos2, glyph: char, size: f32, c: Color32) {
-    p.text(at, Align2::CENTER_CENTER, glyph, FontId::new(size, FontFamily::Name("icons".into())), c);
+    p.text(
+        at,
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::new(size, FontFamily::Name("icons".into())),
+        c,
+    );
 }
 
 /// One line, cut with "..." when it is too long; `at` is the left middle.
@@ -236,7 +289,13 @@ pub fn star(p: &Painter, c: Pos2, size: f32, on: bool, hover: bool) {
 /// Marks what has not been tried much yet. Draws left of `right`, the middle of its right end.
 pub fn beta(p: &Painter, right: Pos2) {
     let size = pill_size(p, "BETA");
-    pill(p, right - vec2(size.x, 0.0), "BETA", pal::dark_amber(), pal::badge());
+    pill(
+        p,
+        right - vec2(size.x, 0.0),
+        "BETA",
+        pal::dark_amber(),
+        pal::badge(),
+    );
 }
 
 const PILL_FONT: f32 = 9.5;
@@ -244,7 +303,9 @@ const PILL_PAD: Vec2 = vec2(12.0, 4.0);
 
 /// Room a `pill` with this text takes.
 pub fn pill_size(p: &Painter, text: &str) -> Vec2 {
-    p.layout_no_wrap(text.to_owned(), semibold(PILL_FONT), Color32::WHITE).size() + PILL_PAD
+    p.layout_no_wrap(text.to_owned(), semibold(PILL_FONT), Color32::WHITE)
+        .size()
+        + PILL_PAD
 }
 
 /// A small rounded label; `left` is the middle of its left end. Returns where it went.
@@ -276,12 +337,20 @@ pub fn muted(ui: &mut Ui, text: &str) {
 // ---------------------------------------------------------------- controls
 
 fn focus_ring(p: &Painter, r: Rect, round: f32) {
-    p.rect_stroke(r.expand(2.0), round + 2.0, Stroke::new(1.5, pal::accent()), StrokeKind::Inside);
+    p.rect_stroke(
+        r.expand(2.0),
+        round + 2.0,
+        Stroke::new(1.5, pal::accent()),
+        StrokeKind::Inside,
+    );
 }
 
 pub fn icon_button(ui: &mut Ui, on: bool, glyph: char, tip: &str) -> Response {
     let size = if glyph == ic::CLOSE { 10.0 } else { 15.0 };
-    let (r, resp) = ui.allocate_exact_size(Vec2::splat(34.0), if on { Sense::click() } else { Sense::hover() });
+    let (r, resp) = ui.allocate_exact_size(
+        Vec2::splat(34.0),
+        if on { Sense::click() } else { Sense::hover() },
+    );
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, on, tip));
     let hot = on && (resp.hovered() || resp.has_focus());
     if hot {
@@ -307,31 +376,61 @@ pub fn star_button(ui: &mut Ui, on: bool) -> bool {
         ui.painter().rect_filled(r, 8.0, pal::hover());
     }
     star(ui.painter(), r.center(), 16.0, on, resp.hovered());
-    resp.on_hover_text(if on { "Monitored; click to stop" } else { "Monitor this device" }).clicked()
+    resp.on_hover_text(if on {
+        "Monitored; click to stop"
+    } else {
+        "Monitor this device"
+    })
+    .clicked()
 }
 
 /// The one button that matters most; `filled` is how far its work has come, if it runs.
 pub fn primary(ui: &mut Ui, glyph: char, text: &str, filled: Option<f32>) -> Response {
-    let words = ui.painter().layout_no_wrap(text.to_owned(), semibold(13.0), pal::on_accent());
-    let (r, resp) = ui.allocate_exact_size(vec2((words.size().x + 50.0).max(88.0), 36.0), Sense::click());
+    let words = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), semibold(13.0), pal::on_accent());
+    let (r, resp) = ui.allocate_exact_size(
+        vec2((words.size().x + 50.0).max(88.0), 36.0),
+        Sense::click(),
+    );
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, text));
     let hot = resp.hovered() || resp.has_focus();
-    let fill = if hot { pal::mix(pal::accent(), Color32::WHITE, 0.14) } else { pal::accent() };
+    let fill = if hot {
+        pal::mix(pal::accent(), Color32::WHITE, 0.14)
+    } else {
+        pal::accent()
+    };
     let p = ui.painter();
     if let Some(part) = filled {
         p.rect_filled(r, 9.0, pal::mix(fill, Color32::BLACK, 0.3));
         let done = Rect::from_min_size(r.min, vec2(r.width() * part, r.height()));
-        p.with_clip_rect(done.intersect(p.clip_rect())).rect_filled(r, 9.0, fill);
+        p.with_clip_rect(done.intersect(p.clip_rect()))
+            .rect_filled(r, 9.0, fill);
     } else {
         p.rect_filled(r, 9.0, fill);
     }
-    p.rect_stroke(r, 9.0, Stroke::new(1.0, Color32::from_white_alpha(46)), StrokeKind::Inside);
+    p.rect_stroke(
+        r,
+        9.0,
+        Stroke::new(1.0, Color32::from_white_alpha(46)),
+        StrokeKind::Inside,
+    );
     if resp.has_focus() {
         focus_ring(p, r, 9.0);
     }
     let x = r.center().x - (words.size().x + 22.0) / 2.0;
-    icon_at(p, pos2(x + 7.0, r.center().y), glyph, 13.0, pal::on_accent());
-    p.galley(pos2(x + 22.0, r.center().y - words.size().y / 2.0), words, pal::on_accent());
+    icon_at(
+        p,
+        pos2(x + 7.0, r.center().y),
+        glyph,
+        13.0,
+        pal::on_accent(),
+    );
+    p.galley(
+        pos2(x + 22.0, r.center().y - words.size().y / 2.0),
+        words,
+        pal::on_accent(),
+    );
     resp
 }
 
@@ -343,7 +442,15 @@ pub fn switch(ui: &mut Ui, on: &mut bool, name: &str) -> bool {
     }
     resp.widget_info(|| WidgetInfo::selected(egui::Role::CheckBox, true, *on, name));
     let p = ui.painter();
-    p.rect_filled(r, 12.0, if *on { pal::accent() } else { pal::switch_off() });
+    p.rect_filled(
+        r,
+        12.0,
+        if *on {
+            pal::accent()
+        } else {
+            pal::switch_off()
+        },
+    );
     let x = if *on { r.max.x - 12.0 } else { r.min.x + 12.0 };
     let knob = match (*on, pal::is_dark()) {
         (true, _) => pal::on_accent(),
@@ -360,7 +467,10 @@ pub fn switch(ui: &mut Ui, on: &mut bool, name: &str) -> bool {
 /// A row of choices where one is picked; true when another one was.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &str)]) -> bool {
     let font = FontId::proportional(13.0);
-    let layout = |name: &str| ui.painter().layout_no_wrap(name.to_owned(), font.clone(), Color32::PLACEHOLDER);
+    let layout = |name: &str| {
+        ui.painter()
+            .layout_no_wrap(name.to_owned(), font.clone(), Color32::PLACEHOLDER)
+    };
     let words: Vec<_> = items.iter().map(|i| layout(i.1)).collect();
     let width = words.iter().map(|g| g.size().x + 26.0).sum::<f32>() + 6.0;
     let (r, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
@@ -386,7 +496,11 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &
         if resp.has_focus() {
             focus_ring(p, cell, 7.0);
         }
-        p.galley(cell.center() - g.size() / 2.0, g, if on { pal::on_accent() } else { pal::muted() });
+        p.galley(
+            cell.center() - g.size() / 2.0,
+            g,
+            if on { pal::on_accent() } else { pal::muted() },
+        );
     }
     changed
 }
@@ -395,10 +509,12 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &
 pub fn swatch(ui: &mut Ui, colour: &str, name: &str, chosen: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
     resp.widget_info(|| WidgetInfo::selected(egui::Role::RadioButton, true, chosen, name));
-    ui.painter().circle_filled(r.center(), 10.0, pal::hex(colour));
+    ui.painter()
+        .circle_filled(r.center(), 10.0, pal::hex(colour));
     if chosen || resp.has_focus() {
         let ink = if chosen { pal::text() } else { pal::accent() };
-        ui.painter().circle_stroke(r.center(), 13.5, Stroke::new(2.0, ink));
+        ui.painter()
+            .circle_stroke(r.center(), 13.5, Stroke::new(2.0, ink));
     }
     resp.on_hover_text(name).clicked()
 }
@@ -407,15 +523,38 @@ pub fn swatch(ui: &mut Ui, colour: &str, name: &str, chosen: bool) -> bool {
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, id: egui::Id) -> Response {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
     let focus = ui.memory(|m| m.has_focus(id));
-    let (edge, ink) = if focus { (Stroke::new(1.5, pal::accent()), pal::accent()) } else { (Stroke::new(1.0, pal::line()), pal::faint()) };
-    ui.painter().rect(r, 10.0, pal::field(), edge, StrokeKind::Inside);
-    icon_at(ui.painter(), pos2(r.min.x + 19.0, r.center().y), ic::SEARCH, 14.0, ink);
+    let (edge, ink) = if focus {
+        (Stroke::new(1.5, pal::accent()), pal::accent())
+    } else {
+        (Stroke::new(1.0, pal::line()), pal::faint())
+    };
+    ui.painter()
+        .rect(r, 10.0, pal::field(), edge, StrokeKind::Inside);
+    icon_at(
+        ui.painter(),
+        pos2(r.min.x + 19.0, r.center().y),
+        ic::SEARCH,
+        14.0,
+        ink,
+    );
     // The text is only as tall as its line, so it sits in the middle.
     let font = FontId::proportional(FONT);
-    let half = ui.painter().layout_no_wrap("Ag".to_owned(), font.clone(), ink).size().y / 2.0;
+    let half = ui
+        .painter()
+        .layout_no_wrap("Ag".to_owned(), font.clone(), ink)
+        .size()
+        .y
+        / 2.0;
     let middle = r.center().y;
-    let room = Rect::from_min_max(pos2(r.min.x + 36.0, middle - half), pos2(r.max.x - 12.0, middle + half));
-    let mut inner = ui.new_child(UiBuilder::new().max_rect(room).layout(egui::Layout::left_to_right(Align::Center)));
+    let room = Rect::from_min_max(
+        pos2(r.min.x + 36.0, middle - half),
+        pos2(r.max.x - 12.0, middle + half),
+    );
+    let mut inner = ui.new_child(
+        UiBuilder::new()
+            .max_rect(room)
+            .layout(egui::Layout::left_to_right(Align::Center)),
+    );
     inner.add(
         TextEdit::singleline(text)
             .id(id)
@@ -444,24 +583,45 @@ pub fn side_head(ui: &mut Ui, text: &str) -> bool {
     let small = ui.available_width() < ICONS_ONLY;
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
     if !small {
-        ui.painter().text(pos2(r.min.x + 10.0, r.center().y), Align2::LEFT_CENTER, text, semibold(12.5), pal::faint());
+        ui.painter().text(
+            pos2(r.min.x + 10.0, r.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            semibold(12.5),
+            pal::faint(),
+        );
     }
     let x = if small { r.center().x } else { r.max.x - 18.0 };
     let spot = Rect::from_center_size(pos2(x, r.center().y), Vec2::splat(34.0));
     let mut place = ui.new_child(UiBuilder::new().max_rect(spot));
-    let tip = if small { "Show the names (Ctrl+B)" } else { "Show only icons (Ctrl+B)" };
+    let tip = if small {
+        "Show the names (Ctrl+B)"
+    } else {
+        "Show only icons (Ctrl+B)"
+    };
     icon_button(&mut place, true, ic::MENU, tip).clicked()
 }
 
 /// An entry in a side list.
-pub fn nav(ui: &mut Ui, glyph: char, text: &str, tail: Tail, on: bool, tint: Option<Color32>) -> bool {
+pub fn nav(
+    ui: &mut Ui,
+    glyph: char,
+    text: &str,
+    tail: Tail,
+    on: bool,
+    tint: Option<Color32>,
+) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     resp.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, on, text));
     let small = r.width() < ICONS_ONLY;
     let p = ui.painter();
     if on {
         p.rect_filled(r, 9.0, pal::accent_soft());
-        p.rect_filled(Rect::from_center_size(pos2(r.min.x + 1.5, r.center().y), vec2(3.0, 16.0)), 2.0, pal::accent());
+        p.rect_filled(
+            Rect::from_center_size(pos2(r.min.x + 1.5, r.center().y), vec2(3.0, 16.0)),
+            2.0,
+            pal::accent(),
+        );
     } else if resp.hovered() {
         p.rect_filled(r, 9.0, pal::hover());
     }
@@ -482,13 +642,30 @@ pub fn nav(ui: &mut Ui, glyph: char, text: &str, tail: Tail, on: bool, tint: Opt
         });
         return clicked;
     }
-    let (font, ink) = if on { (semibold(14.0), pal::text()) } else { (FontId::proportional(14.0), pal::muted()) };
-    one_line(p, pos2(r.min.x + 40.0, r.center().y), text, font, ink, r.width() - 84.0);
+    let (font, ink) = if on {
+        (semibold(14.0), pal::text())
+    } else {
+        (FontId::proportional(14.0), pal::muted())
+    };
+    one_line(
+        p,
+        pos2(r.min.x + 40.0, r.center().y),
+        text,
+        font,
+        ink,
+        r.width() - 84.0,
+    );
     let end = r.right_center() - vec2(12.0, 0.0);
     match tail {
         Tail::Nothing => {}
         Tail::Count(n) => {
-            p.text(end, Align2::RIGHT_CENTER, n, FontId::proportional(12.0), pal::faint());
+            p.text(
+                end,
+                Align2::RIGHT_CENTER,
+                n,
+                FontId::proportional(12.0),
+                pal::faint(),
+            );
         }
         Tail::Beta => beta(p, end + vec2(4.0, 0.0)),
         Tail::Dot => {
@@ -515,12 +692,17 @@ pub fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 
 pub fn section(ui: &mut Ui, title: &str) {
     ui.add_space(8.0);
-    ui.label(RichText::new(title).font(semibold(13.0)).color(pal::muted()));
+    ui.label(
+        RichText::new(title)
+            .font(semibold(13.0))
+            .color(pal::muted()),
+    );
 }
 
 pub fn divider(ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, pal::line()));
+    ui.painter()
+        .hline(r.x_range(), r.center().y, Stroke::new(1.0, pal::line()));
 }
 
 /// Settings that belong together, in one box.
@@ -544,7 +726,10 @@ pub fn mark_found(ctx: &egui::Context, title: &str) {
 /// Scrolls to a setting that was just found and keeps it framed for a moment.
 fn show_found(ui: &Ui, r: Rect, title: &str) {
     const SHOWN: f64 = 2.5;
-    let Some((found, since, fresh)) = ui.data(|d| d.get_temp::<(String, f64, bool)>(found_id())) else { return };
+    let Some((found, since, fresh)) = ui.data(|d| d.get_temp::<(String, f64, bool)>(found_id()))
+    else {
+        return;
+    };
     let left = since + SHOWN - ui.input(|i| i.time);
     if found != title || left <= 0.0 {
         return;
@@ -553,8 +738,14 @@ fn show_found(ui: &Ui, r: Rect, title: &str) {
         ui.scroll_to_rect(r.expand(40.0), None);
         ui.data_mut(|d| d.insert_temp(found_id(), (found, since, false)));
     }
-    ui.painter().rect_stroke(r.expand2(vec2(8.0, 4.0)), 8.0, Stroke::new(1.5, pal::accent()), StrokeKind::Inside);
-    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+    ui.painter().rect_stroke(
+        r.expand2(vec2(8.0, 4.0)),
+        8.0,
+        Stroke::new(1.5, pal::accent()),
+        StrokeKind::Inside,
+    );
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs_f64(left));
 }
 
 /// Where the parts of a setting go.
@@ -581,11 +772,27 @@ fn words_width(width: f32, control: f32) -> (f32, bool) {
 }
 
 fn places(at: Pos2, width: f32, words: Vec2, above: bool) -> Places {
-    let height = if above { words.y + 6.0 + ROW_HEIGHT } else { words.y.max(ROW_HEIGHT) };
+    let height = if above {
+        words.y + 6.0 + ROW_HEIGHT
+    } else {
+        words.y.max(ROW_HEIGHT)
+    };
     let full = Rect::from_min_size(at, vec2(width, height));
-    let top = if above { at.y } else { full.center().y - words.y / 2.0 };
-    let control = if above { Rect::from_min_max(pos2(at.x, full.max.y - ROW_HEIGHT), full.max) } else { full };
-    Places { words: Rect::from_min_size(pos2(at.x, top), words), control, height }
+    let top = if above {
+        at.y
+    } else {
+        full.center().y - words.y / 2.0
+    };
+    let control = if above {
+        Rect::from_min_max(pos2(at.x, full.max.y - ROW_HEIGHT), full.max)
+    } else {
+        full
+    };
+    Places {
+        words: Rect::from_min_size(pos2(at.x, top), words),
+        control,
+        height,
+    }
 }
 
 /// One setting of a group: what it is on the left, its control on the right.
@@ -598,10 +805,16 @@ pub fn row(ui: &mut Ui, title: &str, hint: &str, control: impl FnOnce(&mut Ui)) 
     let known: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(200.0);
     let width = ui.available_width();
     let (room, above) = words_width(width, known);
-    let text = |t: &str, size: f32, c| ui.painter().layout(t.to_owned(), FontId::proportional(size), c, room);
+    let text = |t: &str, size: f32, c| {
+        ui.painter()
+            .layout(t.to_owned(), FontId::proportional(size), c, room)
+    };
     let head = text(title, 14.0, pal::text());
     let more = (!hint.is_empty()).then(|| text(hint, 12.0, pal::faint()));
-    let words = vec2(room, head.size().y + more.as_ref().map_or(0.0, |g| g.size().y));
+    let words = vec2(
+        room,
+        head.size().y + more.as_ref().map_or(0.0, |g| g.size().y),
+    );
     let place = places(ui.available_rect_before_wrap().min, width, words, above);
     let (r, _) = ui.allocate_exact_size(vec2(width, place.height), Sense::hover());
     let below = place.words.min + vec2(0.0, head.size().y);
@@ -609,7 +822,11 @@ pub fn row(ui: &mut Ui, title: &str, hint: &str, control: impl FnOnce(&mut Ui)) 
     if let Some(more) = more {
         ui.painter().galley(below, more, pal::faint());
     }
-    let mut right = ui.new_child(UiBuilder::new().max_rect(place.control).layout(egui::Layout::right_to_left(Align::Center)));
+    let mut right = ui.new_child(
+        UiBuilder::new()
+            .max_rect(place.control)
+            .layout(egui::Layout::right_to_left(Align::Center)),
+    );
     control(&mut right);
     let wide = right.min_rect().width();
     if (wide - known).abs() > 0.5 {
@@ -620,14 +837,32 @@ pub fn row(ui: &mut Ui, title: &str, hint: &str, control: impl FnOnce(&mut Ui)) 
 }
 
 /// Minus, the value, plus; true when it was changed. For a place that fills from the right.
-pub fn stepper(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, step: f32, names: [&str; 2]) -> bool {
+pub fn stepper(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    step: f32,
+    names: [&str; 2],
+) -> bool {
     let was = *value;
     if icon_button(ui, *value < *range.end(), ic::NEW, names[1]).clicked() {
         *value += step;
     }
     let (r, _) = ui.allocate_exact_size(vec2(44.0, 30.0), Sense::hover());
-    ui.painter().rect(r, 8.0, pal::button(), Stroke::new(1.0, pal::line()), StrokeKind::Inside);
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, *value, FontId::proportional(13.0), pal::text());
+    ui.painter().rect(
+        r,
+        8.0,
+        pal::button(),
+        Stroke::new(1.0, pal::line()),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        *value,
+        FontId::proportional(13.0),
+        pal::text(),
+    );
     if icon_button(ui, *value > *range.start(), ic::MINUS, names[0]).clicked() {
         *value -= step;
     }
@@ -637,21 +872,39 @@ pub fn stepper(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32
 
 /// A button with an icon before its words.
 pub fn open_button(ui: &mut Ui, text: &str) -> bool {
-    let words = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(13.0), pal::text());
+    let words =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), FontId::proportional(13.0), pal::text());
     let (r, resp) = ui.allocate_exact_size(vec2(words.size().x + 50.0, 32.0), Sense::click());
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, text));
     let hot = resp.hovered() || resp.has_focus();
-    let (fill, edge) = if hot { (pal::hover(), pal::accent_edge()) } else { (pal::button(), pal::line()) };
-    ui.painter().rect(r, 8.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
-    icon_at(ui.painter(), pos2(r.min.x + 20.0, r.center().y), ic::OPEN, 13.0, pal::muted());
-    ui.painter().galley(pos2(r.min.x + 36.0, r.center().y - words.size().y / 2.0), words, pal::text());
+    let (fill, edge) = if hot {
+        (pal::hover(), pal::accent_edge())
+    } else {
+        (pal::button(), pal::line())
+    };
+    ui.painter()
+        .rect(r, 8.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+    icon_at(
+        ui.painter(),
+        pos2(r.min.x + 20.0, r.center().y),
+        ic::OPEN,
+        13.0,
+        pal::muted(),
+    );
+    ui.painter().galley(
+        pos2(r.min.x + 36.0, r.center().y - words.size().y / 2.0),
+        words,
+        pal::text(),
+    );
     resp.clicked()
 }
 
 /// A mark in a soft circle of its colour.
 pub fn medal(ui: &mut Ui, glyph: char, c: Color32, size: f32) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    ui.painter().circle_filled(r.center(), size / 2.0, pal::alpha(c, 38));
+    ui.painter()
+        .circle_filled(r.center(), size / 2.0, pal::alpha(c, 38));
     icon_at(ui.painter(), r.center(), glyph, size * 0.42, c);
 }
 
@@ -672,13 +925,22 @@ pub fn switch_row(ui: &mut Ui, title: &str, hint: &str, on: &mut bool) -> bool {
 /// Words that tell what a device is; short ones must stand alone.
 const SIGNS: [(char, &[&str]); 8] = [
     (ic::PRINTER, &["print", "brother", "epson", "canon"]),
-    (ic::CAMERA, &["camera", "uniview", "hikvision", "dahua", "reolink"]),
+    (
+        ic::CAMERA,
+        &["camera", "uniview", "hikvision", "dahua", "reolink"],
+    ),
     (ic::METER, &["meter", "homewizard", "shelly", "inverter"]),
     (ic::TV, &["tv", "chromecast", "roku", "sonos"]),
     (ic::PHONE, &["phone", "pixel", "galaxy", "android"]),
     (ic::LAPTOP, &["macbook", "laptop"]),
-    (ic::PC, &["desktop", "server", "nas", "synology", "dell", "computer"]),
-    (ic::CHIP, &["sensor", "esp", "espressif", "raspberry", "tuya", "arduino"]),
+    (
+        ic::PC,
+        &["desktop", "server", "nas", "synology", "dell", "computer"],
+    ),
+    (
+        ic::CHIP,
+        &["sensor", "esp", "espressif", "raspberry", "tuya", "arduino"],
+    ),
 ];
 
 /// What a device seems to be, by what is known about it.
@@ -689,7 +951,13 @@ pub fn device_icon(d: &Device) -> char {
     }
     let known = format!("{} {} {} {}", d.user, d.name, d.info, net::vendor(&d.mac)).to_lowercase();
     let words = known.split(|c: char| !c.is_alphanumeric());
-    let says = |sign: &&str| if sign.len() < SHORT { words.clone().any(|w| w == *sign) } else { known.contains(*sign) };
+    let says = |sign: &&str| {
+        if sign.len() < SHORT {
+            words.clone().any(|w| w == *sign)
+        } else {
+            known.contains(*sign)
+        }
+    };
     if let Some((glyph, _)) = SIGNS.iter().find(|(_, signs)| signs.iter().any(says)) {
         return *glyph;
     }
@@ -713,7 +981,12 @@ pub fn tile(p: &Painter, r: Rect, d: &Device) {
     p.rect_filled(r, round, pal::alpha(c, 38));
     icon_at(p, r.center(), device_icon(d), r.height() * 0.5, c);
     if d.is_self || d.is_router {
-        p.rect_stroke(r, round, Stroke::new(1.2, pal::alpha(pal::accent(), 190)), StrokeKind::Inside);
+        p.rect_stroke(
+            r,
+            round,
+            Stroke::new(1.2, pal::alpha(pal::accent(), 190)),
+            StrokeKind::Inside,
+        );
     }
 }
 
@@ -725,9 +998,26 @@ mod tests {
     fn a_device_is_shown_as_what_its_name_says() {
         let s = crate::engine::start_demo();
         let devices = s.state().devices.clone();
-        let icon = |name: &str| device_icon(devices.iter().find(|d| d.name == name || d.user == name).unwrap());
-        assert_eq!((icon("router"), icon("PRINTER"), icon("MacBook")), (ic::ROUTER, ic::PRINTER, ic::LAPTOP));
-        assert_eq!((icon("Front door"), icon("Garage meter"), icon("sensor-attic")), (ic::CAMERA, ic::METER, ic::CHIP));
+        let icon = |name: &str| {
+            device_icon(
+                devices
+                    .iter()
+                    .find(|d| d.name == name || d.user == name)
+                    .unwrap(),
+            )
+        };
+        assert_eq!(
+            (icon("router"), icon("PRINTER"), icon("MacBook")),
+            (ic::ROUTER, ic::PRINTER, ic::LAPTOP)
+        );
+        assert_eq!(
+            (
+                icon("Front door"),
+                icon("Garage meter"),
+                icon("sensor-attic")
+            ),
+            (ic::CAMERA, ic::METER, ic::CHIP)
+        );
         let mut plain = devices[0].clone();
         (plain.is_router, plain.mac, plain.name) = (false, [2, 0, 0, 0, 0, 1], "atvise".into());
         assert_eq!(device_icon(&plain), ic::DEVICE);
@@ -739,8 +1029,14 @@ mod tests {
             for control in [0.0, 44.0, 200.0, 290.0] {
                 let (room, above) = words_width(width, control);
                 let place = places(Pos2::ZERO, width, vec2(room, 52.0), above);
-                let drawn = Rect::from_min_max(pos2(place.control.max.x - control, place.control.min.y), place.control.max);
-                assert!(control == 0.0 || !place.words.intersects(drawn), "{width} {control}");
+                let drawn = Rect::from_min_max(
+                    pos2(place.control.max.x - control, place.control.min.y),
+                    place.control.max,
+                );
+                assert!(
+                    control == 0.0 || !place.words.intersects(drawn),
+                    "{width} {control}"
+                );
                 assert!(place.words.max.y <= place.height && room <= width);
             }
         }
@@ -753,16 +1049,25 @@ mod tests {
         let mut heights = Vec::new();
         for _ in 0..3 {
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(420.0, 400.0));
-            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
-                let hint = "Acrylic blurs what is behind, Mica takes the wallpaper's colours";
-                let start = ui.min_rect().height();
-                row(ui, "Glass", hint, |ui| {
-                    ui.allocate_exact_size(vec2(270.0, 34.0), Sense::hover());
-                });
-                heights.push(ui.min_rect().height() - start);
-            });
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| {
+                    let hint = "Acrylic blurs what is behind, Mica takes the wallpaper's colours";
+                    let start = ui.min_rect().height();
+                    row(ui, "Glass", hint, |ui| {
+                        ui.allocate_exact_size(vec2(270.0, 34.0), Sense::hover());
+                    });
+                    heights.push(ui.min_rect().height() - start);
+                },
+            );
             out.textures_delta.clear(); // nothing is drawn
         }
-        assert!(heights.last().is_some_and(|h| *h > ROW_HEIGHT), "{heights:?}");
+        assert!(
+            heights.last().is_some_and(|h| *h > ROW_HEIGHT),
+            "{heights:?}"
+        );
     }
 }

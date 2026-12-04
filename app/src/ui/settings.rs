@@ -22,21 +22,88 @@ pub enum Page {
 /// one all grigals apps share: General, Appearance, the app's own pages, Shortcuts, Backup and
 /// files, Updates, About.
 const PAGES: [(Page, char, &str, &str, bool); 10] = [
-    (Page::General, ic::SETTINGS, "General", "Starting, and the tray icon", false),
-    (Page::List, ic::BRUSH, "Appearance", "Glass, colours and the list", false),
-    (Page::Scanning, ic::NETWORK, "Scanning", "Which network, and how often", false),
-    (Page::Notifications, ic::BELL, "Notifications", "Sounds and tray messages", true),
-    (Page::Watch, ic::STAR, "Monitored devices", "The devices you care about", true),
-    (Page::Commands, ic::COMMAND, "Commands", "Run something when a device comes or goes", true),
-    (Page::Keys, ic::KEYBOARD, "Shortcuts", "Keys for everything", false),
-    (Page::Files, ic::FOLDER, "Backup and files", "Where settings are kept, and starting over", false),
-    (Page::Updates, ic::SYNC, "Updates", "New versions from GitHub", false),
-    (Page::About, ic::INFO, "About", "Version and licences", false),
+    (
+        Page::General,
+        ic::SETTINGS,
+        "General",
+        "Starting, and the tray icon",
+        false,
+    ),
+    (
+        Page::List,
+        ic::BRUSH,
+        "Appearance",
+        "Glass, colours and the list",
+        false,
+    ),
+    (
+        Page::Scanning,
+        ic::NETWORK,
+        "Scanning",
+        "Which network, and how often",
+        false,
+    ),
+    (
+        Page::Notifications,
+        ic::BELL,
+        "Notifications",
+        "Sounds and tray messages",
+        true,
+    ),
+    (
+        Page::Watch,
+        ic::STAR,
+        "Monitored devices",
+        "The devices you care about",
+        true,
+    ),
+    (
+        Page::Commands,
+        ic::COMMAND,
+        "Commands",
+        "Run something when a device comes or goes",
+        true,
+    ),
+    (
+        Page::Keys,
+        ic::KEYBOARD,
+        "Shortcuts",
+        "Keys for everything",
+        false,
+    ),
+    (
+        Page::Files,
+        ic::FOLDER,
+        "Backup and files",
+        "Where settings are kept, and starting over",
+        false,
+    ),
+    (
+        Page::Updates,
+        ic::SYNC,
+        "Updates",
+        "New versions from GitHub",
+        false,
+    ),
+    (
+        Page::About,
+        ic::INFO,
+        "About",
+        "Version and licences",
+        false,
+    ),
 ];
 
 /// The settings that can be looked for. The keys of the Shortcuts page come from `KEYS`.
 const TITLES: [(Page, &[&str]); 10] = [
-    (Page::General, &["Start with Windows", "Icon in the tray", "Start in the tray"]),
+    (
+        Page::General,
+        &[
+            "Start with Windows",
+            "Icon in the tray",
+            "Start in the tray",
+        ],
+    ),
     (
         Page::List,
         &[
@@ -58,15 +125,48 @@ const TITLES: [(Page, &[&str]); 10] = [
     ),
     (
         Page::Scanning,
-        &["Network adapter", "Addresses", "Scan when NetScan starts", "Keep scanning in the background", "Time between scans"],
+        &[
+            "Network adapter",
+            "Addresses",
+            "Scan when NetScan starts",
+            "Keep scanning in the background",
+            "Time between scans",
+        ],
     ),
-    (Page::Notifications, &["Tray message", "Sound", "Only monitored devices", "Only devices never seen before"]),
-    (Page::Watch, &["Alert me about monitored devices", "IP or MAC address"]),
-    (Page::Commands, &["A new device appears", "A device disconnects"]),
+    (
+        Page::Notifications,
+        &[
+            "Tray message",
+            "Sound",
+            "Only monitored devices",
+            "Only devices never seen before",
+        ],
+    ),
+    (
+        Page::Watch,
+        &["Alert me about monitored devices", "IP or MAC address"],
+    ),
+    (
+        Page::Commands,
+        &["A new device appears", "A device disconnects"],
+    ),
     (Page::Keys, &[]),
-    (Page::Files, &["Settings file", "Data folder", "Reset all settings"]),
-    (Page::Updates, &["Check automatically", "Include test versions", "GitHub address"]),
-    (Page::About, &["Source and releases", "Licence", "Third-party licences"]),
+    (
+        Page::Files,
+        &["Settings file", "Data folder", "Reset all settings"],
+    ),
+    (
+        Page::Updates,
+        &[
+            "Check automatically",
+            "Include test versions",
+            "GitHub address",
+        ],
+    ),
+    (
+        Page::About,
+        &["Source and releases", "Licence", "Third-party licences"],
+    ),
 ];
 
 /// What a key does, and the key; a line without a key starts a group.
@@ -97,9 +197,17 @@ fn look_for(what: &str) -> Vec<(Page, &'static str)> {
     let what = what.to_lowercase();
     let words: Vec<&str> = what.split_whitespace().collect();
     let hit = |text: &str| words.iter().all(|w| text.contains(w));
-    let titles = TITLES.iter().flat_map(|(page, titles)| titles.iter().map(|t| (*page, *t)));
-    let keys = KEYS.iter().filter(|(_, key)| !key.is_empty()).map(|(what, _)| (Page::Keys, *what));
-    titles.chain(keys).filter(|(page, title)| hit(&format!("{title} {}", PAGES[*page as usize].2).to_lowercase())).collect()
+    let titles = TITLES
+        .iter()
+        .flat_map(|(page, titles)| titles.iter().map(|t| (*page, *t)));
+    let keys = KEYS
+        .iter()
+        .filter(|(_, key)| !key.is_empty())
+        .map(|(what, _)| (Page::Keys, *what));
+    titles
+        .chain(keys)
+        .filter(|(page, title)| hit(&format!("{title} {}", PAGES[*page as usize].2).to_lowercase()))
+        .collect()
 }
 
 pub struct Settings {
@@ -127,7 +235,11 @@ impl App {
     pub(super) fn open_settings(&mut self, page: Page) {
         let mut set = Settings {
             page,
-            adapters: if self.s.demo { Vec::new() } else { net::adapters() },
+            adapters: if self.s.demo {
+                Vec::new()
+            } else {
+                net::adapters()
+            },
             from: self.cfg.range_from.clone(),
             to: self.cfg.range_to.clone(),
             range_problem: String::new(),
@@ -173,7 +285,8 @@ impl App {
     }
 
     fn take_commands(&mut self, set: &Settings) -> bool {
-        let new = set.command_new != self.cfg.command_new || set.command_gone != self.cfg.command_gone;
+        let new =
+            set.command_new != self.cfg.command_new || set.command_gone != self.cfg.command_gone;
         self.cfg.command_new = set.command_new.clone();
         self.cfg.command_gone = set.command_gone.clone();
         new
@@ -185,9 +298,15 @@ impl App {
             set.range_problem.clear();
             return false;
         }
-        let try_out = Config { range_from: set.from.clone(), range_to: set.to.clone(), ..self.cfg.clone() };
+        let try_out = Config {
+            range_from: set.from.clone(),
+            range_to: set.to.clone(),
+            ..self.cfg.clone()
+        };
         set.range_problem = crate::engine::plan(&try_out).2;
-        if !set.range_problem.is_empty() || (set.from == self.cfg.range_from && set.to == self.cfg.range_to) {
+        if !set.range_problem.is_empty()
+            || (set.from == self.cfg.range_from && set.to == self.cfg.range_to)
+        {
             return false;
         }
         self.cfg.range_from = set.from.clone();
@@ -195,8 +314,16 @@ impl App {
         true
     }
 
-    pub(super) fn settings_page(&mut self, ui: &mut Ui, side: Rect, main: Rect, cmds: &mut Vec<Cmd>) {
-        let Some(mut set) = self.settings.take() else { return };
+    pub(super) fn settings_page(
+        &mut self,
+        ui: &mut Ui,
+        side: Rect,
+        main: Rect,
+        cmds: &mut Vec<Cmd>,
+    ) {
+        let Some(mut set) = self.settings.take() else {
+            return;
+        };
         let (mut back, mut dirty) = (false, false);
         let was = set.page;
         let ctrl_f = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
@@ -217,7 +344,14 @@ impl App {
             ui.add_space(8.0);
             let finding = !set.find.trim().is_empty();
             for (page, glyph, name, _, beta) in PAGES {
-                if nav(ui, glyph, name, if beta { Tail::Beta } else { Tail::Nothing }, set.page == page && !finding, None) {
+                if nav(
+                    ui,
+                    glyph,
+                    name,
+                    if beta { Tail::Beta } else { Tail::Nothing },
+                    set.page == page && !finding,
+                    None,
+                ) {
                     set.page = page;
                     set.find.clear();
                 }
@@ -229,33 +363,39 @@ impl App {
             self.settings = Some(set);
             return;
         }
-        ui.scope_builder(egui::UiBuilder::new().max_rect(main.shrink2(vec2(24.0, 2.0))), |ui| {
-            ScrollArea::vertical().id_salt(set.page as usize).auto_shrink(false).show(ui, |ui| {
-                ui.set_width(ui.available_width().min(860.0));
-                ui.add_space(18.0);
-                let (_, _, name, about, beta) = PAGES[set.page as usize];
-                if beta {
-                    heading_beta(ui, name, 22.0);
-                } else {
-                    heading(ui, name, 22.0);
-                }
-                muted(ui, about);
-                ui.add_space(8.0);
-                dirty |= match set.page {
-                    Page::General => self.general(ui, &mut set),
-                    Page::List => self.list_look(ui, &mut set, cmds),
-                    Page::Scanning => self.scanning(ui, &mut set),
-                    Page::Notifications => self.notifications(ui, &mut set),
-                    Page::Watch => self.watch_list(ui, &mut set),
-                    Page::Commands => self.commands(ui, &mut set),
-                    Page::Keys => shortcuts(ui),
-                    Page::Files => self.files(ui, &mut set),
-                    Page::Updates => self.updates(ui, &mut set, cmds),
-                    Page::About => self.about_page(ui),
-                };
-                ui.add_space(20.0);
-            });
-        });
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(main.shrink2(vec2(24.0, 2.0))),
+            |ui| {
+                ScrollArea::vertical()
+                    .id_salt(set.page as usize)
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width().min(860.0));
+                        ui.add_space(18.0);
+                        let (_, _, name, about, beta) = PAGES[set.page as usize];
+                        if beta {
+                            heading_beta(ui, name, 22.0);
+                        } else {
+                            heading(ui, name, 22.0);
+                        }
+                        muted(ui, about);
+                        ui.add_space(8.0);
+                        dirty |= match set.page {
+                            Page::General => self.general(ui, &mut set),
+                            Page::List => self.list_look(ui, &mut set, cmds),
+                            Page::Scanning => self.scanning(ui, &mut set),
+                            Page::Notifications => self.notifications(ui, &mut set),
+                            Page::Watch => self.watch_list(ui, &mut set),
+                            Page::Commands => self.commands(ui, &mut set),
+                            Page::Keys => shortcuts(ui),
+                            Page::Files => self.files(ui, &mut set),
+                            Page::Updates => self.updates(ui, &mut set, cmds),
+                            Page::About => self.about_page(ui),
+                        };
+                        ui.add_space(20.0);
+                    });
+            },
+        );
         if was != set.page {
             dirty |= self.take_commands(&set) | self.take_range(&mut set);
         }
@@ -272,16 +412,33 @@ impl App {
         let mut d = false;
         group(ui, |ui| {
             let live = self.s.live;
-            if switch_row(ui, "Start with Windows", "When you sign in", &mut set.starts_with_windows) && live {
+            if switch_row(
+                ui,
+                "Start with Windows",
+                "When you sign in",
+                &mut set.starts_with_windows,
+            ) && live
+            {
                 win::start_with_windows(set.starts_with_windows);
                 set.starts_with_windows = win::starts_with_windows();
             }
         });
         group(ui, |ui| {
-            d |= switch_row(ui, "Icon in the tray", "Minimizing then hides the window there", &mut self.cfg.tray);
+            d |= switch_row(
+                ui,
+                "Icon in the tray",
+                "Minimizing then hides the window there",
+                &mut self.cfg.tray,
+            );
             let tray = self.cfg.tray;
-            let hint = if tray { "Only the tray icon shows; click it to open NetScan" } else { "Needs the icon in the tray" };
-            ui.add_enabled_ui(tray, |ui| d |= switch_row(ui, "Start in the tray", hint, &mut self.cfg.start_in_tray));
+            let hint = if tray {
+                "Only the tray icon shows; click it to open NetScan"
+            } else {
+                "Needs the icon in the tray"
+            };
+            ui.add_enabled_ui(tray, |ui| {
+                d |= switch_row(ui, "Start in the tray", hint, &mut self.cfg.start_in_tray)
+            });
         });
         d
     }
@@ -291,37 +448,59 @@ impl App {
         group(ui, |ui| {
             // Not the full path: it holds the user's name, also in pictures of the page.
             let file = store::settings_file();
-            row(ui, "Settings file", "settings.json in %APPDATA%\\NetScan", |ui| {
-                if let Some(file) = file.filter(|f| f.exists())
-                    && open_button(ui, "Open")
-                {
-                    win::open(&file.to_string_lossy());
-                }
-            });
-            row(ui, "Data folder", "Settings, known devices and crash reports", |ui| {
-                if let Some(dir) = store::dir().filter(|d| d.exists())
-                    && open_button(ui, "Open folder")
-                {
-                    win::open(&dir.to_string_lossy());
-                }
-            });
+            row(
+                ui,
+                "Settings file",
+                "settings.json in %APPDATA%\\NetScan",
+                |ui| {
+                    if let Some(file) = file.filter(|f| f.exists())
+                        && open_button(ui, "Open")
+                    {
+                        win::open(&file.to_string_lossy());
+                    }
+                },
+            );
+            row(
+                ui,
+                "Data folder",
+                "Settings, known devices and crash reports",
+                |ui| {
+                    if let Some(dir) = store::dir().filter(|d| d.exists())
+                        && open_button(ui, "Open folder")
+                    {
+                        win::open(&dir.to_string_lossy());
+                    }
+                },
+            );
         });
-        muted(ui, "Changes saved to the settings file apply at once, so a copy of it is a backup.");
+        muted(
+            ui,
+            "Changes saved to the settings file apply at once, so a copy of it is a backup.",
+        );
         group(ui, |ui| {
-            row(ui, "Reset all settings", "Known and monitored devices stay", |ui| {
-                if !set.resetting {
-                    set.resetting = ui.button("Reset...").clicked();
-                    return;
-                }
-                if ui.button("Cancel").clicked() {
-                    set.resetting = false;
-                }
-                if ui.button("Reset now").clicked() {
-                    self.cfg = store::Config { watch: std::mem::take(&mut self.cfg.watch), window: self.cfg.window, ..Default::default() };
-                    set.resetting = false;
-                    d = true;
-                }
-            });
+            row(
+                ui,
+                "Reset all settings",
+                "Known and monitored devices stay",
+                |ui| {
+                    if !set.resetting {
+                        set.resetting = ui.button("Reset...").clicked();
+                        return;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        set.resetting = false;
+                    }
+                    if ui.button("Reset now").clicked() {
+                        self.cfg = store::Config {
+                            watch: std::mem::take(&mut self.cfg.watch),
+                            window: self.cfg.window,
+                            ..Default::default()
+                        };
+                        set.resetting = false;
+                        d = true;
+                    }
+                },
+            );
         });
         d
     }
@@ -332,27 +511,55 @@ impl App {
         let can_install = update::can_install(&update::Source::of(&self.cfg));
         card(ui, |ui| update_card(ui, can_install, cmds));
         let cfg = &mut self.cfg;
-        group(ui, |ui| d |= switch_row(ui, "Check automatically", "Once a day; nothing is downloaded until you ask", &mut cfg.auto_update));
-        group(ui, |ui| d |= switch_row(ui, "Include test versions", "Newer, but less tried", &mut cfg.test_versions));
         group(ui, |ui| {
-            row(ui, "GitHub address", "Where releases are published, as owner/name", |ui| {
-                let clean = update::clean_repository(&set.repo);
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                let (glyph, c) = if clean.is_some() { (ic::ONLINE, pal::green()) } else { (ic::WARN, pal::dark_amber()) };
-                icon_at(ui.painter(), r.center(), glyph, 14.0, c);
-                let field = TextEdit::singleline(&mut set.repo).desired_width(190.0).hint_text(update::REPO);
-                if ui.add(field).lost_focus() {
-                    if let Some(repo) = clean {
-                        d |= repo != cfg.repository;
-                        cfg.repository = repo;
+            d |= switch_row(
+                ui,
+                "Check automatically",
+                "Once a day; nothing is downloaded until you ask",
+                &mut cfg.auto_update,
+            )
+        });
+        group(ui, |ui| {
+            d |= switch_row(
+                ui,
+                "Include test versions",
+                "Newer, but less tried",
+                &mut cfg.test_versions,
+            )
+        });
+        group(ui, |ui| {
+            row(
+                ui,
+                "GitHub address",
+                "Where releases are published, as owner/name",
+                |ui| {
+                    let clean = update::clean_repository(&set.repo);
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                    let (glyph, c) = if clean.is_some() {
+                        (ic::ONLINE, pal::green())
+                    } else {
+                        (ic::WARN, pal::dark_amber())
+                    };
+                    icon_at(ui.painter(), r.center(), glyph, 14.0, c);
+                    let field = TextEdit::singleline(&mut set.repo)
+                        .desired_width(190.0)
+                        .hint_text(update::REPO);
+                    if ui.add(field).lost_focus() {
+                        if let Some(repo) = clean {
+                            d |= repo != cfg.repository;
+                            cfg.repository = repo;
+                        }
+                        set.repo = cfg.repository.clone();
                     }
-                    set.repo = cfg.repository.clone();
-                }
-            });
+                },
+            );
         });
         if !update::Source::of(cfg).may_install() {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(pal::dark_amber(), "Updates from another address are shown, never installed.");
+                ui.colored_label(
+                    pal::dark_amber(),
+                    "Updates from another address are shown, never installed.",
+                );
                 if ui.link("Use the usual one").clicked() {
                     cfg.repository = update::REPO.to_owned();
                     set.repo = cfg.repository.clone();
@@ -360,7 +567,10 @@ impl App {
                 }
             });
         }
-        muted(ui, "Every download is checked against its published checksum before it is installed.");
+        muted(
+            ui,
+            "Every download is checked against its published checksum before it is installed.",
+        );
         d
     }
 
@@ -368,22 +578,44 @@ impl App {
         ui.spacing_mut().item_spacing.y = 8.0;
         card(ui, about_head);
         group(ui, |ui| {
-            row(ui, "Source and releases", &format!("github.com/{}", update::REPO), |ui| {
-                if open_button(ui, "Open") {
-                    win::open(&format!("https://github.com/{}", update::REPO));
-                }
-            });
+            row(
+                ui,
+                "Source and releases",
+                &format!("github.com/{}", update::REPO),
+                |ui| {
+                    if open_button(ui, "Open") {
+                        win::open(&format!("https://github.com/{}", update::REPO));
+                    }
+                },
+            );
         });
         let (known, here) = {
             let state = self.s.state();
-            (state.devices.len(), state.devices.iter().filter(|d| d.active).count())
+            (
+                state.devices.len(),
+                state.devices.iter().filter(|d| d.active).count(),
+            )
         };
-        group(ui, |ui| row(ui, "Devices", &format!("{known} known, {here} online"), |_| {}));
+        group(ui, |ui| {
+            row(
+                ui,
+                "Devices",
+                &format!("{known} known, {here} online"),
+                |_| {},
+            )
+        });
         group(ui, |ui| {
             row(ui, "Licence", "MIT", |_| {});
             row(ui, "Maker names", "From the public IEEE list", |_| {});
-            let file = std::env::current_exe().ok().map(|e| e.with_file_name("THIRD-PARTY-LICENSES.txt")).filter(|f| f.exists());
-            let hint = if file.is_some() { "" } else { "Come with the installed program" };
+            let file = std::env::current_exe()
+                .ok()
+                .map(|e| e.with_file_name("THIRD-PARTY-LICENSES.txt"))
+                .filter(|f| f.exists());
+            let hint = if file.is_some() {
+                ""
+            } else {
+                "Come with the installed program"
+            };
             row(ui, "Third-party licences", hint, |ui| {
                 if let Some(file) = file
                     && open_button(ui, "Open")
@@ -391,7 +623,8 @@ impl App {
                     win::open(&file.to_string_lossy());
                 }
             });
-            let crashes = crate::crash::folder().filter(|f| !self.s.demo && !crate::crash::reports(f).is_empty());
+            let crashes = crate::crash::folder()
+                .filter(|f| !self.s.demo && !crate::crash::reports(f).is_empty());
             if let Some(folder) = crashes {
                 row(ui, "Crash reports", "They stay on this computer", |ui| {
                     if open_button(ui, "Open folder") {
@@ -407,26 +640,54 @@ impl App {
         let mut d = false;
         group(ui, |ui| {
             let label = |a: &Adapter| format!("{}  -  {}/{}", a.name, net::ip_str(a.ip), a.prefix);
-            row(ui, "Network adapter", "Automatic picks the one with internet access", |ui| {
-                let current = set.adapters.iter().find(|a| a.id == self.cfg.adapter).map_or("Automatic".to_owned(), label);
-                egui::ComboBox::from_id_salt("adapter").width(250.0).selected_text(current).show_ui(ui, |ui| {
-                    d |= ui.selectable_value(&mut self.cfg.adapter, String::new(), "Automatic").changed();
-                    for a in &set.adapters {
-                        d |= ui.selectable_value(&mut self.cfg.adapter, a.id.clone(), label(a)).changed();
-                    }
-                });
-            });
+            row(
+                ui,
+                "Network adapter",
+                "Automatic picks the one with internet access",
+                |ui| {
+                    let current = set
+                        .adapters
+                        .iter()
+                        .find(|a| a.id == self.cfg.adapter)
+                        .map_or("Automatic".to_owned(), label);
+                    egui::ComboBox::from_id_salt("adapter")
+                        .width(250.0)
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            d |= ui
+                                .selectable_value(&mut self.cfg.adapter, String::new(), "Automatic")
+                                .changed();
+                            for a in &set.adapters {
+                                d |= ui
+                                    .selectable_value(&mut self.cfg.adapter, a.id.clone(), label(a))
+                                    .changed();
+                            }
+                        });
+                },
+            );
             row(ui, "Addresses", "", |ui| {
-                d |= segmented(ui, &mut self.cfg.custom_range, &[(false, "Whole network"), (true, "A range")]);
+                d |= segmented(
+                    ui,
+                    &mut self.cfg.custom_range,
+                    &[(false, "Whole network"), (true, "A range")],
+                );
             });
             if d {
                 self.take_range(set);
             }
             if self.cfg.custom_range {
                 row(ui, "Range", "Must lie inside your network", |ui| {
-                    let b = ui.add(TextEdit::singleline(&mut set.to).desired_width(110.0).hint_text("last address"));
+                    let b = ui.add(
+                        TextEdit::singleline(&mut set.to)
+                            .desired_width(110.0)
+                            .hint_text("last address"),
+                    );
                     ui.label("to");
-                    let a = ui.add(TextEdit::singleline(&mut set.from).desired_width(110.0).hint_text("first address"));
+                    let a = ui.add(
+                        TextEdit::singleline(&mut set.from)
+                            .desired_width(110.0)
+                            .hint_text("first address"),
+                    );
                     if a.lost_focus() || b.lost_focus() {
                         d |= self.take_range(set);
                     }
@@ -438,14 +699,37 @@ impl App {
         });
         section(ui, "When");
         group(ui, |ui| {
-            d |= switch_row(ui, "Scan when NetScan starts", "", &mut self.cfg.scan_on_start);
-            d |= switch_row(ui, "Keep scanning in the background", "Needed for notifications and history", &mut self.cfg.background);
+            d |= switch_row(
+                ui,
+                "Scan when NetScan starts",
+                "",
+                &mut self.cfg.scan_on_start,
+            );
+            d |= switch_row(
+                ui,
+                "Keep scanning in the background",
+                "Needed for notifications and history",
+                &mut self.cfg.background,
+            );
             if self.cfg.background {
-                row(ui, "Time between scans", "Drag or type; 5 seconds to a day", |ui| {
-                    let r = ui.add(egui::DragValue::new(&mut self.cfg.interval_secs).range(5..=86_400).suffix(" s"));
-                    d |= r.drag_stopped() || r.lost_focus();
-                    d |= segmented(ui, &mut self.cfg.interval_secs, &[(30, "30 s"), (60, "1 min"), (300, "5 min")]);
-                });
+                row(
+                    ui,
+                    "Time between scans",
+                    "Drag or type; 5 seconds to a day",
+                    |ui| {
+                        let r = ui.add(
+                            egui::DragValue::new(&mut self.cfg.interval_secs)
+                                .range(5..=86_400)
+                                .suffix(" s"),
+                        );
+                        d |= r.drag_stopped() || r.lost_focus();
+                        d |= segmented(
+                            ui,
+                            &mut self.cfg.interval_secs,
+                            &[(30, "30 s"), (60, "1 min"), (300, "5 min")],
+                        );
+                    },
+                );
             }
         });
         d
@@ -465,30 +749,52 @@ impl App {
         });
         section(ui, "Which devices");
         group(ui, |ui| {
-            d |= switch_row(ui, "Only monitored devices", "When one disconnects or comes back", &mut self.cfg.watch_only);
+            d |= switch_row(
+                ui,
+                "Only monitored devices",
+                "When one disconnects or comes back",
+                &mut self.cfg.watch_only,
+            );
             d |= switch_row(
                 ui,
                 "Only devices never seen before",
                 "When one joins; not when a known device comes back",
                 &mut self.cfg.new_only,
             );
-            row(ui, "Monitored devices", &format!("{} address(es)", self.cfg.watch.len()), |ui| {
-                if ui.button("Edit").clicked() {
-                    set.page = Page::Watch;
-                }
-            });
+            row(
+                ui,
+                "Monitored devices",
+                &format!("{} address(es)", self.cfg.watch.len()),
+                |ui| {
+                    if ui.button("Edit").clicked() {
+                        set.page = Page::Watch;
+                    }
+                },
+            );
         });
         ui.add_space(6.0);
-        muted(ui, "With both off, every device is announced. With both on, monitored devices and new ones are.");
+        muted(
+            ui,
+            "With both off, every device is announced. With both on, monitored devices and new ones are.",
+        );
         let c = &self.cfg;
         if !c.background && c.alerts_on() {
-            ui.colored_label(pal::dark_amber(), "Background scanning is off, so changes are only noticed when you scan.");
+            ui.colored_label(
+                pal::dark_amber(),
+                "Background scanning is off, so changes are only noticed when you scan.",
+            );
         }
         if c.new_only && !c.beep_new && !c.balloon_new {
-            ui.colored_label(pal::dark_amber(), "New devices are only announced with a tray message or sound for new devices on.");
+            ui.colored_label(
+                pal::dark_amber(),
+                "New devices are only announced with a tray message or sound for new devices on.",
+            );
         }
         if c.watch_only && !c.new_only && c.watch.is_empty() {
-            ui.colored_label(pal::dark_amber(), "No devices are monitored yet, so nothing will be announced.");
+            ui.colored_label(
+                pal::dark_amber(),
+                "No devices are monitored yet, so nothing will be announced.",
+            );
         }
         d
     }
@@ -496,13 +802,24 @@ impl App {
     fn watch_list(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         let mut d = false;
         let mut remove = None;
-        muted(ui, "1.  Click the star next to a device in the list. Monitored devices have their own filter there.");
-        muted(ui, "2.  Switch alerts on here. NetScan then tells you when one of them disconnects or comes back.");
+        muted(
+            ui,
+            "1.  Click the star next to a device in the list. Monitored devices have their own filter there.",
+        );
+        muted(
+            ui,
+            "2.  Switch alerts on here. NetScan then tells you when one of them disconnects or comes back.",
+        );
         ui.add_space(8.0);
         group(ui, |ui| {
             let covered = self.cfg.watch_only || !self.cfg.new_only;
             let mut on = covered && self.cfg.balloon_new && self.cfg.balloon_gone;
-            if switch_row(ui, "Alert me about monitored devices", "A tray message when one disconnects or comes back", &mut on) {
+            if switch_row(
+                ui,
+                "Alert me about monitored devices",
+                "A tray message when one disconnects or comes back",
+                &mut on,
+            ) {
                 if on {
                     (self.cfg.balloon_new, self.cfg.balloon_gone) = (true, true);
                     self.cfg.watch_only = true;
@@ -522,19 +839,30 @@ impl App {
         });
         section(ui, "Add by address");
         group(ui, |ui| {
-            row(ui, "IP or MAC address", "Also for something that is not in the list yet", |ui| {
-                let entry = store::watch_entry(&set.watch);
-                let add = ui.add_enabled(entry.is_some(), Button::new("Add")).clicked();
-                let r = ui.add(TextEdit::singleline(&mut set.watch).desired_width(170.0).hint_text("192.168.1.20"));
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if let (true, Some(a)) = (add || enter, store::watch_entry(&set.watch)) {
-                    if !self.cfg.watch.contains(&a) {
-                        self.cfg.watch.push(a);
-                        d = true;
+            row(
+                ui,
+                "IP or MAC address",
+                "Also for something that is not in the list yet",
+                |ui| {
+                    let entry = store::watch_entry(&set.watch);
+                    let add = ui
+                        .add_enabled(entry.is_some(), Button::new("Add"))
+                        .clicked();
+                    let r = ui.add(
+                        TextEdit::singleline(&mut set.watch)
+                            .desired_width(170.0)
+                            .hint_text("192.168.1.20"),
+                    );
+                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if let (true, Some(a)) = (add || enter, store::watch_entry(&set.watch)) {
+                        if !self.cfg.watch.contains(&a) {
+                            self.cfg.watch.push(a);
+                            d = true;
+                        }
+                        set.watch.clear();
                     }
-                    set.watch.clear();
-                }
-            });
+                },
+            );
         });
         section(ui, "Monitored");
         let devices = self.s.state().devices.clone();
@@ -544,10 +872,17 @@ impl App {
             }
             for (i, a) in self.cfg.watch.iter().enumerate() {
                 // Several may have had this address: the one that is here counts.
-                let hits = || devices.iter().filter(|d| store::watches(std::slice::from_ref(a), d));
+                let hits = || {
+                    devices
+                        .iter()
+                        .filter(|d| store::watches(std::slice::from_ref(a), d))
+                };
                 let found = hits().find(|d| d.active).or_else(|| hits().next());
                 let (who, state) = match found {
-                    Some(d) => (device::name_of(d), if d.active { "online" } else { "offline" }),
+                    Some(d) => (
+                        device::name_of(d),
+                        if d.active { "online" } else { "offline" },
+                    ),
                     None => (a.clone(), "never seen"),
                 };
                 row(ui, &who, &format!("{a}  \u{00b7}  {state}"), |ui| {
@@ -568,14 +903,29 @@ impl App {
         let mut left = false;
         group(ui, |ui| {
             row(ui, "A new device appears", "", |ui| {
-                left |= ui.add(TextEdit::singleline(&mut set.command_new).desired_width(330.0).hint_text("nothing")).lost_focus();
+                left |= ui
+                    .add(
+                        TextEdit::singleline(&mut set.command_new)
+                            .desired_width(330.0)
+                            .hint_text("nothing"),
+                    )
+                    .lost_focus();
             });
             row(ui, "A device disconnects", "", |ui| {
-                left |= ui.add(TextEdit::singleline(&mut set.command_gone).desired_width(330.0).hint_text("nothing")).lost_focus();
+                left |= ui
+                    .add(
+                        TextEdit::singleline(&mut set.command_gone)
+                            .desired_width(330.0)
+                            .hint_text("nothing"),
+                    )
+                    .lost_focus();
             });
         });
         ui.add_space(6.0);
-        muted(ui, "%ip% and %mac% are replaced with the device's addresses. Commands run for every device, monitored or not.");
+        muted(
+            ui,
+            "%ip% and %mac% are replaced with the device's addresses. Commands run for every device, monitored or not.",
+        );
         left && self.take_commands(set)
     }
 
@@ -586,29 +936,61 @@ impl App {
         d |= self.glass(ui);
         section(ui, "List");
         group(ui, |ui| {
-            row(ui, "Text size", "Of the list. Ctrl and the mouse wheel change it too", |ui| {
-                let names = ["Smaller text (Ctrl+Minus)", "Larger text (Ctrl+Plus)"];
-                d |= stepper(ui, &mut self.cfg.text_size, store::TEXT_SIZES, 0.5, names);
-            });
-            d |= switch_row(ui, "Compact list", "Low rows, so more devices fit on the screen (Ctrl+L)", &mut self.cfg.compact);
-            d |= switch_row(ui, "Striped rows", "Every other row is shaded, so a line is easier to follow", &mut self.cfg.shade_rows);
+            row(
+                ui,
+                "Text size",
+                "Of the list. Ctrl and the mouse wheel change it too",
+                |ui| {
+                    let names = ["Smaller text (Ctrl+Minus)", "Larger text (Ctrl+Plus)"];
+                    d |= stepper(ui, &mut self.cfg.text_size, store::TEXT_SIZES, 0.5, names);
+                },
+            );
+            d |= switch_row(
+                ui,
+                "Compact list",
+                "Low rows, so more devices fit on the screen (Ctrl+L)",
+                &mut self.cfg.compact,
+            );
+            d |= switch_row(
+                ui,
+                "Striped rows",
+                "Every other row is shaded, so a line is easier to follow",
+                &mut self.cfg.shade_rows,
+            );
             d |= switch_row(ui, "Grid lines", "", &mut self.cfg.grid_lines);
-            d |= switch_row(ui, "Only active devices", "Hides everything that is red", &mut self.cfg.only_active);
-            d |= switch_row(ui, "Icons only in the side list", "More room for your devices (Ctrl+B)", &mut self.cfg.side_small);
+            d |= switch_row(
+                ui,
+                "Only active devices",
+                "Hides everything that is red",
+                &mut self.cfg.only_active,
+            );
+            d |= switch_row(
+                ui,
+                "Icons only in the side list",
+                "More room for your devices (Ctrl+B)",
+                &mut self.cfg.side_small,
+            );
             d |= switch_row(ui, "Status bar", "Below the list", &mut self.cfg.status_bar);
         });
         section(ui, "Mini monitor");
         group(ui, |ui| {
             let mut on = self.cfg.mini;
-            if switch_row(ui, "Show the mini monitor", "A small window with the live ping of monitored devices (Ctrl+M)", &mut on) {
+            if switch_row(
+                ui,
+                "Show the mini monitor",
+                "A small window with the live ping of monitored devices (Ctrl+M)",
+                &mut on,
+            ) {
                 cmds.push(Cmd::Mini);
             }
         });
         section(ui, "Columns");
         group(ui, |ui| {
             let shown = self.cfg.columns.iter().filter(|c| c.shown).count();
-            let hint =
-                format!("{shown} of {} shown. Drag to change the order, here or by their headings in the list", self.cfg.columns.len());
+            let hint = format!(
+                "{shown} of {} shown. Drag to change the order, here or by their headings in the list",
+                self.cfg.columns.len()
+            );
             row(ui, "Columns and their order", &hint, |ui| {
                 if ui.button("Default").clicked() {
                     self.cfg.columns = store::default_columns();
@@ -624,33 +1006,51 @@ impl App {
         let mut d = false;
         group(ui, |ui| {
             row(ui, "Theme", "", |ui| {
-                let themes = [(Theme::System, "Same as Windows"), (Theme::Light, "Light"), (Theme::Dark, "Dark")];
+                let themes = [
+                    (Theme::System, "Same as Windows"),
+                    (Theme::Light, "Light"),
+                    (Theme::Dark, "Dark"),
+                ];
                 d |= segmented(ui, &mut self.cfg.theme, &themes);
             });
             row(ui, "Accent colour", "Of what is chosen", |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let c = pal::hex(&self.cfg.accent);
                 let mut rgb = [c.r(), c.g(), c.b()];
-                if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Any other colour").changed() {
+                if ui
+                    .color_edit_button_srgb(&mut rgb)
+                    .on_hover_text("Any other colour")
+                    .changed()
+                {
                     self.cfg.accent = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
                     self.repaint_look = true;
                     set.colouring = true;
                 }
                 for (colour, name) in pal::ACCENTS.iter().rev() {
-                    if swatch(ui, colour, name, self.cfg.accent.eq_ignore_ascii_case(colour)) {
+                    if swatch(
+                        ui,
+                        colour,
+                        name,
+                        self.cfg.accent.eq_ignore_ascii_case(colour),
+                    ) {
                         self.cfg.accent = (*colour).to_owned();
                         d = true;
                     }
                 }
             });
-            row(ui, "Size", "Of everything in the window, in percent", |ui| {
-                let mut percent = f32::from(self.cfg.size);
-                let range = f32::from(*store::SIZES.start())..=f32::from(*store::SIZES.end());
-                if stepper(ui, &mut percent, range, 10.0, ["Smaller", "Larger"]) {
-                    self.cfg.size = percent as u16;
-                    d = true;
-                }
-            });
+            row(
+                ui,
+                "Size",
+                "Of everything in the window, in percent",
+                |ui| {
+                    let mut percent = f32::from(self.cfg.size);
+                    let range = f32::from(*store::SIZES.start())..=f32::from(*store::SIZES.end());
+                    if stepper(ui, &mut percent, range, 10.0, ["Smaller", "Larger"]) {
+                        self.cfg.size = percent as u16;
+                        d = true;
+                    }
+                },
+            );
         });
         if set.colouring && !ui.input(|i| i.pointer.any_down()) {
             set.colouring = false;
@@ -668,16 +1068,26 @@ impl App {
                 "Acrylic blurs what is behind, Mica takes the wallpaper's colours"
             };
             row(ui, "Glass", hint, |ui| {
-                let kinds = [(Glass::Acrylic, "Acrylic"), (Glass::Mica, "Mica"), (Glass::Deep, "Deep Mica"), (Glass::Off, "Off")];
+                let kinds = [
+                    (Glass::Acrylic, "Acrylic"),
+                    (Glass::Mica, "Mica"),
+                    (Glass::Deep, "Deep Mica"),
+                    (Glass::Off, "Off"),
+                ];
                 d |= segmented(ui, &mut self.cfg.glass, &kinds);
             });
             if self.cfg.glass != Glass::Off {
-                row(ui, "See-through", "0 is the clearest glass, 100 nearly solid", |ui| {
-                    slider_look(ui);
-                    let r = ui.add(egui::Slider::new(&mut self.cfg.tint, 0..=100).suffix(" %"));
-                    self.repaint_look |= r.changed();
-                    d |= r.drag_stopped() || r.lost_focus();
-                });
+                row(
+                    ui,
+                    "See-through",
+                    "0 is the clearest glass, 100 nearly solid",
+                    |ui| {
+                        slider_look(ui);
+                        let r = ui.add(egui::Slider::new(&mut self.cfg.tint, 0..=100).suffix(" %"));
+                        self.repaint_look |= r.changed();
+                        d |= r.drag_stopped() || r.lost_focus();
+                    },
+                );
             }
         });
         d
@@ -688,7 +1098,10 @@ impl App {
 fn shortcuts(ui: &mut Ui) -> bool {
     let mut rest = &KEYS[..];
     while let Some(((name, _), after)) = rest.split_first() {
-        let end = after.iter().position(|(_, key)| key.is_empty()).unwrap_or(after.len());
+        let end = after
+            .iter()
+            .position(|(_, key)| key.is_empty())
+            .unwrap_or(after.len());
         section(ui, name);
         group(ui, |ui| {
             for (what, key) in &after[..end] {
@@ -712,7 +1125,13 @@ fn about_head(ui: &mut Ui) {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.add_space(4.0);
             heading(ui, "NetScan", 20.0);
-            muted(ui, &format!("Version {}  \u{00b7}  a network scanner for Windows", env!("CARGO_PKG_VERSION")));
+            muted(
+                ui,
+                &format!(
+                    "Version {}  \u{00b7}  a network scanner for Windows",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            );
         });
     });
     ui.add_space(6.0);
@@ -725,14 +1144,41 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
     let (glyph, colour, title, more) = match &status {
         Status::Idle => (ic::SYNC, pal::accent(), "Not checked yet".to_owned(), here),
         Status::Checking => (ic::SYNC, pal::accent(), "Checking...".to_owned(), here),
-        Status::UpToDate => (ic::ONLINE, pal::green(), "You have the newest version".to_owned(), here),
-        Status::Available(v) => (ic::DOWNLOAD, pal::accent(), format!("{v} is available"), format!("You have {here}")),
-        Status::Downloading(v) => (ic::DOWNLOAD, pal::accent(), format!("Downloading {v}..."), format!("You have {here}")),
-        Status::Ready(v, _) => (ic::ONLINE, pal::green(), format!("{v} is ready"), "Installed when you close NetScan".to_owned()),
-        Status::Failed(e) => (ic::WARN, pal::dark_amber(), "That didn't work".to_owned(), e.clone()),
+        Status::UpToDate => (
+            ic::ONLINE,
+            pal::green(),
+            "You have the newest version".to_owned(),
+            here,
+        ),
+        Status::Available(v) => (
+            ic::DOWNLOAD,
+            pal::accent(),
+            format!("{v} is available"),
+            format!("You have {here}"),
+        ),
+        Status::Downloading(v) => (
+            ic::DOWNLOAD,
+            pal::accent(),
+            format!("Downloading {v}..."),
+            format!("You have {here}"),
+        ),
+        Status::Ready(v, _) => (
+            ic::ONLINE,
+            pal::green(),
+            format!("{v} is ready"),
+            "Installed when you close NetScan".to_owned(),
+        ),
+        Status::Failed(e) => (
+            ic::WARN,
+            pal::dark_amber(),
+            "That didn't work".to_owned(),
+            e.clone(),
+        ),
     };
     let action = match &status {
-        Status::Available(_) if can_install => Some((ic::DOWNLOAD, "Download", Cmd::DownloadUpdate)),
+        Status::Available(_) if can_install => {
+            Some((ic::DOWNLOAD, "Download", Cmd::DownloadUpdate))
+        }
         Status::Available(_) => Some((ic::OPEN, "Open the download page", Cmd::DownloadUpdate)),
         Status::Ready(..) => Some((ic::SYNC, "Restart to update", Cmd::InstallUpdate)),
         Status::Checking | Status::Downloading(_) => None,
@@ -740,32 +1186,57 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
     };
     const MEDAL: f32 = 42.0;
     let height = MEDAL + 8.0;
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), height), egui::Layout::left_to_right(Align::Center), |ui| {
-        ui.set_min_height(height);
-        medal(ui, glyph, colour, MEDAL);
-        let words = pos2(ui.cursor().min.x + 4.0, ui.max_rect().center().y);
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            match action {
-                Some((glyph, text, cmd)) => {
-                    if primary(ui, glyph, text, None).clicked() {
-                        cmds.push(cmd);
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), height),
+        egui::Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_min_height(height);
+            medal(ui, glyph, colour, MEDAL);
+            let words = pos2(ui.cursor().min.x + 4.0, ui.max_rect().center().y);
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                match action {
+                    Some((glyph, text, cmd)) => {
+                        if primary(ui, glyph, text, None).clicked() {
+                            cmds.push(cmd);
+                        }
+                    }
+                    None => {
+                        ui.spinner();
                     }
                 }
-                None => {
-                    ui.spinner();
-                }
-            }
-            let room = ui.min_rect().min.x - words.x - 12.0;
-            one_line(ui.painter(), words - vec2(0.0, 9.0), &title, semibold(14.0), pal::text(), room);
-            one_line(ui.painter(), words + vec2(0.0, 10.0), &more, FontId::proportional(12.0), pal::faint(), room);
-        });
-    });
+                let room = ui.min_rect().min.x - words.x - 12.0;
+                one_line(
+                    ui.painter(),
+                    words - vec2(0.0, 9.0),
+                    &title,
+                    semibold(14.0),
+                    pal::text(),
+                    room,
+                );
+                one_line(
+                    ui.painter(),
+                    words + vec2(0.0, 10.0),
+                    &more,
+                    FontId::proportional(12.0),
+                    pal::faint(),
+                    room,
+                );
+            });
+        },
+    );
 }
 
 /// The box that looks for a setting; only its icon where the side list is small.
 fn find_box(ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) {
     if ui.available_width() < ICONS_ONLY {
-        if nav(ui, ic::SEARCH, "Find a setting (Ctrl+F)", Tail::Nothing, false, None) {
+        if nav(
+            ui,
+            ic::SEARCH,
+            "Find a setting (Ctrl+F)",
+            Tail::Nothing,
+            false,
+            None,
+        ) {
             cmds.push(Cmd::Side);
             set.find_focus = true;
         }
@@ -775,7 +1246,8 @@ fn find_box(ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) {
     if std::mem::take(&mut set.find_focus) {
         ui.memory_mut(|m| m.request_focus(id));
     }
-    let entered = search_field(ui, &mut set.find, "Find a setting", id).lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    let entered = search_field(ui, &mut set.find, "Find a setting", id).lost_focus()
+        && ui.input(|i| i.key_pressed(Key::Enter));
     if entered
         && !set.find.trim().is_empty()
         && let Some(first) = look_for(&set.find).first()
@@ -793,27 +1265,40 @@ fn go_to(ui: &Ui, set: &mut Settings, (page, title): (Page, &str)) {
 /// The settings that were found, in place of a page.
 fn findings(ui: &mut Ui, main: Rect, set: &mut Settings) {
     let list = look_for(&set.find);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(main.shrink2(vec2(24.0, 2.0))), |ui| {
-        ScrollArea::vertical().id_salt("findings").auto_shrink(false).show(ui, |ui| {
-            ui.set_width(ui.available_width().min(860.0));
-            ui.add_space(18.0);
-            heading(ui, "Settings", 22.0);
-            muted(ui, if list.is_empty() { "Nothing found" } else { "Enter opens the first one" });
-            ui.add_space(8.0);
-            if list.is_empty() {
-                return;
-            }
-            group(ui, |ui| {
-                for found in list {
-                    row(ui, found.1, PAGES[found.0 as usize].2, |ui| {
-                        if ui.button("Show").clicked() {
-                            go_to(ui, set, found);
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(main.shrink2(vec2(24.0, 2.0))),
+        |ui| {
+            ScrollArea::vertical()
+                .id_salt("findings")
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width().min(860.0));
+                    ui.add_space(18.0);
+                    heading(ui, "Settings", 22.0);
+                    muted(
+                        ui,
+                        if list.is_empty() {
+                            "Nothing found"
+                        } else {
+                            "Enter opens the first one"
+                        },
+                    );
+                    ui.add_space(8.0);
+                    if list.is_empty() {
+                        return;
+                    }
+                    group(ui, |ui| {
+                        for found in list {
+                            row(ui, found.1, PAGES[found.0 as usize].2, |ui| {
+                                if ui.button("Show").clicked() {
+                                    go_to(ui, set, found);
+                                }
+                            });
                         }
                     });
-                }
-            });
-        });
-    });
+                });
+        },
+    );
 }
 
 /// Every column with a switch, in their order; dragged by the grip to move.
@@ -831,29 +1316,64 @@ fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
         if held {
             moving = Some((k, resp.drag_stopped()));
         }
-        let resp = resp.on_hover_cursor(if held { CursorIcon::Grabbing } else { CursorIcon::Grab });
+        let resp = resp.on_hover_cursor(if held {
+            CursorIcon::Grabbing
+        } else {
+            CursorIcon::Grab
+        });
         if resp.hovered() || held {
-            ui.painter().rect_filled(r.shrink2(vec2(0.0, 2.0)), 6.0, pal::hover());
+            ui.painter()
+                .rect_filled(r.shrink2(vec2(0.0, 2.0)), 6.0, pal::hover());
         }
         let p = ui.painter();
-        icon_at(p, pos2(r.min.x + 12.0, r.center().y), ic::GRIP, 13.0, pal::faint());
-        let colour = if cols[k].shown { pal::text() } else { pal::muted() };
-        p.text(pos2(r.min.x + 32.0, r.center().y), Align2::LEFT_CENTER, title, FontId::proportional(14.0), colour);
+        icon_at(
+            p,
+            pos2(r.min.x + 12.0, r.center().y),
+            ic::GRIP,
+            13.0,
+            pal::faint(),
+        );
+        let colour = if cols[k].shown {
+            pal::text()
+        } else {
+            pal::muted()
+        };
+        p.text(
+            pos2(r.min.x + 32.0, r.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(14.0),
+            colour,
+        );
         let place = Rect::from_min_max(pos2(r.max.x - 60.0, r.min.y), r.max);
-        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(egui::Layout::right_to_left(Align::Center)));
+        let mut right = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(place)
+                .layout(egui::Layout::right_to_left(Align::Center)),
+        );
         let mut on = cols[k].shown;
         if switch(&mut right, &mut on, title) {
             dirty |= store::show_column(cols, k, on);
         }
         rows.push(r);
     }
-    let Some((from, dropped)) = moving else { return dirty };
-    let Some(at) = ui.ctx().pointer_interact_pos() else { return dirty };
+    let Some((from, dropped)) = moving else {
+        return dirty;
+    };
+    let Some(at) = ui.ctx().pointer_interact_pos() else {
+        return dirty;
+    };
     let before = rows.iter().position(|r| at.y < r.center().y);
     let y = before.map_or_else(|| rows.last().map_or(0.0, |r| r.max.y), |b| rows[b].min.y);
-    let x = rows.first().map_or(ui.max_rect().x_range(), |r| r.x_range());
+    let x = rows
+        .first()
+        .map_or(ui.max_rect().x_range(), |r| r.x_range());
     ui.painter().hline(x, y, Stroke::new(2.0, pal::accent()));
-    if dropped && before != Some(from) && before != Some(from + 1) && !(before.is_none() && from + 1 == cols.len()) {
+    if dropped
+        && before != Some(from)
+        && before != Some(from + 1)
+        && !(before.is_none() && from + 1 == cols.len())
+    {
         store::move_column(cols, from, before);
         dirty = true;
     }
@@ -867,7 +1387,9 @@ mod tests {
     #[test]
     fn a_setting_is_found_by_its_name_or_its_page() {
         // The setting comes before its key.
-        assert!(look_for("COMPACT") == [(Page::List, "Compact list"), (Page::Keys, "Compact list")]);
+        assert!(
+            look_for("COMPACT") == [(Page::List, "Compact list"), (Page::Keys, "Compact list")]
+        );
         assert!(look_for("bar status") == [(Page::List, "Status bar")]);
         assert!(look_for("updates").iter().all(|f| f.0 == Page::Updates));
         assert!(look_for("no such setting").is_empty());
@@ -877,17 +1399,32 @@ mod tests {
     #[test]
     fn keys_are_found_on_the_shortcuts_page() {
         assert!(look_for("fit columns") == [(Page::Keys, "Fit columns")]);
-        assert!(look_for("shortcuts").len() == KEYS.iter().filter(|(_, key)| !key.is_empty()).count());
-        assert!(KEYS[0].1.is_empty(), "the keys start with the name of a group");
+        assert!(
+            look_for("shortcuts").len() == KEYS.iter().filter(|(_, key)| !key.is_empty()).count()
+        );
+        assert!(
+            KEYS[0].1.is_empty(),
+            "the keys start with the name of a group"
+        );
     }
 
     #[test]
     fn pages_come_in_the_shared_order() {
         let names: Vec<&str> = PAGES.iter().map(|p| p.2).collect();
         let at = |name| names.iter().position(|n| *n == name).unwrap_or(usize::MAX);
-        let shared = ["General", "Appearance", "Shortcuts", "Backup and files", "Updates", "About"];
+        let shared = [
+            "General",
+            "Appearance",
+            "Shortcuts",
+            "Backup and files",
+            "Updates",
+            "About",
+        ];
         assert!(shared.windows(2).all(|w| at(w[0]) < at(w[1])), "{names:?}");
-        assert_eq!((at("General"), at("Appearance"), at("About")), (0, 1, names.len() - 1));
+        assert_eq!(
+            (at("General"), at("Appearance"), at("About")),
+            (0, 1, names.len() - 1)
+        );
     }
 
     #[test]
@@ -895,11 +1432,23 @@ mod tests {
         let bare = |t: &str| t.split_whitespace().collect::<String>();
         let code = bare(include_str!("settings.rs"));
         for (i, (page, titles)) in TITLES.iter().enumerate() {
-            assert!(*page as usize == i && PAGES[i].0 == *page && (!titles.is_empty() || *page == Page::Keys));
+            assert!(
+                *page as usize == i
+                    && PAGES[i].0 == *page
+                    && (!titles.is_empty() || *page == Page::Keys)
+            );
             for title in *titles {
-                assert!(code.contains(&bare(&format!("(ui, \"{title}\","))), "{title}");
+                assert!(
+                    code.contains(&bare(&format!("(ui, \"{title}\","))),
+                    "{title}"
+                );
             }
         }
-        assert!(TITLES.iter().any(|(_, t)| t.contains(&super::super::COLUMNS_TITLE)), "the column menu leads to a setting");
+        assert!(
+            TITLES
+                .iter()
+                .any(|(_, t)| t.contains(&super::super::COLUMNS_TITLE)),
+            "the column menu leads to a setting"
+        );
     }
 }

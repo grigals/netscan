@@ -1,0 +1,2 @@
+IEEE MA-L registry (maker names)  https://standards.ieee.org/products-programs/regauth/
+The device maker names in NetScan come from the public IEEE Registration Authority MA-L listing.

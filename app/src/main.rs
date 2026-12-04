@@ -20,11 +20,22 @@ fn main() -> eframe::Result {
     win::safe_libraries();
     crash::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let value = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
 
     // Scan and save without a window, e.g. netscan /scomma devices.csv
-    for (flag, kind) in [("/stext", "txt"), ("/scomma", "csv"), ("/stab", "tsv"), ("/shtml", "html"), ("/sxml", "xml"), ("/sjson", "json")]
-    {
+    for (flag, kind) in [
+        ("/stext", "txt"),
+        ("/scomma", "csv"),
+        ("/stab", "tsv"),
+        ("/shtml", "html"),
+        ("/sxml", "xml"),
+        ("/sjson", "json"),
+    ] {
         if let Some(file) = value(flag) {
             return save_and_quit(&file, kind);
         }
@@ -40,7 +51,10 @@ fn main() -> eframe::Result {
     let typed = value("--type");
     #[cfg(feature = "installer")]
     {
-        let name = std::env::current_exe().ok().and_then(|e| Some(e.file_stem()?.to_string_lossy().into_owned())).unwrap_or_default();
+        let name = std::env::current_exe()
+            .ok()
+            .and_then(|e| Some(e.file_stem()?.to_string_lossy().into_owned()))
+            .unwrap_or_default();
         let wish = if shot.is_some() {
             open.as_deref().and_then(|o| match o {
                 "setup" => Some(install::Wish::Install),
@@ -58,11 +72,23 @@ fn main() -> eframe::Result {
             None => {}
         }
     }
-    // Made-up devices, only for pictures.
-    let demo = shot.is_some() && args.iter().any(|a| a == "--demo");
-    let theme = if args.iter().any(|a| a == "--dark") { store::Theme::Dark } else { store::Theme::Light };
+    // Made-up devices, for pictures and for the CPU and memory probe: no network scan, nothing saved.
+    let demo = args.iter().any(|a| a == "--demo");
+    let theme = if args.iter().any(|a| a == "--dark") {
+        store::Theme::Dark
+    } else {
+        store::Theme::Light
+    };
     let compact = args.iter().any(|a| a == "--compact");
-    let config = if demo { store::Config { theme, compact, ..Default::default() } } else { store::load_config() };
+    let config = if demo {
+        store::Config {
+            theme,
+            compact,
+            ..Default::default()
+        }
+    } else {
+        store::load_config()
+    };
     let mut viewport = ViewportBuilder::default()
         .with_title("NetScan")
         .with_decorations(false)
@@ -76,11 +102,23 @@ fn main() -> eframe::Result {
             viewport = viewport.with_window_level(WindowLevel::AlwaysOnBottom);
         }
     }
-    let options = eframe::NativeOptions { viewport, persist_window: false, ..Default::default() };
+    let options = eframe::NativeOptions {
+        viewport,
+        persist_window: false,
+        ..Default::default()
+    };
     // The scan starts before the window does: the list is filling by the time it opens.
-    let shared = if demo { engine::start_demo_with(config) } else { engine::start(config, shot.is_none(), true) };
+    let shared = if demo {
+        engine::start_demo_with(config)
+    } else {
+        engine::start(config, shot.is_none(), true)
+    };
     let keep = shared.clone();
-    let result = eframe::run_native("NetScan", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, shared, shot, open, typed)))));
+    let result = eframe::run_native(
+        "NetScan",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, shared, shot, open, typed)))),
+    );
     win::tray_remove();
     keep.save();
     update::apply_on_exit();
@@ -98,10 +136,21 @@ fn setup_window(remove: bool, shot: Option<PathBuf>) -> eframe::Result {
         .with_inner_size(ui::setup::SIZE)
         .with_icon(win::icon_data());
     if shot.is_some() {
-        viewport = viewport.with_active(false).with_window_level(WindowLevel::AlwaysOnBottom);
+        viewport = viewport
+            .with_active(false)
+            .with_window_level(WindowLevel::AlwaysOnBottom);
     }
-    let options = eframe::NativeOptions { viewport, persist_window: false, centered: true, ..Default::default() };
-    eframe::run_native("NetScan Setup", options, Box::new(move |cc| Ok(Box::new(ui::setup::Setup::new(cc, remove, shot)))))
+    let options = eframe::NativeOptions {
+        viewport,
+        persist_window: false,
+        centered: true,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "NetScan Setup",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::setup::Setup::new(cc, remove, shot)))),
+    )
 }
 
 fn save_and_quit(file: &str, kind: &str) -> eframe::Result {

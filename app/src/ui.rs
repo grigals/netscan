@@ -6,9 +6,9 @@ use crate::store::{self, Col, Config, Device, Sample};
 use crate::update::{self, Status};
 use crate::{export, win};
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, CursorIcon, Event, FontData, FontDefinitions, FontFamily, FontId, Key, KeyboardShortcut,
-    Modifiers, Painter, Pos2, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, ViewportCommand, pos2,
-    vec2,
+    self, Align, Align2, Button, Color32, CursorIcon, Event, FontData, FontDefinitions, FontFamily,
+    FontId, Key, KeyboardShortcut, Modifiers, Painter, Pos2, Rect, Response, RichText, ScrollArea,
+    Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, ViewportCommand, pos2, vec2,
 };
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -131,8 +131,14 @@ fn compare(a: &Device, b: &Device, col: Col) -> Ordering {
         Col::Last => a.last.cmp(&b.last),
         Col::Count => a.count.cmp(&b.count),
         Col::Active => b.active.cmp(&a.active),
-        Col::Ping => a.last_ping().unwrap_or(u32::MAX).cmp(&b.last_ping().unwrap_or(u32::MAX)),
-        Col::Reliability | Col::History => a.reliability().unwrap_or(usize::MAX).cmp(&b.reliability().unwrap_or(usize::MAX)),
+        Col::Ping => a
+            .last_ping()
+            .unwrap_or(u32::MAX)
+            .cmp(&b.last_ping().unwrap_or(u32::MAX)),
+        Col::Reliability | Col::History => a
+            .reliability()
+            .unwrap_or(usize::MAX)
+            .cmp(&b.reliability().unwrap_or(usize::MAX)),
         _ => {
             // Empty cells go last.
             let (x, y) = (text(a), text(b));
@@ -144,7 +150,12 @@ fn compare(a: &Device, b: &Device, col: Col) -> Ordering {
 /// The devices the list shows, in order.
 pub fn visible(st: &State, cfg: &Config) -> Vec<Device> {
     let (lo, hi) = st.range;
-    let mut v: Vec<Device> = st.devices.iter().filter(|d| (lo..=hi).contains(&d.ip) && (d.active || !cfg.only_active)).cloned().collect();
+    let mut v: Vec<Device> = st
+        .devices
+        .iter()
+        .filter(|d| (lo..=hi).contains(&d.ip) && (d.active || !cfg.only_active))
+        .cloned()
+        .collect();
     v.sort_by(|a, b| {
         let o = compare(a, b, cfg.sort).then(a.ip.cmp(&b.ip));
         if cfg.sort_desc { o.reverse() } else { o }
@@ -154,24 +165,49 @@ pub fn visible(st: &State, cfg: &Config) -> Vec<Device> {
 
 fn look(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    let dir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("Fonts");
+    let dir = std::env::var_os("WINDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "C:\\Windows".into())
+        .join("Fonts");
     if let Ok(bytes) = std::fs::read(dir.join("segoeui.ttf")) {
-        fonts.font_data.insert("segoe".into(), Arc::new(FontData::from_owned(bytes)));
-        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
+        fonts
+            .font_data
+            .insert("segoe".into(), Arc::new(FontData::from_owned(bytes)));
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, "segoe".into());
     }
-    let mut bold = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let mut bold = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
     if let Ok(bytes) = std::fs::read(dir.join("seguisb.ttf")) {
-        fonts.font_data.insert("segoe-semibold".into(), Arc::new(FontData::from_owned(bytes)));
+        fonts.font_data.insert(
+            "segoe-semibold".into(),
+            Arc::new(FontData::from_owned(bytes)),
+        );
         bold.insert(0, "segoe-semibold".into());
     }
     let mut icons = bold.clone();
-    fonts.families.insert(FontFamily::Name("semibold".into()), bold);
+    fonts
+        .families
+        .insert(FontFamily::Name("semibold".into()), bold);
     // Windows 11 has the first, Windows 10 only the second; both use the same numbers.
-    if let Some(bytes) = ["SegoeIcons.ttf", "segmdl2.ttf"].iter().find_map(|f| std::fs::read(dir.join(f)).ok()) {
-        fonts.font_data.insert("icons".into(), Arc::new(FontData::from_owned(bytes)));
+    if let Some(bytes) = ["SegoeIcons.ttf", "segmdl2.ttf"]
+        .iter()
+        .find_map(|f| std::fs::read(dir.join(f)).ok())
+    {
+        fonts
+            .font_data
+            .insert("icons".into(), Arc::new(FontData::from_owned(bytes)));
         icons.insert(0, "icons".into());
     }
-    fonts.families.insert(FontFamily::Name("icons".into()), icons);
+    fonts
+        .families
+        .insert(FontFamily::Name("icons".into()), icons);
     ctx.set_fonts(fonts);
     // These keys change the text of the list instead.
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -203,7 +239,11 @@ fn use_look(ctx: &egui::Context, cfg: &Config, picture: bool) {
     let glass = !picture && win::glass(cfg.glass, dark);
     pal::set(cfg, dark, glass);
     ctx.set_zoom_factor(f32::from(cfg.size) / 100.0);
-    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+    ctx.set_theme(if dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    });
     paint(ctx);
 }
 
@@ -225,14 +265,23 @@ fn watch_settings(ctx: egui::Context, tell: mpsc::Sender<Config>) {
 /// Colours of egui's own parts, for the light or the dark look.
 fn paint(ctx: &egui::Context) {
     ctx.all_styles_mut(|st| {
-        st.visuals = if pal::is_dark() { egui::Visuals::dark() } else { egui::Visuals::light() };
+        st.visuals = if pal::is_dark() {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
         let v = &mut st.visuals;
         v.panel_fill = Color32::TRANSPARENT;
         v.window_fill = pal::solid();
         v.window_stroke = Stroke::new(1.0, pal::line());
         v.window_corner_radius = 14.0.into();
         v.menu_corner_radius = 10.0.into();
-        let shadow = |down, blur| egui::Shadow { offset: [0, down], blur, spread: 0, color: Color32::from_black_alpha(90) };
+        let shadow = |down, blur| egui::Shadow {
+            offset: [0, down],
+            blur,
+            spread: 0,
+            color: Color32::from_black_alpha(90),
+        };
         v.window_shadow = shadow(10, 32);
         v.popup_shadow = shadow(6, 22);
         v.extreme_bg_color = pal::field();
@@ -282,7 +331,8 @@ impl App {
             win::tray_show(cfg.tray);
             if cfg.tray && cfg.start_in_tray {
                 // A minimized window goes to the tray (see `logic`), and the tray icon brings it back.
-                cc.egui_ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                cc.egui_ctx
+                    .send_viewport_cmd(ViewportCommand::Minimized(true));
             }
             watch_settings(cc.egui_ctx.clone(), tell);
             let shared = s.clone();
@@ -321,7 +371,13 @@ impl App {
             repaint_look: false,
             system: cc.egui_ctx.system_theme(),
             edited,
-            shot: shot.map(|file| Shot { file, frames: 0, since: Instant::now(), taken: false, open }),
+            shot: shot.map(|file| Shot {
+                file,
+                frames: 0,
+                since: Instant::now(),
+                taken: false,
+                open,
+            }),
         };
         // `--open` shows one dialog in the picture of a check.
         match app.shot.as_ref().and_then(|s| s.open.as_deref()) {
@@ -372,12 +428,23 @@ impl App {
         }
         self.built = Some(g);
         let mut list = visible(&self.s.state(), &self.cfg);
-        self.counts = Show::EVERY.map(|(show, _)| list.iter().filter(|d| show.takes(d, &self.cfg.watch)).count());
+        self.counts = Show::EVERY.map(|(show, _)| {
+            list.iter()
+                .filter(|d| show.takes(d, &self.cfg.watch))
+                .count()
+        });
         list.retain(|d| self.show.takes(d, &self.cfg.watch));
-        self.rows = list.into_iter().map(|dev| Row { cells: Col::ALL.iter().map(|c| dev.cell(*c)).collect(), dev }).collect();
+        self.rows = list
+            .into_iter()
+            .map(|dev| Row {
+                cells: Col::ALL.iter().map(|c| dev.cell(*c)).collect(),
+                dev,
+            })
+            .collect();
         let what = self.find.trim().to_lowercase();
         if !what.is_empty() {
-            self.rows.retain(|r| r.cells.iter().any(|c| c.to_lowercase().contains(&what)));
+            self.rows
+                .retain(|r| r.cells.iter().any(|c| c.to_lowercase().contains(&what)));
         }
         if !self.selected.is_empty() {
             let here: HashSet<RowKey> = self.rows.iter().map(|r| r.dev.key()).collect();
@@ -386,11 +453,20 @@ impl App {
     }
 
     fn shown_cols(&self) -> Vec<Col> {
-        self.cfg.columns.iter().filter(|c| c.shown).map(|c| c.col).collect()
+        self.cfg
+            .columns
+            .iter()
+            .filter(|c| c.shown)
+            .map(|c| c.col)
+            .collect()
     }
 
     fn picked(&self) -> Vec<Device> {
-        self.rows.iter().filter(|r| self.selected.contains(&r.dev.key())).map(|r| r.dev.clone()).collect()
+        self.rows
+            .iter()
+            .filter(|r| self.selected.contains(&r.dev.key()))
+            .map(|r| r.dev.clone())
+            .collect()
     }
 
     fn index(&self, k: Option<RowKey>) -> Option<usize> {
@@ -408,7 +484,10 @@ impl App {
 
     fn select_range(&mut self, to: usize) {
         let from = self.index(self.anchor).unwrap_or(to);
-        self.selected = self.rows[from.min(to)..=from.max(to)].iter().map(|r| r.dev.key()).collect();
+        self.selected = self.rows[from.min(to)..=from.max(to)]
+            .iter()
+            .map(|r| r.dev.key())
+            .collect();
         self.cursor = Some(self.rows[to].dev.key());
         if self.anchor.is_none() {
             self.anchor = self.cursor;
@@ -433,7 +512,10 @@ impl App {
     fn run(&mut self, ctx: &egui::Context, cmd: Cmd) {
         match cmd {
             Cmd::Start => self.s.order(Order::Scan),
-            Cmd::Stop => self.s.stop.store(true, std::sync::atomic::Ordering::Relaxed),
+            Cmd::Stop => self
+                .s
+                .stop
+                .store(true, std::sync::atomic::Ordering::Relaxed),
             Cmd::Save => self.save(self.picked()),
             Cmd::SaveAll => self.save(self.rows.iter().map(|r| r.dev.clone()).collect()),
             Cmd::Copy => {
@@ -443,7 +525,11 @@ impl App {
                 }
             }
             Cmd::CopyIp | Cmd::CopyMac => {
-                let col = if cmd == Cmd::CopyIp { Col::Ip } else { Col::Mac };
+                let col = if cmd == Cmd::CopyIp {
+                    Col::Ip
+                } else {
+                    Col::Mac
+                };
                 let t: Vec<String> = self.picked().iter().map(|d| d.cell(col)).collect();
                 if !t.is_empty() {
                     ctx.copy_text(t.join("\r\n"));
@@ -455,8 +541,14 @@ impl App {
             Cmd::Report => self.report(self.rows.iter().map(|r| r.dev.clone()).collect()),
             Cmd::ReportSelected => self.report(self.picked()),
             Cmd::Properties => {
-                let cur = self.index(self.cursor).filter(|i| self.selected.contains(&self.rows[*i].dev.key()));
-                let i = cur.or_else(|| self.rows.iter().position(|r| self.selected.contains(&r.dev.key())));
+                let cur = self
+                    .index(self.cursor)
+                    .filter(|i| self.selected.contains(&self.rows[*i].dev.key()));
+                let i = cur.or_else(|| {
+                    self.rows
+                        .iter()
+                        .position(|r| self.selected.contains(&r.dev.key()))
+                });
                 if let Some(i) = i {
                     let d = self.rows[i].dev.clone();
                     self.mark_seen(|o| o.key() == d.key());
@@ -470,7 +562,10 @@ impl App {
             }
             Cmd::Forget => {
                 let gone = std::mem::take(&mut self.selected);
-                self.s.state().devices.retain(|d| d.active || !gone.contains(&d.key()));
+                self.s
+                    .state()
+                    .devices
+                    .retain(|d| d.active || !gone.contains(&d.key()));
                 self.s.changed();
                 self.s.save();
             }
@@ -483,7 +578,11 @@ impl App {
             Cmd::About => self.open_settings(Page::About),
             Cmd::Watch => self.open_settings(Page::Watch),
             Cmd::WatchMac | Cmd::WatchIp => {
-                let col = if cmd == Cmd::WatchIp { Col::Ip } else { Col::Mac };
+                let col = if cmd == Cmd::WatchIp {
+                    Col::Ip
+                } else {
+                    Col::Mac
+                };
                 let list: Vec<String> = self.picked().iter().map(|d| d.cell(col)).collect();
                 // Off only when every one of them is already on.
                 if list.iter().all(|a| self.cfg.watch.contains(a)) {
@@ -536,7 +635,13 @@ impl App {
     /// These devices are no longer new.
     fn mark_seen(&self, which: impl Fn(&Device) -> bool) {
         let mut any = false;
-        for d in self.s.state().devices.iter_mut().filter(|d| d.fresh && which(d)) {
+        for d in self
+            .s
+            .state()
+            .devices
+            .iter_mut()
+            .filter(|d| d.fresh && which(d))
+        {
             d.fresh = false;
             any = true;
         }
@@ -563,16 +668,22 @@ impl App {
         if list.is_empty() {
             return;
         }
-        let mut dlg = rfd::FileDialog::new().set_title("Save devices").set_file_name("devices");
+        let mut dlg = rfd::FileDialog::new()
+            .set_title("Save devices")
+            .set_file_name("devices");
         for (name, ext) in export::KINDS {
             dlg = dlg.add_filter(name, &[ext]);
         }
         if let Some(path) = dlg.save_file() {
-            let kind = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-            self.note = match std::fs::write(&path, export::render(&kind, &list, &self.shown_cols())) {
-                Ok(()) => format!("Saved {} item(s)", list.len()),
-                Err(e) => format!("Could not save: {e}"),
-            };
+            let kind = path
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            self.note =
+                match std::fs::write(&path, export::render(&kind, &list, &self.shown_cols())) {
+                    Ok(()) => format!("Saved {} item(s)", list.len()),
+                    Err(e) => format!("Could not save: {e}"),
+                };
         }
     }
 
@@ -589,7 +700,9 @@ impl App {
 
     fn keys(&mut self, ctx: &egui::Context, cmds: &mut Vec<Cmd>) {
         let dialog = self.properties.is_some() || self.settings.is_some();
-        let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+        let hit = |m: Modifiers, k: Key| {
+            ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
+        };
         if hit(Modifiers::NONE, Key::Escape) {
             // What lies on top goes first.
             if self.properties.is_none() {
@@ -651,13 +764,17 @@ impl App {
         }
         let shift = ctx.input(|i| i.modifiers.shift);
         let step = |k| ctx.input(|i| i.num_presses(k)) as i64;
-        let mv = step(Key::ArrowDown) - step(Key::ArrowUp) + 15 * (step(Key::PageDown) - step(Key::PageUp));
+        let mv = step(Key::ArrowDown) - step(Key::ArrowUp)
+            + 15 * (step(Key::PageDown) - step(Key::PageUp));
         let jump = if step(Key::Home) > 0 {
             Some(0)
         } else if step(Key::End) > 0 {
             Some(n - 1)
         } else if mv != 0 {
-            Some(self.index(self.cursor).map_or(0, |i| (i as i64 + mv).clamp(0, n as i64 - 1) as usize))
+            Some(
+                self.index(self.cursor)
+                    .map_or(0, |i| (i as i64 + mv).clamp(0, n as i64 - 1) as usize),
+            )
         } else {
             None
         };
@@ -681,8 +798,13 @@ impl App {
             }
             self.push();
         }
-        let shown: Vec<usize> = (0..self.cfg.columns.len()).filter(|i| self.cfg.columns[*i].shown).collect();
-        let total: f32 = shown.iter().map(|i| self.cfg.columns[*i].width * z.wide).sum();
+        let shown: Vec<usize> = (0..self.cfg.columns.len())
+            .filter(|i| self.cfg.columns[*i].shown)
+            .collect();
+        let total: f32 = shown
+            .iter()
+            .map(|i| self.cfg.columns[*i].width * z.wide)
+            .sum();
         let full = ui.available_rect_before_wrap();
         let head = Rect::from_min_size(full.min, vec2(full.width(), z.head));
         ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -697,115 +819,180 @@ impl App {
         let mut empty_click = false;
         let cursor = self.index(self.cursor);
         let scroll_to = std::mem::take(&mut self.scroll_to_cursor);
-        let out = ScrollArea::both().auto_shrink(false).id_salt("devices").show_viewport(ui, |ui, view| {
-            let width = total.max(view.width());
-            ui.set_width(width);
-            ui.set_height((n as f32 * z.row).max(view.height()));
-            let origin = ui.min_rect().min;
-            let rect_of = |i: usize| Rect::from_min_size(pos2(origin.x, origin.y + i as f32 * z.row), vec2(width, z.row));
-            let visible_rect = view.translate(origin.to_vec2());
-            let bg = ui.interact(visible_rect, ui.scope_id().with("background"), Sense::click());
-            empty_click = bg.clicked();
-            let first = (view.min.y / z.row).floor().max(0.0) as usize;
-            let last = ((view.max.y / z.row).ceil().max(0.0) as usize).min(n);
-            for i in first..last {
-                let row = &self.rows[i];
-                let r = rect_of(i);
-                let picked = self.selected.contains(&row.dev.key());
-                let resp = ui.interact(r, ui.scope_id().with(row.dev.key()), Sense::click());
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Row, true, picked, row.cells.join(", ")));
-                let painter = ui.painter();
-                let fill = if picked {
-                    pal::accent_soft()
-                } else if resp.contains_pointer() {
-                    pal::row_hover()
-                } else if self.cfg.shade_rows && i % 2 == 1 {
-                    pal::row_striped()
-                } else {
-                    Color32::TRANSPARENT
+        let out = ScrollArea::both()
+            .auto_shrink(false)
+            .id_salt("devices")
+            .show_viewport(ui, |ui, view| {
+                let width = total.max(view.width());
+                ui.set_width(width);
+                ui.set_height((n as f32 * z.row).max(view.height()));
+                let origin = ui.min_rect().min;
+                let rect_of = |i: usize| {
+                    Rect::from_min_size(
+                        pos2(origin.x, origin.y + i as f32 * z.row),
+                        vec2(width, z.row),
+                    )
                 };
-                let slab = Rect::from_x_y_ranges(visible_rect.x_range(), r.shrink2(vec2(0.0, 1.0)).y_range());
-                painter.rect_filled(slab, 10.0, fill);
-                if picked || (cursor == Some(i) && focused) {
-                    painter.rect_stroke(slab, 10.0, Stroke::new(1.0, pal::accent_edge()), StrokeKind::Inside);
-                }
-                let mut x = r.min.x;
-                for (k, ci) in shown.iter().enumerate() {
-                    let c = &self.cfg.columns[*ci];
-                    let cell = Rect::from_min_size(pos2(x, r.min.y), vec2(c.width * z.wide, z.row));
-                    x += c.width * z.wide;
-                    if cell.max.x < visible_rect.min.x || cell.min.x > visible_rect.max.x {
-                        continue;
+                let visible_rect = view.translate(origin.to_vec2());
+                let bg = ui.interact(
+                    visible_rect,
+                    ui.scope_id().with("background"),
+                    Sense::click(),
+                );
+                empty_click = bg.clicked();
+                let first = (view.min.y / z.row).floor().max(0.0) as usize;
+                let last = ((view.max.y / z.row).ceil().max(0.0) as usize).min(n);
+                for i in first..last {
+                    let row = &self.rows[i];
+                    let r = rect_of(i);
+                    let picked = self.selected.contains(&row.dev.key());
+                    let resp = ui.interact(r, ui.scope_id().with(row.dev.key()), Sense::click());
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::Role::Row,
+                            true,
+                            picked,
+                            row.cells.join(", "),
+                        )
+                    });
+                    let painter = ui.painter();
+                    let fill = if picked {
+                        pal::accent_soft()
+                    } else if resp.contains_pointer() {
+                        pal::row_hover()
+                    } else if self.cfg.shade_rows && i % 2 == 1 {
+                        pal::row_striped()
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let slab = Rect::from_x_y_ranges(
+                        visible_rect.x_range(),
+                        r.shrink2(vec2(0.0, 1.0)).y_range(),
+                    );
+                    painter.rect_filled(slab, 10.0, fill);
+                    if picked || (cursor == Some(i) && focused) {
+                        painter.rect_stroke(
+                            slab,
+                            10.0,
+                            Stroke::new(1.0, pal::accent_edge()),
+                            StrokeKind::Inside,
+                        );
                     }
-                    let mut left = 7.0;
-                    if k == 0 {
-                        tile(
-                            painter,
-                            Rect::from_center_size(pos2(cell.min.x + 8.0 + z.tile / 2.0, cell.center().y), Vec2::splat(z.tile)),
-                            &row.dev,
-                        );
-                        left = z.first;
-                        let on = store::watches(&self.cfg.watch, &row.dev);
-                        let spot = Rect::from_center_size(
-                            pos2(cell.min.x + 8.0 + z.tile + 11.0 + z.star / 2.0, cell.center().y),
-                            Vec2::splat(z.star + 8.0),
-                        );
-                        let tip = if on { "Monitored; click to stop" } else { "Monitor this device" };
-                        let hit = ui.interact(spot, ui.scope_id().with((row.dev.key(), "star")), Sense::CLICK);
-                        hit.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Monitor"));
-                        star(painter, spot.center(), z.star, on, hit.hovered());
-                        if hit.on_hover_text(tip).clicked() {
-                            starred = Some(i);
+                    let mut x = r.min.x;
+                    for (k, ci) in shown.iter().enumerate() {
+                        let c = &self.cfg.columns[*ci];
+                        let cell =
+                            Rect::from_min_size(pos2(x, r.min.y), vec2(c.width * z.wide, z.row));
+                        x += c.width * z.wide;
+                        if cell.max.x < visible_rect.min.x || cell.min.x > visible_rect.max.x {
+                            continue;
                         }
+                        let mut left = 7.0;
+                        if k == 0 {
+                            tile(
+                                painter,
+                                Rect::from_center_size(
+                                    pos2(cell.min.x + 8.0 + z.tile / 2.0, cell.center().y),
+                                    Vec2::splat(z.tile),
+                                ),
+                                &row.dev,
+                            );
+                            left = z.first;
+                            let on = store::watches(&self.cfg.watch, &row.dev);
+                            let spot = Rect::from_center_size(
+                                pos2(
+                                    cell.min.x + 8.0 + z.tile + 11.0 + z.star / 2.0,
+                                    cell.center().y,
+                                ),
+                                Vec2::splat(z.star + 8.0),
+                            );
+                            let tip = if on {
+                                "Monitored; click to stop"
+                            } else {
+                                "Monitor this device"
+                            };
+                            let hit = ui.interact(
+                                spot,
+                                ui.scope_id().with((row.dev.key(), "star")),
+                                Sense::CLICK,
+                            );
+                            hit.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::Role::CheckBox,
+                                    true,
+                                    on,
+                                    "Monitor",
+                                )
+                            });
+                            star(painter, spot.center(), z.star, on, hit.hovered());
+                            if hit.on_hover_text(tip).clicked() {
+                                starred = Some(i);
+                            }
+                        }
+                        let over = resp.hovered()
+                            && ui
+                                .input(|s| s.pointer.hover_pos())
+                                .is_some_and(|p| cell.contains(p));
+                        if over
+                            && matches!(c.col, Col::Ping | Col::Reliability | Col::History)
+                            && !row.dev.history.is_empty()
+                        {
+                            resp.clone()
+                                .on_hover_text_at_pointer(connection_text(&row.dev));
+                        }
+                        if c.col == Col::History {
+                            history_strip(painter, cell, &row.dev);
+                            continue;
+                        }
+                        let color = match c.col {
+                            Col::Ip if row.dev.fresh => pal::blue(),
+                            _ if !row.dev.active => pal::faint(),
+                            Col::Ping => ping_color(&row.dev),
+                            Col::Reliability if row.dev.unstable() => pal::dark_amber(),
+                            Col::Mac | Col::First | Col::Last | Col::Count | Col::Active => {
+                                pal::muted()
+                            }
+                            _ => pal::text(),
+                        };
+                        let bold = semibold(z.font);
+                        let font = if c.col == Col::Ip && row.dev.fresh {
+                            &bold
+                        } else {
+                            &font
+                        };
+                        let text = &row.cells[c.col as usize];
+                        cell_text(painter, cell, left, text, font, color);
                     }
-                    let over = resp.hovered() && ui.input(|s| s.pointer.hover_pos()).is_some_and(|p| cell.contains(p));
-                    if over && matches!(c.col, Col::Ping | Col::Reliability | Col::History) && !row.dev.history.is_empty() {
-                        resp.clone().on_hover_text_at_pointer(connection_text(&row.dev));
+                    if self.cfg.grid_lines {
+                        painter.hline(r.x_range(), r.max.y - 0.5, Stroke::new(1.0, pal::line()));
                     }
-                    if c.col == Col::History {
-                        history_strip(painter, cell, &row.dev);
-                        continue;
+                    if resp.clicked() {
+                        clicked = Some((i, ui.input(|s| s.modifiers)));
                     }
-                    let color = match c.col {
-                        Col::Ip if row.dev.fresh => pal::blue(),
-                        _ if !row.dev.active => pal::faint(),
-                        Col::Ping => ping_color(&row.dev),
-                        Col::Reliability if row.dev.unstable() => pal::dark_amber(),
-                        Col::Mac | Col::First | Col::Last | Col::Count | Col::Active => pal::muted(),
-                        _ => pal::text(),
-                    };
-                    let bold = semibold(z.font);
-                    let font = if c.col == Col::Ip && row.dev.fresh { &bold } else { &font };
-                    let text = &row.cells[c.col as usize];
-                    cell_text(painter, cell, left, text, font, color);
+                    if resp.double_clicked() {
+                        opened = Some(i);
+                    }
+                    if resp.secondary_clicked() {
+                        context = Some(i);
+                    }
+                    resp.context_menu(|ui| {
+                        let all = |c: Col| {
+                            self.rows
+                                .iter()
+                                .filter(|r| self.selected.contains(&r.dev.key()))
+                                .all(|r| self.cfg.watch.contains(&r.cells[c as usize]))
+                        };
+                        row_menu(ui, row.dev.active, all(Col::Mac), all(Col::Ip), cmds)
+                    });
                 }
-                if self.cfg.grid_lines {
-                    painter.hline(r.x_range(), r.max.y - 0.5, Stroke::new(1.0, pal::line()));
+                if scroll_to && let Some(i) = cursor {
+                    let r = rect_of(i);
+                    ui.scroll_to_rect(
+                        Rect::from_min_size(pos2(visible_rect.min.x, r.min.y), vec2(1.0, z.row)),
+                        None,
+                    );
                 }
-                if resp.clicked() {
-                    clicked = Some((i, ui.input(|s| s.modifiers)));
-                }
-                if resp.double_clicked() {
-                    opened = Some(i);
-                }
-                if resp.secondary_clicked() {
-                    context = Some(i);
-                }
-                resp.context_menu(|ui| {
-                    let all = |c: Col| {
-                        self.rows
-                            .iter()
-                            .filter(|r| self.selected.contains(&r.dev.key()))
-                            .all(|r| self.cfg.watch.contains(&r.cells[c as usize]))
-                    };
-                    row_menu(ui, row.dev.active, all(Col::Mac), all(Col::Ip), cmds)
-                });
-            }
-            if scroll_to && let Some(i) = cursor {
-                let r = rect_of(i);
-                ui.scroll_to_rect(Rect::from_min_size(pos2(visible_rect.min.x, r.min.y), vec2(1.0, z.row)), None);
-            }
-        });
+            });
         if n == 0 {
             let t = if self.show == Show::Watched && self.cfg.watch.is_empty() {
                 "Nothing is monitored yet. Click the star next to a device."
@@ -818,14 +1005,24 @@ impl App {
             } else {
                 "No devices found yet."
             };
-            ui.painter().text(pos2(full.center().x, full.min.y + 90.0), Align2::CENTER_CENTER, t, FontId::proportional(14.0), pal::faint());
+            ui.painter().text(
+                pos2(full.center().x, full.min.y + 90.0),
+                Align2::CENTER_CENTER,
+                t,
+                FontId::proportional(14.0),
+                pal::faint(),
+            );
         }
         // Ctrl and the wheel.
         let zoom = ui.input(|i| i.zoom_delta());
         if zoom != 1.0 && ui.rect_contains_pointer(full) {
             self.wheel += (zoom - 1.0) * 10.0;
             if self.wheel.abs() >= 1.0 {
-                cmds.push(if self.wheel > 0.0 { Cmd::Bigger } else { Cmd::Smaller });
+                cmds.push(if self.wheel > 0.0 {
+                    Cmd::Bigger
+                } else {
+                    Cmd::Smaller
+                });
                 self.wheel = 0.0;
             }
         }
@@ -855,7 +1052,11 @@ impl App {
     fn header(&mut self, ui: &mut Ui, head: Rect, shown: &[usize], offset: f32, font: &FontId) {
         let z = Sizes::of(&self.cfg);
         let painter = ui.painter_at(head);
-        painter.hline(head.x_range(), head.max.y - 0.5, Stroke::new(1.0, pal::line()));
+        painter.hline(
+            head.x_range(),
+            head.max.y - 0.5,
+            Stroke::new(1.0, pal::line()),
+        );
         let mut x = head.min.x - offset;
         let mut cells = Vec::new();
         let mut sort = None;
@@ -864,7 +1065,11 @@ impl App {
             let c = &self.cfg.columns[*ci];
             let r = Rect::from_min_size(pos2(x, head.min.y), vec2(c.width * z.wide, z.head));
             x += c.width * z.wide;
-            let resp = ui.interact(r.intersect(head), ui.scope_id().with(("head", c.col)), Sense::click_and_drag());
+            let resp = ui.interact(
+                r.intersect(head),
+                ui.scope_id().with(("head", c.col)),
+                Sense::click_and_drag(),
+            );
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, c.col.title()));
             let dragging = resp.dragged() || resp.drag_stopped();
             if resp.hovered() || dragging {
@@ -877,12 +1082,19 @@ impl App {
                 moving = Some((*ci, resp.drag_stopped()));
             }
             let on = self.cfg.sort == c.col;
-            let (f, color) = if on { (semibold(z.font - 1.5), pal::text()) } else { (FontId::proportional(z.font - 1.5), pal::muted()) };
+            let (f, color) = if on {
+                (semibold(z.font - 1.5), pal::text())
+            } else {
+                (FontId::proportional(z.font - 1.5), pal::muted())
+            };
             cell_text(&painter, r, 7.0, c.col.title(), &f, color);
             if self.cfg.sort == c.col {
                 let p = pos2(r.center().x, r.min.y + 5.0);
                 let dy = if self.cfg.sort_desc { -2.0 } else { 2.0 };
-                painter.line(vec![p + vec2(-3.5, dy), p + vec2(0.0, -dy), p + vec2(3.5, dy)], Stroke::new(1.2, pal::muted()));
+                painter.line(
+                    vec![p + vec2(-3.5, dy), p + vec2(0.0, -dy), p + vec2(3.5, dy)],
+                    Stroke::new(1.2, pal::muted()),
+                );
             }
             cells.push((*ci, r, resp));
         }
@@ -893,12 +1105,17 @@ impl App {
             dirty |= self.drag_column(ui, head, &cells, ci, at, dropped);
         }
         for (ci, r, _) in &cells {
-            let r = Rect::from_center_size(pos2(r.max.x, head.center().y), vec2(8.0, z.head)).intersect(head);
+            let r = Rect::from_center_size(pos2(r.max.x, head.center().y), vec2(8.0, z.head))
+                .intersect(head);
             if !r.is_positive() {
                 continue;
             }
             let resp = ui
-                .interact(r, ui.scope_id().with(("grip", self.cfg.columns[*ci].col)), Sense::click_and_drag())
+                .interact(
+                    r,
+                    ui.scope_id().with(("grip", self.cfg.columns[*ci].col)),
+                    Sense::click_and_drag(),
+                )
                 .on_hover_cursor(CursorIcon::ResizeHorizontal);
             if resp.dragged() {
                 let w = &mut self.cfg.columns[*ci].width;
@@ -928,25 +1145,59 @@ impl App {
     }
 
     /// Shows where a dragged heading would go, and moves its column there when it is let go.
-    fn drag_column(&mut self, ui: &Ui, head: Rect, cells: &[(usize, Rect, Response)], ci: usize, at: Pos2, dropped: bool) -> bool {
+    fn drag_column(
+        &mut self,
+        ui: &Ui,
+        head: Rect,
+        cells: &[(usize, Rect, Response)],
+        ci: usize,
+        at: Pos2,
+        dropped: bool,
+    ) -> bool {
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         let before = cells.iter().find(|(_, r, _)| at.x < r.center().x);
-        let line_x = before.map_or_else(|| cells.last().map_or(head.min.x, |(_, r, _)| r.max.x), |(_, r, _)| r.min.x);
-        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("dragged column")));
+        let line_x = before.map_or_else(
+            || cells.last().map_or(head.min.x, |(_, r, _)| r.max.x),
+            |(_, r, _)| r.min.x,
+        );
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            ui.scope_id().with("dragged column"),
+        ));
         let clip = painter.with_clip_rect(head.expand2(vec2(0.0, 2.0)));
-        clip.vline(line_x.clamp(head.min.x + 1.0, head.max.x - 1.0), head.y_range(), Stroke::new(2.0, pal::accent()));
+        clip.vline(
+            line_x.clamp(head.min.x + 1.0, head.max.x - 1.0),
+            head.y_range(),
+            Stroke::new(2.0, pal::accent()),
+        );
         let z = Sizes::of(&self.cfg);
         let title = self.cfg.columns[ci].col.title();
         let width = (self.cfg.columns[ci].width * z.wide).clamp(60.0, 220.0);
         let ghost = Rect::from_center_size(pos2(at.x, head.center().y), vec2(width, z.head - 4.0));
-        painter.rect(ghost, 6.0, pal::alpha(pal::accent(), 40), Stroke::new(1.0, pal::accent()), StrokeKind::Inside);
-        cell_text(&painter, ghost, 8.0, title, &semibold(z.font - 1.5), pal::text());
+        painter.rect(
+            ghost,
+            6.0,
+            pal::alpha(pal::accent(), 40),
+            Stroke::new(1.0, pal::accent()),
+            StrokeKind::Inside,
+        );
+        cell_text(
+            &painter,
+            ghost,
+            8.0,
+            title,
+            &semibold(z.font - 1.5),
+            pal::text(),
+        );
         if !dropped {
             return false;
         }
         let from_order = self.cfg.columns.clone();
         store::move_column(&mut self.cfg.columns, ci, before.map(|(b, _, _)| *b));
-        from_order.iter().map(|c| c.col).ne(self.cfg.columns.iter().map(|c| c.col))
+        from_order
+            .iter()
+            .map(|c| c.col)
+            .ne(self.cfg.columns.iter().map(|c| c.col))
     }
 
     /// The menu of a column heading: hide it, pick the columns, fit or reset them.
@@ -955,7 +1206,10 @@ impl App {
         let mut dirty = false;
         let title = self.cfg.columns[ci].col.title();
         let several = self.cfg.columns.iter().filter(|c| c.shown).count() > 1;
-        if ui.add_enabled(several, Button::new(format!("Hide {title}"))).clicked() {
+        if ui
+            .add_enabled(several, Button::new(format!("Hide {title}")))
+            .clicked()
+        {
             dirty |= store::show_column(&mut self.cfg.columns, ci, false);
             ui.close();
         }
@@ -964,14 +1218,20 @@ impl App {
             dirty = true;
             ui.close();
         }
-        if ui.add(Button::new("Fit All Columns").shortcut_text("Ctrl+E")).clicked() {
+        if ui
+            .add(Button::new("Fit All Columns").shortcut_text("Ctrl+E"))
+            .clicked()
+        {
             self.auto_size = true;
             ui.close();
         }
         ui.separator();
         for k in 0..self.cfg.columns.len() {
             let mut on = self.cfg.columns[k].shown;
-            if ui.checkbox(&mut on, self.cfg.columns[k].col.title()).changed() {
+            if ui
+                .checkbox(&mut on, self.cfg.columns[k].col.title())
+                .changed()
+            {
                 dirty |= store::show_column(&mut self.cfg.columns, k, on);
             }
         }
@@ -997,10 +1257,20 @@ impl App {
             self.cfg.columns[ci].width = col.default_width();
             return;
         }
-        let measure = |t: &str| ui.painter().layout_no_wrap(t.to_owned(), font.clone(), pal::text()).size().x;
+        let measure = |t: &str| {
+            ui.painter()
+                .layout_no_wrap(t.to_owned(), font.clone(), pal::text())
+                .size()
+                .x
+        };
         let first = self.cfg.columns.iter().position(|c| c.shown) == Some(ci);
-        let widest = self.rows.iter().map(|r| measure(&r.cells[col as usize])).fold(measure(col.title()), f32::max);
-        self.cfg.columns[ci].width = ((widest + if first { z.first + 12.0 } else { 20.0 }) / z.wide).clamp(24.0, 600.0);
+        let widest = self
+            .rows
+            .iter()
+            .map(|r| measure(&r.cells[col as usize]))
+            .fold(measure(col.title()), f32::max);
+        self.cfg.columns[ci].width =
+            ((widest + if first { z.first + 12.0 } else { 20.0 }) / z.wide).clamp(24.0, 600.0);
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
@@ -1052,8 +1322,14 @@ fn snap(st: &State) -> Snap {
         total: st.total,
         last_ms: st.last_ms,
         error: st.error.clone(),
-        next_in: st.next.map(|n| n.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64),
-        network: st.adapter.as_ref().map_or(String::new(), |a| format!("{}  {}/{}", a.name, net::ip_str(a.ip), a.prefix)),
+        next_in: st.next.map(|n| {
+            n.saturating_duration_since(Instant::now())
+                .as_secs_f32()
+                .ceil() as u64
+        }),
+        network: st.adapter.as_ref().map_or(String::new(), |a| {
+            format!("{}  {}/{}", a.name, net::ip_str(a.ip), a.prefix)
+        }),
     }
 }
 
@@ -1093,7 +1369,9 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
         // The pointer may happen to be where a picture is taken.
         if self.shot.is_some() {
-            input.events.retain(|e| !matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. }));
+            input
+                .events
+                .retain(|e| !matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. }));
         }
     }
 
@@ -1110,7 +1388,9 @@ impl eframe::App for App {
         if self.shot.is_none() {
             self.keys(&ctx, &mut cmds);
             if let Some(r) = ctx.input(|i| i.viewport().inner_rect)
-                && ctx.input(|i| i.viewport().maximized != Some(true) && i.viewport().minimized != Some(true))
+                && ctx.input(|i| {
+                    i.viewport().maximized != Some(true) && i.viewport().minimized != Some(true)
+                })
             {
                 self.cfg.window = [r.width(), r.height()];
                 self.s.config().window = self.cfg.window;
@@ -1158,11 +1438,28 @@ impl Sizes {
     fn of(cfg: &Config) -> Self {
         const USUAL_GAP: f32 = 28.5;
         const COMPACT_GAP: f32 = 9.0;
-        let font = if cfg.compact { cfg.text_size - 1.0 } else { cfg.text_size };
+        let font = if cfg.compact {
+            cfg.text_size - 1.0
+        } else {
+            cfg.text_size
+        };
         let row = (font + if cfg.compact { COMPACT_GAP } else { USUAL_GAP }).round();
-        let tile = if cfg.compact { row - 4.0 } else { row * 2.0 / 3.0 }.round();
+        let tile = if cfg.compact {
+            row - 4.0
+        } else {
+            row * 2.0 / 3.0
+        }
+        .round();
         let star = font - 0.5;
-        Sizes { font, row, head: (font + 20.5).round().min(row.max(26.0)), tile, star, first: 8.0 + tile + star + 22.0, wide: font / FONT }
+        Sizes {
+            font,
+            row,
+            head: (font + 20.5).round().min(row.max(26.0)),
+            tile,
+            star,
+            first: 8.0 + tile + star + 22.0,
+            wide: font / FONT,
+        }
     }
 }
 
@@ -1174,18 +1471,33 @@ fn layout(all: Rect, small: bool) -> [Rect; 3] {
     const BAR: f32 = 44.0;
     const SIDE: f32 = 216.0;
     const SMALL: f32 = 64.0;
-    let (top, split) = (all.min.y + BAR, all.min.x + if small { SMALL } else { SIDE });
+    let (top, split) = (
+        all.min.y + BAR,
+        all.min.x + if small { SMALL } else { SIDE },
+    );
     [
         Rect::from_min_max(all.min, pos2(all.max.x, top)),
-        Rect::from_min_max(pos2(all.min.x + 12.0, top), pos2(split - 8.0, all.max.y - 12.0)),
+        Rect::from_min_max(
+            pos2(all.min.x + 12.0, top),
+            pos2(split - 8.0, all.max.y - 12.0),
+        ),
         Rect::from_min_max(pos2(split + 4.0, top), all.max - vec2(12.0, 12.0)),
     ]
 }
 
 fn title_bar(ui: &mut Ui, bar: Rect) {
     widgets::caption_buttons(ui, bar.shrink(4.0));
-    widgets::logo(ui.painter(), Rect::from_center_size(pos2(bar.min.x + 27.0, bar.center().y), Vec2::splat(22.0)));
-    ui.painter().text(pos2(bar.min.x + 47.0, bar.center().y), Align2::LEFT_CENTER, "NetScan", semibold(14.5), pal::text());
+    widgets::logo(
+        ui.painter(),
+        Rect::from_center_size(pos2(bar.min.x + 27.0, bar.center().y), Vec2::splat(22.0)),
+    );
+    ui.painter().text(
+        pos2(bar.min.x + 47.0, bar.center().y),
+        Align2::LEFT_CENTER,
+        "NetScan",
+        semibold(14.5),
+        pal::text(),
+    );
 }
 
 fn update_note(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
@@ -1193,7 +1505,10 @@ fn update_note(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         Status::Idle => return,
         Status::Ready(v, _) => {
             ui.separator();
-            if ui.link(format!("{v} is ready - restart to update")).clicked() {
+            if ui
+                .link(format!("{v} is ready - restart to update"))
+                .clicked()
+            {
                 cmds.push(Cmd::InstallUpdate);
             }
             return;
@@ -1219,13 +1534,20 @@ fn update_note(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
 }
 
 fn dialog<'a>(ctx: &egui::Context, title: &'a str) -> egui::Window<'a> {
-    egui::Window::new(title).collapsible(false).resizable(false).pivot(Align2::CENTER_CENTER).default_pos(ctx.content_rect().center())
+    egui::Window::new(title)
+        .collapsible(false)
+        .resizable(false)
+        .pivot(Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
 }
 
 fn row_menu(ui: &mut Ui, active: bool, mac_on: bool, ip_on: bool, cmds: &mut Vec<Cmd>) {
     ui.set_min_width(220.0);
     let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
-        if ui.add_enabled(on, Button::new(text).shortcut_text(key)).clicked() {
+        if ui
+            .add_enabled(on, Button::new(text).shortcut_text(key))
+            .clicked()
+        {
             cmds.push(c);
             ui.close();
         }
@@ -1238,10 +1560,36 @@ fn row_menu(ui: &mut Ui, active: bool, mac_on: bool, ip_on: bool, cmds: &mut Vec
     item(ui, true, "Copy MAC Address", "", Cmd::CopyMac);
     item(ui, true, "Copy Selected Items", "Ctrl+C", Cmd::Copy);
     item(ui, true, "Save Selected Items...", "Ctrl+S", Cmd::Save);
-    item(ui, true, "HTML Report - Selected Items", "", Cmd::ReportSelected);
+    item(
+        ui,
+        true,
+        "HTML Report - Selected Items",
+        "",
+        Cmd::ReportSelected,
+    );
     ui.separator();
-    item(ui, true, if mac_on { "Stop Monitoring This Device (MAC)" } else { "Monitor This Device (MAC)" }, "", Cmd::WatchMac);
-    item(ui, true, if ip_on { "Stop Monitoring This IP Address" } else { "Monitor This IP Address" }, "", Cmd::WatchIp);
+    item(
+        ui,
+        true,
+        if mac_on {
+            "Stop Monitoring This Device (MAC)"
+        } else {
+            "Monitor This Device (MAC)"
+        },
+        "",
+        Cmd::WatchMac,
+    );
+    item(
+        ui,
+        true,
+        if ip_on {
+            "Stop Monitoring This IP Address"
+        } else {
+            "Monitor This IP Address"
+        },
+        "",
+        Cmd::WatchIp,
+    );
     ui.separator();
     item(ui, !active, "Forget This Device", "", Cmd::Forget);
 }
@@ -1269,8 +1617,16 @@ fn history_strip(p: &Painter, cell: Rect, d: &Device) {
     let (right, half) = (cell.max.x - 11.0, (cell.height() / 6.0).clamp(5.0, 10.0));
     for (k, s) in d.history.iter().rev().enumerate() {
         let x = right - step * (k + 1) as f32;
-        let (top, color) = if *s == Sample::Miss { (cell.center().y + 2.0, pal::red()) } else { (cell.center().y - half, pal::green()) };
-        clip.rect_filled(Rect::from_min_max(pos2(x, top), pos2(x + step * 0.75, cell.center().y + half)), 1.5, color);
+        let (top, color) = if *s == Sample::Miss {
+            (cell.center().y + 2.0, pal::red())
+        } else {
+            (cell.center().y - half, pal::green())
+        };
+        clip.rect_filled(
+            Rect::from_min_max(pos2(x, top), pos2(x + step * 0.75, cell.center().y + half)),
+            1.5,
+            color,
+        );
     }
 }
 
@@ -1292,12 +1648,20 @@ fn connection_text(d: &Device) -> String {
         t += "\nNo answer to ping";
     } else {
         let sum: u64 = v.iter().map(|x| *x as u64).sum();
-        t += &format!("\nPing: median {} ms, average {} ms, worst {} ms", v[v.len() / 2], sum / v.len() as u64, v[v.len() - 1]);
+        t += &format!(
+            "\nPing: median {} ms, average {} ms, worst {} ms",
+            v[v.len() / 2],
+            sum / v.len() as u64,
+            v[v.len() - 1]
+        );
     }
     t
 }
 
-fn write_png(file: &std::path::Path, img: &egui::ColorImage) -> Result<(), Box<dyn std::error::Error>> {
+fn write_png(
+    file: &std::path::Path,
+    img: &egui::ColorImage,
+) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(d) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d)?;
     }
@@ -1305,7 +1669,11 @@ fn write_png(file: &std::path::Path, img: &egui::ColorImage) -> Result<(), Box<d
     let mut enc = png::Encoder::new(out, img.resolution()[0] as u32, img.resolution()[1] as u32);
     enc.set_color(png::ColorType::Rgb);
     enc.set_depth(png::BitDepth::Eight);
-    let data: Vec<u8> = img.pixels().iter().flat_map(|p| [p.r(), p.g(), p.b()]).collect();
+    let data: Vec<u8> = img
+        .pixels()
+        .iter()
+        .flat_map(|p| [p.r(), p.g(), p.b()])
+        .collect();
     enc.write_header()?.write_image_data(&data)?;
     Ok(())
 }
@@ -1317,7 +1685,10 @@ mod tests {
     #[test]
     fn a_compact_list_shows_far_more_rows() {
         let usual = Sizes::of(&Config::default());
-        let compact = Sizes::of(&Config { compact: true, ..Config::default() });
+        let compact = Sizes::of(&Config {
+            compact: true,
+            ..Config::default()
+        });
         assert!(compact.row * 1.8 < usual.row);
         assert_eq!(usual.wide, 1.0);
     }
@@ -1325,7 +1696,13 @@ mod tests {
     #[test]
     fn rows_and_columns_grow_with_the_text() {
         for compact in [false, true] {
-            let at = |text_size| Sizes::of(&Config { compact, text_size, ..Config::default() });
+            let at = |text_size| {
+                Sizes::of(&Config {
+                    compact,
+                    text_size,
+                    ..Config::default()
+                })
+            };
             let (small, large) = (at(*store::TEXT_SIZES.start()), at(*store::TEXT_SIZES.end()));
             assert!(small.row < large.row && small.wide < large.wide);
             assert!(small.row > small.font && small.tile < small.row && large.tile < large.row);

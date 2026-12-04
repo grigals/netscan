@@ -16,9 +16,15 @@ pub fn install() {
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if let Some(dir) = folder() {
-            let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
+            let thread = std::thread::current()
+                .name()
+                .unwrap_or("unnamed")
+                .to_owned();
             let trace = std::backtrace::Backtrace::force_capture();
-            let text = format!("NetScan {}\nthread {thread}\n{info}\n\n{trace}\n", env!("CARGO_PKG_VERSION"));
+            let text = format!(
+                "NetScan {}\nthread {thread}\n{info}\n\n{trace}\n",
+                env!("CARGO_PKG_VERSION")
+            );
             let _ = write(&dir, &text);
         }
         before(info);
@@ -31,8 +37,13 @@ pub fn install() {
 fn write(dir: &Path, text: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     // Cut on a letter, not inside one.
-    let end = (0..=text.len().min(MAX_BYTES)).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
-    let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let end = (0..=text.len().min(MAX_BYTES))
+        .rev()
+        .find(|i| text.is_char_boundary(*i))
+        .unwrap_or(0);
+    let time = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
     std::fs::write(dir.join(format!("crash-{time}.txt")), &text[..end])?;
     clean_up(dir);
     Ok(())
@@ -73,7 +84,10 @@ mod tests {
         }
         let list = reports(&dir);
         assert_eq!(list.len(), KEEP);
-        assert!(list.iter().all(|(_, f)| std::fs::metadata(f).unwrap().len() <= MAX_BYTES as u64));
+        assert!(
+            list.iter()
+                .all(|(_, f)| std::fs::metadata(f).unwrap().len() <= MAX_BYTES as u64)
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
