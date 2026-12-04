@@ -15,5 +15,5 @@ With Visual Studio's C++ tools installed, delete `app/.cargo` and `app/.toolchai
 # The scripts
 
 - `make_oui.py` packs the public IEEE maker list (`app/rawdata/oui.csv`)
-- `make_notices.py` writes the third-party notices
+- `make_notices.py` writes the third-party licences
 - `pictures.py` draws the README pictures and the GIF

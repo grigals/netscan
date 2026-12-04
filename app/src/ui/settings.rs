@@ -7,37 +7,36 @@ use crate::store::{Glass, Theme};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     General,
+    List,
     Scanning,
     Notifications,
     Watch,
     Commands,
-    List,
+    Keys,
+    Files,
     Updates,
     About,
 }
 
-/// Page, icon, name, what it is for, and whether it is still hardly tested.
-const PAGES: [(Page, char, &str, &str, bool); 8] = [
-    (Page::General, ic::SETTINGS, "General", "The tray icon", false),
+/// Page, icon, name, what it is for, and whether it is still hardly tested. The order is the
+/// one all grigals apps share: General, Appearance, the app's own pages, Shortcuts, Backup and
+/// files, Updates, About.
+const PAGES: [(Page, char, &str, &str, bool); 10] = [
+    (Page::General, ic::SETTINGS, "General", "Starting, and the tray icon", false),
+    (Page::List, ic::BRUSH, "Appearance", "Glass, colours and the list", false),
     (Page::Scanning, ic::NETWORK, "Scanning", "Which network, and how often", false),
     (Page::Notifications, ic::BELL, "Notifications", "Sounds and tray messages", true),
     (Page::Watch, ic::STAR, "Watch list", "The devices you care about", true),
     (Page::Commands, ic::COMMAND, "Commands", "Run something when a device comes or goes", true),
-    (Page::List, ic::BRUSH, "Appearance", "Glass, colours and the list", false),
+    (Page::Keys, ic::KEYBOARD, "Shortcuts", "Keys for everything", false),
+    (Page::Files, ic::FOLDER, "Backup and files", "Where settings are kept, and starting over", false),
     (Page::Updates, ic::SYNC, "Updates", "New versions from GitHub", true),
     (Page::About, ic::INFO, "About", "Version and licences", false),
 ];
 
-/// The settings that can be looked for.
-const TITLES: [(Page, &[&str]); 8] = [
-    (Page::General, &["Icon in the tray"]),
-    (
-        Page::Scanning,
-        &["Network adapter", "Addresses", "Scan when NetScan starts", "Keep scanning in the background", "Time between scans"],
-    ),
-    (Page::Notifications, &["Tray message", "Sound", "Only devices on the watch list", "Only devices never seen before"]),
-    (Page::Watch, &["Alert me about watched devices", "IP or MAC address"]),
-    (Page::Commands, &["A new device appears", "A device disconnects"]),
+/// The settings that can be looked for. The keys of the Shortcuts page come from `KEYS`.
+const TITLES: [(Page, &[&str]); 10] = [
+    (Page::General, &["Start with Windows", "Icon in the tray", "Start in the tray"]),
     (
         Page::List,
         &[
@@ -45,7 +44,7 @@ const TITLES: [(Page, &[&str]); 8] = [
             "Accent colour",
             "Size",
             "Glass",
-            "Tint",
+            "See-through",
             "Text size",
             "Compact list",
             "Striped rows",
@@ -57,8 +56,40 @@ const TITLES: [(Page, &[&str]); 8] = [
             "Columns and their order",
         ],
     ),
+    (
+        Page::Scanning,
+        &["Network adapter", "Addresses", "Scan when NetScan starts", "Keep scanning in the background", "Time between scans"],
+    ),
+    (Page::Notifications, &["Tray message", "Sound", "Only devices on the watch list", "Only devices never seen before"]),
+    (Page::Watch, &["Alert me about watched devices", "IP or MAC address"]),
+    (Page::Commands, &["A new device appears", "A device disconnects"]),
+    (Page::Keys, &[]),
+    (Page::Files, &["Settings file", "Data folder", "Reset all settings"]),
     (Page::Updates, &["Check automatically", "Include test versions", "GitHub address"]),
-    (Page::About, &["Source and releases", "Licence", "Third-party notices"]),
+    (Page::About, &["Source and releases", "Licence", "Third-party licences"]),
+];
+
+/// What a key does, and the key; a line without a key starts a group.
+const KEYS: [(&str, &str); 19] = [
+    ("Devices", ""),
+    ("Scan / stop", "F5 / F8"),
+    ("Open a device", "Enter, F2 or Alt+Enter"),
+    ("Watch a device", "Ctrl+T"),
+    ("Select all / none", "Ctrl+A / Ctrl+D"),
+    ("Copy whole rows", "Ctrl+C"),
+    ("Save the selected devices", "Ctrl+S"),
+    ("Search / clear", "Ctrl+F / Esc"),
+    ("View", ""),
+    ("Compact list", "Ctrl+L"),
+    ("Larger / smaller text", "Ctrl+Plus / Ctrl+Minus"),
+    ("Usual text size", "Ctrl+0"),
+    ("Fit columns", "Ctrl+E"),
+    ("Icons only in the side list", "Ctrl+B"),
+    ("Mini monitor", "Ctrl+M"),
+    ("Settings", ""),
+    ("Open Settings", "Ctrl+Comma or F9"),
+    ("Find a setting", "Ctrl+F"),
+    ("Back to devices", "Esc"),
 ];
 
 /// Every setting whose name, with that of its page, holds these words.
@@ -66,8 +97,9 @@ fn look_for(what: &str) -> Vec<(Page, &'static str)> {
     let what = what.to_lowercase();
     let words: Vec<&str> = what.split_whitespace().collect();
     let hit = |text: &str| words.iter().all(|w| text.contains(w));
-    let all = TITLES.iter().flat_map(|(page, titles)| titles.iter().map(|t| (*page, *t)));
-    all.filter(|(page, title)| hit(&format!("{title} {}", PAGES[*page as usize].2).to_lowercase())).collect()
+    let titles = TITLES.iter().flat_map(|(page, titles)| titles.iter().map(|t| (*page, *t)));
+    let keys = KEYS.iter().filter(|(_, key)| !key.is_empty()).map(|(what, _)| (Page::Keys, *what));
+    titles.chain(keys).filter(|(page, title)| hit(&format!("{title} {}", PAGES[*page as usize].2).to_lowercase())).collect()
 }
 
 pub struct Settings {
@@ -85,6 +117,10 @@ pub struct Settings {
     find_focus: bool,
     /// A colour is being chosen; it is saved when the pointer is let go.
     colouring: bool,
+    /// Kept by Windows, not in the settings file.
+    starts_with_windows: bool,
+    /// Reset all settings was clicked once and waits to be confirmed.
+    resetting: bool,
 }
 
 impl App {
@@ -102,6 +138,8 @@ impl App {
             find: String::new(),
             find_focus: false,
             colouring: false,
+            starts_with_windows: self.s.live && win::starts_with_windows(),
+            resetting: false,
         };
         if set.from.trim().is_empty() || set.to.trim().is_empty() {
             let (lo, hi) = self.s.state().range;
@@ -204,12 +242,14 @@ impl App {
                 muted(ui, about);
                 ui.add_space(8.0);
                 dirty |= match set.page {
-                    Page::General => self.general(ui),
+                    Page::General => self.general(ui, &mut set),
+                    Page::List => self.list_look(ui, &mut set, cmds),
                     Page::Scanning => self.scanning(ui, &mut set),
                     Page::Notifications => self.notifications(ui, &mut set),
                     Page::Watch => self.watch_list(ui, &mut set),
                     Page::Commands => self.commands(ui, &mut set),
-                    Page::List => self.list_look(ui, &mut set, cmds),
+                    Page::Keys => shortcuts(ui),
+                    Page::Files => self.files(ui, &mut set),
                     Page::Updates => self.updates(ui, &mut set, cmds),
                     Page::About => self.about_page(ui),
                 };
@@ -228,10 +268,60 @@ impl App {
         }
     }
 
-    fn general(&mut self, ui: &mut Ui) -> bool {
+    fn general(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         let mut d = false;
         group(ui, |ui| {
+            let live = self.s.live;
+            if switch_row(ui, "Start with Windows", "When you sign in", &mut set.starts_with_windows) && live {
+                win::start_with_windows(set.starts_with_windows);
+                set.starts_with_windows = win::starts_with_windows();
+            }
+        });
+        group(ui, |ui| {
             d |= switch_row(ui, "Icon in the tray", "Minimizing then hides the window there", &mut self.cfg.tray);
+            let tray = self.cfg.tray;
+            let hint = if tray { "Only the tray icon shows; click it to open NetScan" } else { "Needs the icon in the tray" };
+            ui.add_enabled_ui(tray, |ui| d |= switch_row(ui, "Start in the tray", hint, &mut self.cfg.start_in_tray));
+        });
+        d
+    }
+
+    fn files(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
+        let mut d = false;
+        group(ui, |ui| {
+            // Not the full path: it holds the user's name, also in pictures of the page.
+            let file = store::settings_file();
+            row(ui, "Settings file", "settings.json in %APPDATA%\\NetScan", |ui| {
+                if let Some(file) = file.filter(|f| f.exists())
+                    && open_button(ui, "Open")
+                {
+                    win::open(&file.to_string_lossy());
+                }
+            });
+            row(ui, "Data folder", "Settings, known devices and crash reports", |ui| {
+                if let Some(dir) = store::dir().filter(|d| d.exists())
+                    && open_button(ui, "Open folder")
+                {
+                    win::open(&dir.to_string_lossy());
+                }
+            });
+        });
+        muted(ui, "Changes saved to the settings file apply at once, so a copy of it is a backup.");
+        group(ui, |ui| {
+            row(ui, "Reset all settings", "Known devices and the watch list stay", |ui| {
+                if !set.resetting {
+                    set.resetting = ui.button("Reset...").clicked();
+                    return;
+                }
+                if ui.button("Cancel").clicked() {
+                    set.resetting = false;
+                }
+                if ui.button("Reset now").clicked() {
+                    self.cfg = store::Config { watch: std::mem::take(&mut self.cfg.watch), window: self.cfg.window, ..Default::default() };
+                    set.resetting = false;
+                    d = true;
+                }
+            });
         });
         d
     }
@@ -291,9 +381,9 @@ impl App {
         group(ui, |ui| {
             row(ui, "Licence", "MIT", |_| {});
             row(ui, "Maker names", "From the public IEEE list", |_| {});
-            let file = std::env::current_exe().ok().map(|e| e.with_file_name("THIRD-PARTY-NOTICES.txt")).filter(|f| f.exists());
+            let file = std::env::current_exe().ok().map(|e| e.with_file_name("THIRD-PARTY-LICENSES.txt")).filter(|f| f.exists());
             let hint = if file.is_some() { "" } else { "Come with the installed program" };
-            row(ui, "Third-party notices", hint, |ui| {
+            row(ui, "Third-party licences", hint, |ui| {
                 if let Some(file) = file
                     && open_button(ui, "Open")
                 {
@@ -529,7 +619,7 @@ impl App {
         let mut d = false;
         group(ui, |ui| {
             row(ui, "Theme", "", |ui| {
-                let themes = [(Theme::System, "Like Windows"), (Theme::Dark, "Dark"), (Theme::Light, "Light")];
+                let themes = [(Theme::System, "Same as Windows"), (Theme::Light, "Light"), (Theme::Dark, "Dark")];
                 d |= segmented(ui, &mut self.cfg.theme, &themes);
             });
             row(ui, "Accent colour", "Of what is chosen", |ui| {
@@ -577,7 +667,7 @@ impl App {
                 d |= segmented(ui, &mut self.cfg.glass, &kinds);
             });
             if self.cfg.glass != Glass::Off {
-                row(ui, "Tint", "0 is the clearest glass, 100 nearly solid", |ui| {
+                row(ui, "See-through", "0 is the clearest glass, 100 nearly solid", |ui| {
                     slider_look(ui);
                     let r = ui.add(egui::Slider::new(&mut self.cfg.tint, 0..=100).suffix(" %"));
                     self.repaint_look |= r.changed();
@@ -587,6 +677,24 @@ impl App {
         });
         d
     }
+}
+
+/// The keys, in groups; nothing here can be changed.
+fn shortcuts(ui: &mut Ui) -> bool {
+    let mut rest = &KEYS[..];
+    while let Some(((name, _), after)) = rest.split_first() {
+        let end = after.iter().position(|(_, key)| key.is_empty()).unwrap_or(after.len());
+        section(ui, name);
+        group(ui, |ui| {
+            for (what, key) in &after[..end] {
+                row(ui, what, "", |ui| {
+                    ui.label(RichText::new(*key).font(semibold(13.0)).color(pal::muted()));
+                });
+            }
+        });
+        rest = &after[end..];
+    }
+    false
 }
 
 fn about_head(ui: &mut Ui) {
@@ -709,10 +817,28 @@ mod tests {
 
     #[test]
     fn a_setting_is_found_by_its_name_or_its_page() {
-        assert!(look_for("COMPACT") == [(Page::List, "Compact list")]);
+        // The setting comes before its key.
+        assert!(look_for("COMPACT") == [(Page::List, "Compact list"), (Page::Keys, "Compact list")]);
         assert!(look_for("bar status") == [(Page::List, "Status bar")]);
         assert!(look_for("updates").iter().all(|f| f.0 == Page::Updates));
         assert!(look_for("no such setting").is_empty());
+        assert!(look_for("see-through") == [(Page::List, "See-through")]);
+    }
+
+    #[test]
+    fn keys_are_found_on_the_shortcuts_page() {
+        assert!(look_for("fit columns") == [(Page::Keys, "Fit columns")]);
+        assert!(look_for("shortcuts").len() == KEYS.iter().filter(|(_, key)| !key.is_empty()).count());
+        assert!(KEYS[0].1.is_empty(), "the keys start with the name of a group");
+    }
+
+    #[test]
+    fn pages_come_in_the_shared_order() {
+        let names: Vec<&str> = PAGES.iter().map(|p| p.2).collect();
+        let at = |name| names.iter().position(|n| *n == name).unwrap_or(usize::MAX);
+        let shared = ["General", "Appearance", "Shortcuts", "Backup and files", "Updates", "About"];
+        assert!(shared.windows(2).all(|w| at(w[0]) < at(w[1])), "{names:?}");
+        assert_eq!((at("General"), at("Appearance"), at("About")), (0, 1, names.len() - 1));
     }
 
     #[test]
@@ -720,7 +846,7 @@ mod tests {
         let bare = |t: &str| t.split_whitespace().collect::<String>();
         let code = bare(include_str!("settings.rs"));
         for (i, (page, titles)) in TITLES.iter().enumerate() {
-            assert!(*page as usize == i && PAGES[i].0 == *page && !titles.is_empty());
+            assert!(*page as usize == i && PAGES[i].0 == *page && (!titles.is_empty() || *page == Page::Keys));
             for title in *titles {
                 assert!(code.contains(&bare(&format!("(ui, \"{title}\","))), "{title}");
             }

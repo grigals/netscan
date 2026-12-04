@@ -1,8 +1,19 @@
+<div align="center">
+
+<img src="app/assets/icon/colour/png/icon-128.png" width="96" height="96" alt="">
+
 # NetScan
 
-A fast network device watcher for Windows, written in Rust. It lists every device on
-your local network, shows how well each one is connected, and can tell you when one
-appears or drops off.
+**Every device on your network, at a glance.**
+
+A fast network device watcher for Windows: it lists every device on your local network,
+shows how well each one is connected, and can tell you when one appears or drops off.
+
+[![MIT licence](https://img.shields.io/badge/licence-MIT-5B8CFF)](LICENSE)
+[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-5B8CFF)](#install)
+[![Rust 2024](https://img.shields.io/badge/Rust-2024-5B8CFF)](app/Cargo.toml)
+
+</div>
 
 ![Searching the list, opening a device with its live ping, and the mini monitor](docs/demo.gif)
 
@@ -21,7 +32,7 @@ appears or drops off.
 
 </details>
 
-## Features
+## What it does
 
 - **Fast:** scans about 1,000 addresses in a few seconds
 - **Every device:** IP and MAC address, name, maker, first and last seen, and your own note
@@ -33,8 +44,29 @@ appears or drops off.
 - **Mini monitor** (beta): a small window in a corner with the live ping of the devices you watch
 - **Looks at home on Windows:** light and dark, your accent colour, and Acrylic or Mica glass (Windows 11 22H2 or newer)
 - **Export:** text, CSV, tab-separated, HTML, XML or JSON
-- **Updates** (beta): looks for new releases on GitHub and installs them when you say so
 - **Private:** nothing leaves your PC except the update check, which can be turned off
+
+A device turns red after four missed scans in a row. Connection history covers the
+current session only.
+
+## Keys
+
+| Keys | Action |
+| --- | --- |
+| `F5` / `F8` | Scan / stop |
+| `Enter`, or double-click | Open a device |
+| `Ctrl+T`, or click its star | Watch a device |
+| `Ctrl+B` | Side list: names or only icons |
+| `Ctrl+M` | Mini monitor (also in the tray menu) |
+| Right-click the device | Copy IP or MAC address |
+| `Ctrl+C` | Copy whole rows |
+| `Ctrl+F` / `Esc` | Search / clear |
+| `Ctrl+L` | Compact list |
+| `Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`, or `Ctrl` + wheel | Text size of the list |
+| `Ctrl+E` | Fit columns |
+| `Ctrl+,` or `F9` / `Ctrl+F` there | Settings / find a setting |
+
+Settings > Shortcuts lists them all.
 
 ## Install
 
@@ -43,25 +75,11 @@ Run `NetScan-Setup-x.y.z.exe` from the
 current user and needs no administrator rights; remove it again in Windows' Settings > Apps.
 The installer is not code-signed, so Windows SmartScreen may warn about it.
 
-## Use
+Settings and known devices are kept in `%APPDATA%\NetScan`. Changes saved to
+`settings.json` there apply at once. If NetScan ever crashes, it writes a short report to
+`crashes` in that folder; the newest ten are kept for at most 30 days and stay on your PC.
 
-| Action | How |
-| --- | --- |
-| Scan / stop | `F5` / `F8` |
-| Open a device | Double-click, or `Enter` |
-| Watch a device | Click its star, or `Ctrl+T` |
-| Side list: names or only icons | `Ctrl+B`, or its button |
-| Mini monitor | `Ctrl+M`, or the tray menu |
-| Copy IP or MAC address | Right-click the device |
-| Copy whole rows | `Ctrl+C` |
-| Search / clear | `Ctrl+F` / `Esc` |
-| Compact list | `Ctrl+L` |
-| Text size of the list | `Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`, or `Ctrl` + wheel |
-| Fit columns | `Ctrl+E` |
-| Settings / find a setting | `F9` / `Ctrl+F` there |
-
-A device turns red after four missed scans in a row. Connection history covers the
-current session only.
+## Command line
 
 To scan and save without a window, use `/stext`, `/scomma`, `/stab`, `/shtml`, `/sxml`
 or `/sjson`:
@@ -70,10 +88,6 @@ or `/sjson`:
 netscan.exe /scomma devices.csv
 ```
 
-Settings and known devices are kept in `%APPDATA%\NetScan`. Changes saved to
-`settings.json` there apply at once. If NetScan ever crashes, it writes a short report to
-`crashes` in that folder; the newest ten are kept for at most 30 days and stay on your PC.
-
 `netscan.exe --bench` measures the speed of this computer with 5,000 made-up devices, and
 `--bench scan` with your network.
 
@@ -81,8 +95,9 @@ Settings and known devices are kept in `%APPDATA%\NetScan`. Changes saved to
 
 NetScan looks for a new release once a day and only tells you. When you choose to
 download it, the installer is checked against its published SHA-256 sum and runs when you
-close NetScan. In Settings > Updates you can switch the check off, include test versions,
-or use another GitHub address. A copy that was not installed opens the download page instead.
+close NetScan. In Settings > Updates you can switch the check off or include test versions.
+Releases from another GitHub address are shown there but never installed. A copy that was
+not installed opens the download page instead.
 
 Releases after 0.3.0 carry build provenance:
 
@@ -97,42 +112,22 @@ Needs stable Rust and the Visual Studio C++ build tools
 
 ```powershell
 cd app
-cargo build --release
-cargo test
+cargo build --release --locked
 ```
 
 `--no-default-features` leaves the updater and the installer out.
 
-| Path | Content |
-| --- | --- |
-| `app/src/net.rs` | Adapters, ping and ARP, device names, makers |
-| `app/src/engine.rs` | Scan loop |
-| `app/src/ui.rs`, `app/src/ui/` | Main window, settings, device window, mini monitor |
-| `app/src/store.rs` | Settings and known devices |
-| `app/src/export.rs` | Reports |
-| `app/src/update.rs` | Self-update |
-| `app/src/install.rs` | Installing and removing |
-| `app/src/win.rs` | Tray, sounds, Windows calls |
-| `scripts/` | Maker list, licence notices, README pictures |
+## Contributing
 
-## Release
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how the code is laid out, the checks to run and
+how a release is made, and [SECURITY.md](SECURITY.md) for reporting a security problem.
 
-1. Raise `version` in `app/Cargo.toml`, build once so `Cargo.lock` follows, and commit.
-2. After a dependency change, run `python scripts/make_notices.py THIRD-PARTY-NOTICES.txt`.
-3. Push a tag that matches the version:
+## Disclaimer
 
-   ```powershell
-   git tag v0.2.0
-   git push origin v0.2.0
-   ```
-
-[The workflow](.github/workflows/release.yml) runs the same checks and build as CI, then publishes that exe as
-the installer with its checksum and provenance, as a pre-release. The installer is the program itself
-under another name. Self-update takes the newest release that is not a pre-release, unless test
-versions are included. It uses no credentials, so the repository must be
-public (`REPO` in `app/src/update.rs`). Once it is tested, offer it to
-everyone with `gh release edit v0.2.0 --prerelease=false --latest`.
+NetScan is provided as is, without warranty of any kind. Scan only networks you are allowed
+to scan. NetScan is not affiliated with or endorsed by Microsoft or any maker whose name it
+shows; maker names come from the public IEEE list.
 
 ## Licence
 
-[MIT](LICENSE). Third-party licences are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+[MIT](LICENSE). Third-party licences are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

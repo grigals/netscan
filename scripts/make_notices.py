@@ -1,5 +1,5 @@
-"""Writes THIRD-PARTY-NOTICES.txt: the licences of everything the Windows build contains.
-usage: python scripts/make_notices.py THIRD-PARTY-NOTICES.txt"""
+"""Writes THIRD-PARTY-LICENSES.txt: the licences of everything the Windows build contains.
+usage: python scripts/make_notices.py THIRD-PARTY-LICENSES.txt"""
 import json, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
