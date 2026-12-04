@@ -46,6 +46,17 @@ impl Source {
     pub fn of(cfg: &crate::store::Config) -> Self {
         Source { repo: cfg.repository.clone(), test_versions: cfg.test_versions }
     }
+
+    /// A matching checksum only proves the file is the one published beside it, not that the
+    /// publisher is us, so releases from another address are shown but never installed.
+    pub fn may_install(&self) -> bool {
+        self.repo.eq_ignore_ascii_case(REPO)
+    }
+}
+
+/// Can the newer version be downloaded and installed here, rather than only shown?
+pub fn can_install(source: &Source) -> bool {
+    installed() && source.may_install()
 }
 
 /// Accepts "owner/name" and a pasted GitHub address; gives owner/name.
@@ -175,6 +186,9 @@ fn work(ctx: &eframe::egui::Context, job: impl Fn(&dyn Fn(Status)) -> Result<Sta
 }
 
 fn fetch(rel: &Release, source: &Source, tell: &dyn Fn(Status)) -> Result<Status, String> {
+    if !source.may_install() {
+        return Err("updates from another address are only shown, not installed".into());
+    }
     let want = format!("NetScan-Setup-{}.exe", rel.tag_name.trim_start_matches('v'));
     let asset = |name: &str| rel.assets.iter().find(|a| a.name == name).ok_or(format!("the release has no {name}"));
     let (setup, sums) = (asset(&want)?, asset(SUMS)?);
@@ -336,6 +350,16 @@ mod tests {
         assert!(!ok("https://github.com/other/netscan/releases/download/v1.0.0/a"));
         assert!(!ok("https://github.com.example.com/grigals/netscan/releases/download/a"));
         assert!(!ok("short"));
+    }
+
+    #[test]
+    fn updates_from_another_address_are_only_shown() {
+        let from = |repo: &str| Source { repo: repo.into(), test_versions: false };
+        assert!(from(REPO).may_install() && from("Grigals/NetScan").may_install());
+        assert!(!from("someone/netscan").may_install());
+        let rel = parse(r#"{"tag_name":"v999.0.0","assets":[]}"#).unwrap().remove(0);
+        let err = fetch(&rel, &from("someone/netscan"), &|_| panic!("nothing may be downloaded")).err();
+        assert_eq!(err.as_deref(), Some("updates from another address are only shown, not installed"));
     }
 
     #[test]

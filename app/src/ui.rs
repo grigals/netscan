@@ -508,7 +508,9 @@ impl App {
             }
             Cmd::AllSeen => self.mark_seen(|_| true),
             Cmd::CheckUpdate => update::check_now(ctx.clone(), update::Source::of(&self.cfg)),
-            Cmd::DownloadUpdate if update::installed() => update::download_now(ctx.clone(), update::Source::of(&self.cfg)),
+            Cmd::DownloadUpdate if update::can_install(&update::Source::of(&self.cfg)) => {
+                update::download_now(ctx.clone(), update::Source::of(&self.cfg))
+            }
             Cmd::DownloadUpdate => win::open(&update::releases_page(&self.cfg.repository)),
             Cmd::InstallUpdate => {
                 update::relaunch();

@@ -239,7 +239,8 @@ impl App {
     fn updates(&mut self, ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) -> bool {
         let mut d = false;
         ui.spacing_mut().item_spacing.y = 8.0;
-        card(ui, |ui| update_card(ui, cmds));
+        let can_install = update::can_install(&update::Source::of(&self.cfg));
+        card(ui, |ui| update_card(ui, can_install, cmds));
         let cfg = &mut self.cfg;
         group(ui, |ui| d |= switch_row(ui, "Check automatically", "Once a day; nothing is downloaded until you ask", &mut cfg.auto_update));
         group(ui, |ui| d |= switch_row(ui, "Include test versions", "Newer, but less tried", &mut cfg.test_versions));
@@ -259,9 +260,9 @@ impl App {
                 }
             });
         });
-        if cfg.repository != update::REPO {
+        if !update::Source::of(cfg).may_install() {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(pal::dark_amber(), "Updates come from another address. Use only one you trust.");
+                ui.colored_label(pal::dark_amber(), "Updates from another address are shown, never installed.");
                 if ui.link("Use the usual one").clicked() {
                     cfg.repository = update::REPO.to_owned();
                     set.repo = cfg.repository.clone();
@@ -606,7 +607,7 @@ fn about_head(ui: &mut Ui) {
 }
 
 /// How it stands with updates, and the one thing to do about it.
-fn update_card(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
+fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
     let here = format!("NetScan {}", env!("CARGO_PKG_VERSION"));
     let status = update::status();
     let (glyph, colour, title, more) = match &status {
@@ -619,7 +620,7 @@ fn update_card(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         Status::Failed(e) => (ic::WARN, pal::dark_amber(), "That didn't work".to_owned(), e.clone()),
     };
     let action = match &status {
-        Status::Available(_) if update::installed() => Some((ic::DOWNLOAD, "Download", Cmd::DownloadUpdate)),
+        Status::Available(_) if can_install => Some((ic::DOWNLOAD, "Download", Cmd::DownloadUpdate)),
         Status::Available(_) => Some((ic::OPEN, "Open the download page", Cmd::DownloadUpdate)),
         Status::Ready(..) => Some((ic::SYNC, "Restart to update", Cmd::InstallUpdate)),
         Status::Checking | Status::Downloading(_) => None,
