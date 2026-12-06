@@ -1,3 +1,14 @@
+> [!NOTE]
+> **DEVELOPER NOTE**
+>
+> This is my attempt to re-write a modern vibe coded alternative to a network scanner tool I use for debugging a large network.
+> First try in working with Rust as per latest trends.
+>
+> Feel free to submit ideas or a PR.
+
+
+
+
 <div align="center">
 
 <img src="app/assets/icon/colour/png/icon-128.png" width="96" height="96" alt="">
