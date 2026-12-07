@@ -47,6 +47,8 @@ pub struct Log {
     owners: HashMap<u32, Vec<(u64, Mac)>>,
     /// For each device, its last move: from which address, to which, and in which scan.
     moves: HashMap<Mac, (u32, u32, u64)>,
+    /// For each address, the scan of its latest answer and who gave it.
+    heard: HashMap<u32, (u64, Mac)>,
     /// For each address, the last scan in which two devices answered for it.
     clashes: HashMap<u32, u64>,
 }
@@ -54,14 +56,14 @@ pub struct Log {
 impl Log {
     /// Notes that `mac` answered for `ip` in scan `n`.
     pub fn answered(&mut self, n: u64, ip: u32, mac: Mac) {
-        let v = self.owners.entry(ip).or_default();
-        if let Some(&(scan, last)) = v.last()
+        if let Some((scan, last)) = self.heard.insert(ip, (n, mac))
             && last != mac
             && scan == n
         {
             // Nobody hands an address over within one scan: both devices hold it now.
             self.clashes.insert(ip, n);
         }
+        let v = self.owners.entry(ip).or_default();
         if v.last().map(|(_, m)| *m) != Some(mac) {
             v.push((n, mac));
         }
