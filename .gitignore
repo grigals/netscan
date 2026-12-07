@@ -40,7 +40,7 @@ rustc-ice-*.txt
 *.jpg
 !/docs/*.png
 !/docs/*.gif
-!/app/assets/icon/colour/png/icon-64.png
+!/app/assets/icon/colour/png/icon-*.png
 
 # Python, editors, OS
 __pycache__/
