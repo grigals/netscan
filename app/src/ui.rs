@@ -104,7 +104,7 @@ pub struct App {
     settings: Option<Settings>,
     show: Show,
     /// How many devices each filter has.
-    counts: [usize; 6],
+    counts: [usize; Show::EVERY.len()],
     find_focus: bool,
     find: String,
     note: String,
@@ -360,7 +360,7 @@ impl App {
             properties: None,
             settings: None,
             show: Show::All,
-            counts: [0; 6],
+            counts: [0; Show::EVERY.len()],
             find_focus: false,
             find: typed.unwrap_or_default(),
             note: String::new(),
@@ -399,6 +399,19 @@ impl App {
             Some("watch") => app.run(&cc.egui_ctx, Cmd::Watch),
             Some("about") => app.run(&cc.egui_ctx, Cmd::About),
             Some("mini") => app.run(&cc.egui_ctx, Cmd::Mini),
+            Some("problems") => app.show = Show::Problems,
+            Some("problem") => {
+                let d = app
+                    .s
+                    .state()
+                    .devices
+                    .iter()
+                    .find(|d| d.problem.is_some())
+                    .cloned();
+                if let Some(d) = d {
+                    app.properties = Some(Properties::new(&d, &app.s, &cc.egui_ctx));
+                }
+            }
             _ => {}
         }
         app
@@ -436,9 +449,13 @@ impl App {
         list.retain(|d| self.show.takes(d, &self.cfg.watch));
         self.rows = list
             .into_iter()
-            .map(|dev| Row {
-                cells: Col::ALL.iter().map(|c| dev.cell(*c)).collect(),
-                dev,
+            .map(|dev| {
+                let mut cells: Vec<String> = Col::ALL.iter().map(|c| dev.cell(*c)).collect();
+                // Here the information is what's wrong, so it can be read and searched.
+                if let (Show::Problems, Some(p)) = (self.show, &dev.problem) {
+                    cells[Col::Info as usize] = format!("{}: {}", p.kind.title(), p.text);
+                }
+                Row { cells, dev }
             })
             .collect();
         let what = self.find.trim().to_lowercase();
@@ -898,6 +915,19 @@ impl App {
                                 &row.dev,
                             );
                             left = z.first;
+                            if let Some(p) = &row.dev.problem {
+                                let spot = Rect::from_min_size(
+                                    pos2(cell.min.x + 8.0, cell.center().y - z.tile / 2.0),
+                                    Vec2::splat(z.tile),
+                                );
+                                if ui.rect_contains_pointer(spot) {
+                                    resp.clone().on_hover_text_at_pointer(format!(
+                                        "{}\n{}",
+                                        p.kind.title(),
+                                        p.text
+                                    ));
+                                }
+                            }
                             let on = store::watches(&self.cfg.watch, &row.dev);
                             let spot = Rect::from_center_size(
                                 pos2(
@@ -949,6 +979,7 @@ impl App {
                             _ if !row.dev.active => pal::faint(),
                             Col::Ping => ping_color(&row.dev),
                             Col::Reliability if row.dev.unstable() => pal::dark_amber(),
+                            Col::Info if self.show == Show::Problems => pal::red(),
                             Col::Mac | Col::First | Col::Last | Col::Count | Col::Active => {
                                 pal::muted()
                             }
@@ -996,6 +1027,9 @@ impl App {
         if n == 0 {
             let t = if self.show == Show::Watched && self.cfg.watch.is_empty() {
                 "Nothing is monitored yet. Click the star next to a device."
+            } else if self.show == Show::Problems && self.find.trim().is_empty() {
+                "No problems found. Two devices on one address, a router that changed, and \
+                 devices that move show up here."
             } else if self.show == Show::New && self.find.trim().is_empty() {
                 "No new devices. One that was never seen before shows up here until you open it."
             } else if self.show != Show::All || !self.find.trim().is_empty() {

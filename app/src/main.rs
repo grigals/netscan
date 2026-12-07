@@ -7,6 +7,7 @@ mod export;
 #[cfg(feature = "installer")]
 mod install;
 mod net;
+mod problems;
 mod store;
 mod ui;
 mod update;
