@@ -1,4 +1,4 @@
-//! Talking to the network: adapters, ARP probes and device names.
+//! Talking to the network: adapters, ARP probes, echo requests and device names.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
@@ -190,11 +190,21 @@ pub fn arp(ip: u32, adapter: &Adapter) -> Option<Mac> {
     }
 }
 
-/// Milliseconds an address takes to answer an echo request. Unlike `arp` it keeps the cached
-/// hardware address, so it also reaches Wi-Fi devices that miss broadcasts.
-pub fn echo(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<u32> {
-    // SAFETY: the buffers outlive the waiting call and their true sizes are given; the reply
-    // is aligned, and all zeroes when there was none. The handle is closed once.
+/// What came back for one echo request.
+struct Reply {
+    status: u32,
+    from: u32,
+    ms: u32,
+}
+
+/// One echo request; `ttl` limits how many routers it may pass.
+fn icmp(ip: u32, adapter: &Adapter, ttl: Option<u8>, timeout_ms: u32) -> Option<Reply> {
+    let options = ttl.map(|ttl| IP_OPTION_INFORMATION {
+        Ttl: ttl,
+        ..Default::default()
+    });
+    // SAFETY: the buffers and the options outlive the waiting call and their true sizes are
+    // given; the reply is aligned, and all zeroes when there was none. The handle is closed once.
     unsafe {
         let h = IcmpCreateFile();
         if h as isize == -1 {
@@ -212,18 +222,70 @@ pub fn echo(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<u32> {
             ip.to_be(),
             data.as_ptr() as _,
             data.len() as u16,
-            null(),
+            options.as_ref().map_or(null(), |o| o as *const _),
             buf.as_mut_ptr() as _,
             std::mem::size_of_val(&buf) as u32,
             timeout_ms,
         );
         let reply = &*(buf.as_ptr() as *const ICMP_ECHO_REPLY);
-        // "Unreachable" also counts as a reply, sent by this computer or a router.
-        let ok = n > 0 && reply.Status == 0 && reply.Address == ip.to_be();
-        let ms = reply.RoundTripTime;
+        let got = Reply {
+            status: reply.Status,
+            from: u32::from_be(reply.Address),
+            ms: reply.RoundTripTime,
+        };
         IcmpCloseHandle(h);
-        ok.then_some(ms)
+        (n > 0).then_some(got)
     }
+}
+
+/// Milliseconds an address takes to answer an echo request. Unlike `arp` it keeps the cached
+/// hardware address, so it also reaches Wi-Fi devices that miss broadcasts.
+pub fn echo(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<u32> {
+    let r = icmp(ip, adapter, None, timeout_ms)?;
+    // "Unreachable" also counts as a reply, sent by this computer or a router.
+    (r.status == IP_SUCCESS && r.from == ip).then_some(r.ms)
+}
+
+/// Who answered an echo request that may pass only so many routers.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct HopAnswer {
+    pub from: u32,
+    pub ms: u32,
+    /// The destination itself answered.
+    pub reached: bool,
+}
+
+/// Sends an echo request to `ip` that may pass `ttl - 1` routers; the router where it runs
+/// out answers, or the destination when it is that close.
+pub fn hop(ip: u32, adapter: &Adapter, ttl: u8, timeout_ms: u32) -> Option<HopAnswer> {
+    let r = icmp(ip, adapter, Some(ttl), timeout_ms)?;
+    let reached = r.status == IP_SUCCESS && r.from == ip;
+    (reached || r.status == IP_TTL_EXPIRED_TRANSIT).then_some(HopAnswer {
+        from: r.from,
+        ms: r.ms,
+        reached,
+    })
+}
+
+/// An address, or a name to look up, as someone typed it.
+pub fn resolve(text: &str) -> Option<u32> {
+    use std::net::ToSocketAddrs;
+    let t = text.trim();
+    if let Some(ip) = parse_ip(t) {
+        return Some(ip);
+    }
+    // Only names: no ports, paths or spaces.
+    let plain = !t.is_empty()
+        && t.len() <= 253
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    if !plain {
+        return None;
+    }
+    (t, 0).to_socket_addrs().ok()?.find_map(|a| match a {
+        SocketAddr::V4(v4) => Some(u32::from(*v4.ip())),
+        SocketAddr::V6(_) => None,
+    })
 }
 
 /// Echo request to a device that was seen before; also says who answered.
@@ -562,7 +624,7 @@ fn tag(xml: &str, name: &str) -> String {
 }
 
 /// Name from the network's DNS server (Windows also tries LLMNR here).
-fn dns_name(ip: u32) -> Option<String> {
+pub fn dns_name(ip: u32) -> Option<String> {
     let sa = inet(ip);
     let mut host = [0u16; 256];
     // SAFETY: the address and the buffer live through the call, with their true sizes.

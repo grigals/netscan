@@ -200,18 +200,20 @@ impl App {
         let rows = !self.rows.is_empty();
         ui.set_min_width(250.0);
         let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
-            if ui
-                .add_enabled(on, Button::new(text).shortcut_text(key))
-                .clicked()
-            {
+            let r = ui.add_enabled(on, Button::new(text).shortcut_text(key));
+            if r.clicked() {
                 cmds.push(c);
                 ui.close();
             }
+            // Where it went, so a mark can follow it.
+            r.rect
         };
         item(ui, !scanning, "Start scanning", "F5", Cmd::Start);
         item(ui, scanning, "Stop scanning", "F8", Cmd::Stop);
         ui.separator();
         item(ui, any, "Device details", "Enter", Cmd::Properties);
+        let route = item(ui, true, "Trace route...", "", Cmd::Route);
+        beta(ui.painter(), route.right_center() - vec2(6.0, 0.0));
         item(ui, any, "Monitor or stop monitoring", "Ctrl+T", Cmd::Star);
         item(ui, any, "Copy selected", "Ctrl+C", Cmd::Copy);
         item(ui, rows, "Select all", "Ctrl+A", Cmd::SelectAll);

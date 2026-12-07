@@ -49,6 +49,8 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Every device:** IP and MAC address, name, maker, first and last seen, and your own note
 - **Connection quality:** ping time, reliability and history over the last 20 scans; unstable devices turn amber
 - **Live ping:** double-click a device for a graph with average, best, worst, jitter and lost answers
+- **Trace route** (beta): every router on the way to a device or any address, with loss and
+  times per router, refreshed each second like MTR
 - **Alerts** (beta): sounds, tray messages or your own commands when a device appears or leaves
 - **Monitored devices** (beta): star the devices you care about, and get alerts only for those
 - **New devices** (beta): a filter for devices never seen before, and alerts only for those

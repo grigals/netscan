@@ -28,6 +28,7 @@ pub mod ic {
     pub const STAR: char = '\u{E734}';
     pub const STAR_ON: char = '\u{E735}';
     pub const NEW: char = '\u{E710}';
+    pub const ROUTE: char = '\u{E8F0}';
     pub const MINI: char = '\u{E7C4}';
     pub const NETWORK: char = '\u{E701}';
     pub const BELL: char = '\u{EA8F}';

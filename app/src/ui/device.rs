@@ -161,7 +161,7 @@ impl App {
             .cloned();
         let Some(dev) = dev else { return };
         let v: Vec<Option<u32>> = p.live.samples();
-        let (mut done, mut left, mut watch) = (false, false, false);
+        let (mut done, mut left, mut watch, mut trace) = (false, false, false, false);
         let frame = egui::Frame::window(&ctx.global_style())
             .fill(pal::solid())
             .inner_margin(egui::Margin::same(14));
@@ -190,6 +190,8 @@ impl App {
                             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                                 done = close_button(ui);
                                 watch = star_button(ui, store::watches(&self.cfg.watch, &dev));
+                                trace = icon_button(ui, true, ic::ROUTE, "Trace route (beta)")
+                                    .clicked();
                             });
                         });
                         ui.add_space(6.0);
@@ -259,6 +261,9 @@ impl App {
             });
         if watch {
             self.toggle_watch(&dev);
+        }
+        if trace {
+            self.open_route(ctx, Some(dev.ip));
         }
         if left || done {
             self.s.save();
