@@ -28,6 +28,7 @@ pub mod ic {
     pub const STAR: char = '\u{E734}';
     pub const STAR_ON: char = '\u{E735}';
     pub const NEW: char = '\u{E710}';
+    pub const PROBLEM: char = '\u{E783}';
     pub const MINI: char = '\u{E7C4}';
     pub const NETWORK: char = '\u{E701}';
     pub const BELL: char = '\u{EA8F}';
@@ -572,6 +573,8 @@ pub enum Tail {
     Nothing,
     Count(usize),
     Beta,
+    /// A count, and the mark of what has not been tried much yet.
+    CountBeta(usize),
     Dot,
 }
 
@@ -637,7 +640,7 @@ pub fn nav(
             p.circle_filled(r.right_top() + vec2(-9.0, 9.0), 3.5, pal::accent());
         }
         resp.on_hover_text(match tail {
-            Tail::Count(n) => format!("{text}: {n}"),
+            Tail::Count(n) | Tail::CountBeta(n) => format!("{text}: {n}"),
             _ => text.to_owned(),
         });
         return clicked;
@@ -668,6 +671,16 @@ pub fn nav(
             );
         }
         Tail::Beta => beta(p, end + vec2(4.0, 0.0)),
+        Tail::CountBeta(n) => {
+            let count = p.text(
+                end,
+                Align2::RIGHT_CENTER,
+                n,
+                FontId::proportional(12.0),
+                pal::faint(),
+            );
+            beta(p, pos2(count.min.x - 6.0, end.y));
+        }
         Tail::Dot => {
             p.circle_filled(end, 4.0, pal::accent());
         }
@@ -987,6 +1000,13 @@ pub fn tile(p: &Painter, r: Rect, d: &Device) {
             Stroke::new(1.2, pal::alpha(pal::accent(), 190)),
             StrokeKind::Inside,
         );
+    }
+    if d.problem.is_some() {
+        // A red dot in the corner, ringed so it stands apart from the tile.
+        let at = r.right_top() + vec2(-1.0, 1.0);
+        let size = (r.height() * 0.18).max(3.0);
+        p.circle_filled(at, size + 1.2, pal::solid());
+        p.circle_filled(at, size, pal::red());
     }
 }
 

@@ -1,6 +1,7 @@
 //! The scanner. It runs beside the window, so the window never waits for it.
 
 use crate::net::{self, Adapter, Mac};
+use crate::problems::{self, Log};
 use crate::store::{self, Config, Device, Sample};
 use crate::win::Change;
 use std::collections::HashSet;
@@ -34,6 +35,8 @@ pub struct State {
     /// Devices still being asked for their name.
     pub naming: usize,
     baseline: bool,
+    /// Who answered for which address, for finding problems.
+    log: Log,
 }
 
 pub enum Order {
@@ -195,6 +198,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
             rtt: None,
             missed: 0,
             history: Vec::new(),
+            problem: None,
         };
         for k in 0..store::HISTORY as u32 {
             d.push_sample(if misses >> k & 1 == 1 {
@@ -203,6 +207,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
                 Sample::Ping(1 + (host * 7 + k * 5) % (4 + host))
             });
         }
+        d.problem = demo_problem(host, base);
         devices.push(d);
     }
     let watch = devices
@@ -239,6 +244,28 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
         orders: Mutex::new(orders),
         names: Mutex::new(names),
     })
+}
+
+/// Two made-up problems, so pictures of the list show some.
+fn demo_problem(host: u32, base: u32) -> Option<problems::Problem> {
+    let (kind, text) = match host {
+        40 => (
+            problems::Kind::Conflict,
+            format!(
+                "{} is answered in turn by this device and 02-5A-11-0C-7E-21. Two devices are probably set to the same address.",
+                net::ip_str(base + host)
+            ),
+        ),
+        55 => (
+            problems::Kind::Moved,
+            format!(
+                "Changed its address from {} in this session.",
+                net::ip_str(base + 54)
+            ),
+        ),
+        _ => return None,
+    };
+    Some(problems::Problem { kind, text })
 }
 
 /// Which adapter and addresses the settings ask for, or what's wrong.
@@ -394,7 +421,9 @@ pub fn scan(s: &Arc<Shared>) {
         if !stopped {
             gone = left_watched_ip(&st.devices, n, &cfg.watch);
         }
-        merge_moved(&mut st.devices, n);
+        for (mac, from, to) in merge_moved(&mut st.devices, n) {
+            st.log.moved(n, mac, from, to);
+        }
         if !stopped {
             record(&mut st.devices, n, (lo, hi), adapter.gateway);
             for d in st.devices.iter_mut().filter(|d| d.active && d.seen != n) {
@@ -411,6 +440,8 @@ pub fn scan(s: &Arc<Shared>) {
             st.baseline = true;
             st.last_ms = Some(start.elapsed().as_millis() as u64);
         }
+        let st = &mut *st;
+        problems::check(&mut st.devices, &st.log, n, adapter.gateway);
         st.scanning = false;
     }
     for d in gone {
@@ -507,6 +538,7 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
                     rtt: None,
                     missed: 0,
                     history: Vec::new(),
+                    problem: None,
                 });
                 let i = st.devices.len() - 1;
                 if st.baseline && !moved && mac != adapter.mac {
@@ -516,6 +548,7 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
                 i
             }
         };
+        st.log.answered(n, ip, mac);
         let d = &mut st.devices[i];
         if d.seen != n {
             d.count = d.count.saturating_add(1);
@@ -604,7 +637,9 @@ fn left_watched_ip(list: &[Device], n: u64, watch: &[String]) -> Vec<Device> {
 }
 
 /// A device that came back under another address keeps its history and text.
-fn merge_moved(list: &mut Vec<Device>, n: u64) {
+/// Returns who moved: hardware address, old and new address.
+fn merge_moved(list: &mut Vec<Device>, n: u64) -> Vec<(Mac, u32, u32)> {
+    let mut moves = Vec::new();
     let mut i = 0;
     while i < list.len() {
         let old = &list[i];
@@ -619,6 +654,7 @@ fn merge_moved(list: &mut Vec<Device>, n: u64) {
         };
         let old = list.remove(i);
         let d = &mut list[if t > i { t - 1 } else { t }];
+        moves.push((d.mac, old.ip, d.ip));
         d.first = d.first.min(old.first);
         d.fresh |= old.fresh;
         d.count = d.count.saturating_add(old.count);
@@ -635,6 +671,7 @@ fn merge_moved(list: &mut Vec<Device>, n: u64) {
             d.info = old.info;
         }
     }
+    moves
 }
 
 fn name_worker(s: &Shared, jobs: &Mutex<Receiver<(Mac, u32, u32)>>) {
@@ -684,13 +721,14 @@ mod tests {
             rtt: None,
             missed: 0,
             history: Vec::new(),
+            problem: None,
         }
     }
 
     #[test]
     fn moved_device_keeps_history() {
         let mut v = vec![dev(1, 1, 5, "Tablet"), dev(2, 2, 1, "")];
-        merge_moved(&mut v, 2);
+        assert_eq!(merge_moved(&mut v, 2), [([1; 6], 1, 2)]);
         assert_eq!(v.len(), 1);
         assert_eq!(
             (v[0].ip, v[0].count, v[0].user.as_str(), v[0].first),

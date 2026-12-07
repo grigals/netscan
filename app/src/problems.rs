@@ -1,0 +1,268 @@
+//! Problems on the network: two devices on one address, a router whose hardware changed,
+//! one device on several addresses, and devices that moved. Only this session counts.
+
+use crate::net::{self, Mac};
+use crate::store::{Device, HISTORY};
+use std::collections::HashMap;
+
+/// Scans a problem stays listed after it last happened.
+const RECENT: u64 = HISTORY as u64;
+/// Changes of owner in `RECENT` scans that make an address a conflict.
+const CONFLICT_CHANGES: usize = 2;
+
+/// The most serious first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Kind {
+    /// Two devices take turns answering for one address.
+    Conflict,
+    /// The router answers with another hardware address than before.
+    Router,
+    /// One device answers for several addresses at once.
+    Shared,
+    /// The device changed its address.
+    Moved,
+}
+
+impl Kind {
+    pub fn title(self) -> &'static str {
+        match self {
+            Kind::Conflict => "Address conflict",
+            Kind::Router => "Router changed",
+            Kind::Shared => "Several addresses",
+            Kind::Moved => "Address changed",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Problem {
+    pub kind: Kind,
+    pub text: String,
+}
+
+/// What happened in this session, as far as the checks need it.
+#[derive(Default)]
+pub struct Log {
+    /// For each address, which device answered from which scan on; oldest first.
+    owners: HashMap<u32, Vec<(u64, Mac)>>,
+    /// For each device, its last move: from which address, to which, and in which scan.
+    moves: HashMap<Mac, (u32, u32, u64)>,
+}
+
+impl Log {
+    /// Notes that `mac` answered for `ip` in scan `n`.
+    pub fn answered(&mut self, n: u64, ip: u32, mac: Mac) {
+        let v = self.owners.entry(ip).or_default();
+        if v.last().map(|(_, m)| *m) != Some(mac) {
+            v.push((n, mac));
+        }
+        // The last change before the window stays: it says who held the address then.
+        if let Some(old) = v.iter().rposition(|(s, _)| s + RECENT < n) {
+            v.drain(..old);
+        }
+    }
+
+    pub fn moved(&mut self, n: u64, mac: Mac, from: u32, to: u32) {
+        self.moves.insert(mac, (from, to, n));
+    }
+
+    /// Who answered for `ip` lately, oldest first, and how often that changed.
+    fn owners(&self, ip: u32, n: u64) -> (Vec<Mac>, usize) {
+        let Some(v) = self.owners.get(&ip) else {
+            return (Vec::new(), 0);
+        };
+        let changes = v.iter().skip(1).filter(|(s, _)| s + RECENT >= n).count();
+        let mut who: Vec<Mac> = Vec::new();
+        for (_, m) in v {
+            if !who.contains(m) {
+                who.push(*m);
+            }
+        }
+        (who, changes)
+    }
+}
+
+/// Gives every device its most serious problem after scan `n`, or none.
+pub fn check(list: &mut [Device], log: &Log, n: u64, gateway: Option<u32>) {
+    let found: Vec<Option<Problem>> = list
+        .iter()
+        .map(|d| find(list, log, n, gateway, d))
+        .collect();
+    for (d, p) in list.iter_mut().zip(found) {
+        d.problem = p;
+    }
+}
+
+fn find(list: &[Device], log: &Log, n: u64, gateway: Option<u32>, d: &Device) -> Option<Problem> {
+    if d.seen == 0 {
+        return None;
+    }
+    let mut all = Vec::new();
+    let (owners, changes) = log.owners(d.ip, n);
+    let others: Vec<String> = owners
+        .iter()
+        .filter(|m| **m != d.mac)
+        .map(net::mac_str)
+        .collect();
+    let router = Some(d.ip) == gateway;
+    let current = owners.last() == Some(&d.mac);
+    if changes >= CONFLICT_CHANGES && owners.contains(&d.mac) {
+        let mut text = format!(
+            "{} is answered in turn by this device and {}.",
+            net::ip_str(d.ip),
+            others.join(", ")
+        );
+        text += if router {
+            " Something may be pretending to be the router (ARP spoofing)."
+        } else {
+            " Two devices are probably set to the same address."
+        };
+        all.push(Problem {
+            kind: Kind::Conflict,
+            text,
+        });
+    } else if router && changes >= 1 && current {
+        all.push(Problem {
+            kind: Kind::Router,
+            text: format!(
+                "The router's hardware address changed from {}. Expected when the router was \
+                 replaced; otherwise something may be pretending to be it.",
+                others.join(", ")
+            ),
+        });
+    }
+    let twins: Vec<String> = list
+        .iter()
+        .filter(|o| o.mac == d.mac && o.ip != d.ip && o.active && o.seen.abs_diff(d.seen) <= 1)
+        .map(|o| net::ip_str(o.ip))
+        .collect();
+    if d.active && !twins.is_empty() {
+        all.push(Problem {
+            kind: Kind::Shared,
+            text: format!(
+                "The same hardware address also answers for {}. Normal for a server with \
+                 several addresses; otherwise a sign of a proxy or of spoofing.",
+                twins.join(", ")
+            ),
+        });
+    }
+    if let Some(&(from, to, when)) = log.moves.get(&d.mac)
+        && to == d.ip
+        && when + RECENT >= n
+    {
+        all.push(Problem {
+            kind: Kind::Moved,
+            text: format!(
+                "Changed its address from {} in this session.",
+                net::ip_str(from)
+            ),
+        });
+    }
+    all.into_iter().min_by_key(|p| p.kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dev(mac: u8, ip: u32, seen: u64) -> Device {
+        Device {
+            mac: [2, 0, 0, 0, 0, mac],
+            ip,
+            seen,
+            active: true,
+            ..Device::default()
+        }
+    }
+
+    fn kinds(list: &[Device]) -> Vec<Option<Kind>> {
+        list.iter()
+            .map(|d| d.problem.as_ref().map(|p| p.kind))
+            .collect()
+    }
+
+    #[test]
+    fn two_devices_taking_turns_on_one_address_are_a_conflict() {
+        let mut log = Log::default();
+        let mut list = [dev(1, 5, 3), dev(2, 5, 2)];
+        for (n, mac) in [(1, 1), (2, 2), (3, 1)] {
+            log.answered(n, 5, [2, 0, 0, 0, 0, mac]);
+        }
+        check(&mut list, &log, 3, None);
+        assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
+        let text = &list[0].problem.as_ref().unwrap().text;
+        assert!(text.contains("02-00-00-00-00-02") && text.contains("same address"));
+    }
+
+    #[test]
+    fn one_handover_is_not_a_conflict() {
+        let mut log = Log::default();
+        let mut list = [dev(1, 5, 1), dev(2, 5, 2)];
+        log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
+        log.answered(2, 5, [2, 0, 0, 0, 0, 2]);
+        check(&mut list, &log, 2, None);
+        assert_eq!(kinds(&list), [None, None]);
+    }
+
+    #[test]
+    fn a_new_router_is_noticed_once_and_then_forgotten() {
+        let mut log = Log::default();
+        let mut list = [dev(1, 1, 1), dev(2, 1, 2)];
+        log.answered(1, 1, [2, 0, 0, 0, 0, 1]);
+        log.answered(2, 1, [2, 0, 0, 0, 0, 2]);
+        check(&mut list, &log, 2, Some(1));
+        assert_eq!(kinds(&list), [None, Some(Kind::Router)]);
+        let later = 2 + RECENT + 1;
+        log.answered(later, 1, [2, 0, 0, 0, 0, 2]);
+        list[1].seen = later;
+        check(&mut list, &log, later, Some(1));
+        assert_eq!(kinds(&list), [None, None]);
+    }
+
+    #[test]
+    fn a_spoofed_router_is_a_conflict() {
+        let mut log = Log::default();
+        let mut list = [dev(1, 1, 4), dev(9, 1, 3)];
+        for (n, mac) in [(1, 1), (2, 9), (3, 9), (4, 1)] {
+            log.answered(n, 1, [2, 0, 0, 0, 0, mac]);
+        }
+        check(&mut list, &log, 4, Some(1));
+        assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
+        assert!(list[0].problem.as_ref().unwrap().text.contains("spoofing"));
+    }
+
+    #[test]
+    fn one_device_on_two_addresses_is_shown_on_both() {
+        let mut list = [dev(1, 5, 2), dev(1, 6, 2), dev(2, 7, 2)];
+        check(&mut list, &Log::default(), 2, None);
+        assert_eq!(kinds(&list), [Some(Kind::Shared), Some(Kind::Shared), None]);
+    }
+
+    #[test]
+    fn a_move_is_shown_for_a_while() {
+        let mut log = Log::default();
+        log.moved(2, [2, 0, 0, 0, 0, 1], 5, 6);
+        let mut list = [dev(1, 6, 2)];
+        check(&mut list, &log, 2, None);
+        assert_eq!(kinds(&list), [Some(Kind::Moved)]);
+        check(&mut list, &log, 3 + RECENT, None);
+        assert_eq!(kinds(&list), [None]);
+    }
+
+    #[test]
+    fn devices_not_seen_in_this_session_have_no_problems() {
+        let mut list = [dev(1, 5, 0), dev(1, 6, 0)];
+        check(&mut list, &Log::default(), 1, None);
+        assert_eq!(kinds(&list), [None, None]);
+    }
+
+    #[test]
+    fn the_log_keeps_who_held_an_address_before_the_window() {
+        let mut log = Log::default();
+        log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
+        log.answered(2, 5, [2, 0, 0, 0, 0, 2]);
+        log.answered(100, 5, [2, 0, 0, 0, 0, 2]);
+        let (who, changes) = log.owners(5, 100);
+        assert_eq!((who.len(), changes), (1, 0));
+    }
+}

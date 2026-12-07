@@ -12,16 +12,18 @@ pub enum Show {
     Offline,
     Watched,
     New,
+    Problems,
 }
 
 impl Show {
-    pub const EVERY: [(Show, &str); 6] = [
+    pub const EVERY: [(Show, &str); 7] = [
         (Show::All, "All"),
         (Show::Online, "Online"),
         (Show::Unstable, "Unstable"),
         (Show::Offline, "Offline"),
         (Show::Watched, "Monitored"),
         (Show::New, "New"),
+        (Show::Problems, "Problems"),
     ];
 
     pub fn takes(self, d: &Device, watch: &[String]) -> bool {
@@ -32,6 +34,7 @@ impl Show {
             Show::Offline => !d.active,
             Show::Watched => store::watches(watch, d),
             Show::New => d.fresh,
+            Show::Problems => d.problem.is_some(),
         }
     }
 }
@@ -121,15 +124,14 @@ impl App {
                 Show::Offline => (ic::OFFLINE, Some(pal::red())),
                 Show::Watched => (ic::STAR_ON, Some(pal::gold())),
                 Show::New => (ic::NEW, Some(pal::blue())),
+                Show::Problems => (ic::PROBLEM, Some(pal::red())),
             };
-            if nav(
-                ui,
-                glyph,
-                name,
-                Tail::Count(self.counts[i]),
-                self.show == show,
-                tint,
-            ) {
+            let tail = if show == Show::Problems {
+                Tail::CountBeta(self.counts[i])
+            } else {
+                Tail::Count(self.counts[i])
+            };
+            if nav(ui, glyph, name, tail, self.show == show, tint) {
                 self.show = show;
                 self.built = None;
             }
@@ -446,7 +448,7 @@ mod tests {
         let count = |show: Show| list.iter().filter(|d| show.takes(d, &cfg.watch)).count();
         assert_eq!(
             Show::EVERY.map(|(show, _)| count(show)),
-            [12, 11, 2, 1, 2, 1]
+            [12, 11, 2, 1, 2, 1, 2]
         );
     }
 }

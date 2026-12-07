@@ -193,6 +193,10 @@ impl App {
                             });
                         });
                         ui.add_space(6.0);
+                        if let Some(problem) = &dev.problem {
+                            card(ui, |ui| problem_card(ui, problem));
+                            ui.add_space(8.0);
+                        }
                         card(ui, |ui| ping_card(ui, &v, dev.active));
                         ui.add_space(8.0);
                         card(ui, |ui| {
@@ -289,6 +293,16 @@ fn detail(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
 /// Text that can be selected and copied.
 fn value(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(text).selectable(true).truncate());
+}
+
+fn problem_card(ui: &mut Ui, p: &crate::problems::Problem) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+        icon_at(ui.painter(), r.center(), ic::PROBLEM, 15.0, pal::red());
+        heading_beta(ui, p.kind.title(), 13.0);
+    });
+    ui.add(egui::Label::new(&p.text).wrap());
+    ui.add_space(2.0);
 }
 
 pub fn ms(x: Option<u32>) -> String {
