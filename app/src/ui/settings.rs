@@ -370,29 +370,30 @@ impl App {
                     .id_salt(set.page as usize)
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        ui.set_width(ui.available_width().min(860.0));
-                        ui.add_space(18.0);
-                        let (_, _, name, about, beta) = PAGES[set.page as usize];
-                        if beta {
-                            heading_beta(ui, name, 22.0);
-                        } else {
-                            heading(ui, name, 22.0);
-                        }
-                        muted(ui, about);
-                        ui.add_space(8.0);
-                        dirty |= match set.page {
-                            Page::General => self.general(ui, &mut set),
-                            Page::List => self.list_look(ui, &mut set, cmds),
-                            Page::Scanning => self.scanning(ui, &mut set),
-                            Page::Notifications => self.notifications(ui, &mut set),
-                            Page::Watch => self.watch_list(ui, &mut set),
-                            Page::Commands => self.commands(ui, &mut set),
-                            Page::Keys => shortcuts(ui),
-                            Page::Files => self.files(ui, &mut set),
-                            Page::Updates => self.updates(ui, &mut set, cmds),
-                            Page::About => self.about_page(ui),
-                        };
-                        ui.add_space(20.0);
+                        page_column(ui, |ui| {
+                            ui.add_space(18.0);
+                            let (_, _, name, about, beta) = PAGES[set.page as usize];
+                            if beta {
+                                heading_beta(ui, name, 22.0);
+                            } else {
+                                heading(ui, name, 22.0);
+                            }
+                            muted(ui, about);
+                            ui.add_space(8.0);
+                            dirty |= match set.page {
+                                Page::General => self.general(ui, &mut set),
+                                Page::List => self.list_look(ui, &mut set, cmds),
+                                Page::Scanning => self.scanning(ui, &mut set),
+                                Page::Notifications => self.notifications(ui, &mut set),
+                                Page::Watch => self.watch_list(ui, &mut set),
+                                Page::Commands => self.commands(ui, &mut set),
+                                Page::Keys => shortcuts(ui),
+                                Page::Files => self.files(ui, &mut set),
+                                Page::Updates => self.updates(ui, &mut set, cmds),
+                                Page::About => self.about_page(ui),
+                            };
+                            ui.add_space(20.0);
+                        });
                     });
             },
         );
@@ -1272,31 +1273,55 @@ fn findings(ui: &mut Ui, main: Rect, set: &mut Settings) {
                 .id_salt("findings")
                 .auto_shrink(false)
                 .show(ui, |ui| {
-                    ui.set_width(ui.available_width().min(860.0));
-                    ui.add_space(18.0);
-                    heading(ui, "Settings", 22.0);
-                    muted(
-                        ui,
+                    page_column(ui, |ui| {
+                        ui.add_space(18.0);
+                        heading(ui, "Settings", 22.0);
+                        muted(
+                            ui,
+                            if list.is_empty() {
+                                "Nothing found"
+                            } else {
+                                "Enter opens the first one"
+                            },
+                        );
+                        ui.add_space(8.0);
                         if list.is_empty() {
-                            "Nothing found"
-                        } else {
-                            "Enter opens the first one"
-                        },
-                    );
-                    ui.add_space(8.0);
-                    if list.is_empty() {
-                        return;
-                    }
-                    group(ui, |ui| {
-                        for found in list {
-                            row(ui, found.1, PAGES[found.0 as usize].2, |ui| {
-                                if ui.button("Show").clicked() {
-                                    go_to(ui, set, found);
-                                }
-                            });
+                            return;
                         }
+                        group(ui, |ui| {
+                            for found in list {
+                                row(ui, found.1, PAGES[found.0 as usize].2, |ui| {
+                                    if ui.button("Show").clicked() {
+                                        go_to(ui, set, found);
+                                    }
+                                });
+                            }
+                        });
                     });
                 });
+        },
+    );
+}
+
+/// Widest a settings page gets, so rows stay easy to follow on a wide window.
+const PAGE_WIDTH: f32 = 860.0;
+
+/// Space to the left of a page so that it sits in the middle of `room`.
+fn page_inset(room: f32) -> f32 {
+    ((room - PAGE_WIDTH) / 2.0).max(0.0)
+}
+
+/// A page column no wider than [`PAGE_WIDTH`], centred when there is room to spare. The
+/// scroll bar stays at the panel's edge.
+fn page_column(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let room = ui.available_width();
+    let at = ui.cursor().min + vec2(page_inset(room), 0.0);
+    let size = vec2(room.min(PAGE_WIDTH), ui.available_height());
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(Rect::from_min_size(at, size)),
+        |ui| {
+            ui.set_width(size.x);
+            add(ui);
         },
     );
 }
@@ -1383,6 +1408,13 @@ fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wide_page_is_centred_and_a_narrow_one_starts_at_the_edge() {
+        assert_eq!(page_inset(PAGE_WIDTH + 400.0), 200.0);
+        assert_eq!(page_inset(PAGE_WIDTH), 0.0);
+        assert_eq!(page_inset(500.0), 0.0);
+    }
 
     #[test]
     fn a_setting_is_found_by_its_name_or_its_page() {
