@@ -8,6 +8,7 @@ mod export;
 mod install;
 mod net;
 mod problems;
+mod route;
 mod store;
 mod ui;
 mod update;

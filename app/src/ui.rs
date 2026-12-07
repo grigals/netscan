@@ -23,6 +23,7 @@ pub const LEAST: [f32; 2] = [760.0, 420.0];
 mod device;
 mod mini;
 mod pal;
+mod route;
 mod settings;
 #[cfg(feature = "installer")]
 pub mod setup;
@@ -59,6 +60,7 @@ enum Cmd {
     Report,
     ReportSelected,
     Properties,
+    Route,
     Browser,
     Wake,
     Forget,
@@ -102,6 +104,7 @@ pub struct App {
     scroll_to_cursor: bool,
     auto_size: bool,
     properties: Option<Properties>,
+    route: Option<route::RouteWindow>,
     settings: Option<Settings>,
     show: Show,
     /// How many devices each filter has.
@@ -361,6 +364,7 @@ impl App {
             scroll_to_cursor: false,
             auto_size: false,
             properties: None,
+            route: None,
             settings: None,
             show: Show::All,
             counts: [0; Show::EVERY.len()],
@@ -416,6 +420,7 @@ impl App {
                     app.properties = Some(Properties::new(&d, &app.s, &cc.egui_ctx));
                 }
             }
+            Some("route") => app.open_route(&cc.egui_ctx, net::parse_ip("203.0.113.9")),
             _ => {}
         }
         app
@@ -575,6 +580,10 @@ impl App {
                     self.mark_seen(|o| o.key() == d.key());
                     self.properties = Some(Properties::new(&d, &self.s, ctx));
                 }
+            }
+            Cmd::Route => {
+                let ip = self.picked().first().map(|d| d.ip);
+                self.open_route(ctx, ip);
             }
             Cmd::Browser => {
                 if let Some(d) = self.picked().first() {
@@ -740,11 +749,11 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context, cmds: &mut Vec<Cmd>) {
-        let dialog = self.properties.is_some() || self.settings.is_some();
+        let dialog = self.properties.is_some() || self.settings.is_some() || self.route.is_some();
         let hit = |m: Modifiers, k: Key| {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
         };
-        if hit(Modifiers::NONE, Key::Escape) {
+        if hit(Modifiers::NONE, Key::Escape) && self.route.take().is_none() {
             // What lies on top goes first.
             if self.properties.is_none() {
                 self.close_settings();
@@ -1333,6 +1342,7 @@ impl App {
 
     fn dialogs(&mut self, ctx: &egui::Context) {
         self.properties_dialog(ctx);
+        self.route_dialog(ctx);
     }
 
     /// Takes the picture for `--screenshot` once the list has settled.
@@ -1612,6 +1622,8 @@ fn row_menu(ui: &mut Ui, active: bool, mac_on: bool, ip_on: bool, cmds: &mut Vec
     };
     item(ui, true, "Properties", "Alt+Enter", Cmd::Properties);
     item(ui, true, "Set User Text...", "F2", Cmd::Properties);
+    let route = item(ui, true, "Trace Route (MTR)...", "", Cmd::Route);
+    widgets::beta(ui.painter(), route.right_center() - vec2(6.0, 0.0));
     item(ui, active, "Open In Web Browser", "", Cmd::Browser);
     let wake = item(ui, true, "Wake Up (Wake-on-LAN)", "", Cmd::Wake);
     widgets::beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));

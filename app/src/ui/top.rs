@@ -250,6 +250,8 @@ impl App {
         item(ui, scanning, "Stop scanning", "F8", Cmd::Stop);
         ui.separator();
         item(ui, any, "Device details", "Enter", Cmd::Properties);
+        let route = item(ui, true, "Trace route...", "", Cmd::Route);
+        beta(ui.painter(), route.right_center() - vec2(6.0, 0.0));
         item(ui, any, "Monitor or stop monitoring", "Ctrl+T", Cmd::Star);
         item(ui, any, "Copy selected", "Ctrl+C", Cmd::Copy);
         item(ui, rows, "Select all", "Ctrl+A", Cmd::SelectAll);
