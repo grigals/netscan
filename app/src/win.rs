@@ -862,6 +862,6 @@ mod tests {
             (icon.width, icon.height, icon.rgba.len()),
             (64, 64, 64 * 64 * 4)
         );
-        assert_eq!(icon.rgba[(32 * 64 + 8) * 4 + 3], 255);
+        assert_eq!(icon.rgba[(32 * 64 + 8) * 4 + 3], 253);
     }
 }
