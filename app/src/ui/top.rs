@@ -72,8 +72,44 @@ impl App {
                 cmds.push(Cmd::Options);
             }
             ui.add_space(8.0);
-            network(ui, &snap.network);
+            let picker = network(ui, &snap.network);
+            // `--dialog adapters` opens the menu for the picture of a check.
+            let pictured = self
+                .shot
+                .as_ref()
+                .is_some_and(|s| s.frames == SHOW_MENU_AT && s.open.as_deref() == Some("adapters"));
+            if picker.clicked() || pictured {
+                self.adapters = self.adapters_now();
+            }
+            let mut menu = egui::Popup::menu(&picker);
+            if pictured {
+                menu = menu.open_memory(egui::SetOpenCommand::Bool(true));
+            }
+            menu.show(|ui| self.adapter_menu(ui));
         });
+    }
+
+    /// The adapters to choose from; the demo has only its made-up one.
+    fn adapters_now(&self) -> Vec<Adapter> {
+        if self.s.demo {
+            self.s.state().adapter.iter().cloned().collect()
+        } else {
+            net::adapters()
+        }
+    }
+
+    /// Picks the scanned network, the same choice as in Settings.
+    fn adapter_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(250.0);
+        for Choice { id, text, on } in adapter_choices(&self.adapters, &self.cfg.adapter) {
+            if ui.add(Button::selectable(on, text)).clicked() {
+                if !on {
+                    self.cfg.adapter = id;
+                    self.apply();
+                }
+                ui.close();
+            }
+        }
     }
 
     fn filters(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
@@ -292,18 +328,63 @@ impl App {
     }
 }
 
-/// Which network is scanned, below the side list.
-fn network(ui: &mut Ui, name_and_address: &str) {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+/// The frame at which `--dialog adapters` opens the adapter menu.
+const SHOW_MENU_AT: u32 = 100;
+
+/// How an adapter is named in menus.
+pub(super) fn adapter_label(a: &Adapter) -> String {
+    format!("{}  -  {}/{}", a.name, net::ip_str(a.ip), a.prefix)
+}
+
+/// A line in the adapter menu.
+struct Choice {
+    /// The adapter's id, empty for automatic.
+    id: String,
+    text: String,
+    on: bool,
+}
+
+/// Automatic first, then every adapter; only the chosen one is ticked.
+fn adapter_choices(adapters: &[Adapter], chosen: &str) -> Vec<Choice> {
+    let automatic = Choice {
+        id: String::new(),
+        text: "Automatic".to_owned(),
+        on: chosen.is_empty(),
+    };
+    // An empty id would match automatic, so it never ticks an adapter.
+    let each = adapters.iter().map(|a| Choice {
+        id: a.id.clone(),
+        text: adapter_label(a),
+        on: !chosen.is_empty() && a.id == chosen,
+    });
+    std::iter::once(automatic).chain(each).collect()
+}
+
+/// Which network is scanned, below the side list; a click offers the others.
+fn network(ui: &mut Ui, name_and_address: &str) -> Response {
+    const TIP: &str = "Change network adapter";
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
     let (name, address) = name_and_address
         .split_once("  ")
         .unwrap_or(("No network", ""));
-    if r.width() < ICONS_ONLY {
-        icon_at(ui.painter(), r.center(), ic::NETWORK, 15.0, pal::faint());
-        resp.on_hover_text(name_and_address);
-        return;
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{TIP}: {name}"))
+    });
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(r, 9.0, pal::hover());
     }
-    let (p, x, width) = (ui.painter(), r.min.x + 40.0, r.width() - 44.0);
+    if resp.has_focus() {
+        p.rect_stroke(r, 9.0, Stroke::new(1.5, pal::accent()), StrokeKind::Inside);
+    }
+    if r.width() < ICONS_ONLY {
+        icon_at(p, r.center(), ic::NETWORK, 15.0, pal::faint());
+        return resp.on_hover_text(format!(
+            "{name_and_address}
+{TIP}"
+        ));
+    }
+    let (x, width) = (r.min.x + 40.0, r.width() - 44.0);
     icon_at(
         p,
         pos2(r.min.x + 22.0, r.center().y),
@@ -327,11 +408,35 @@ fn network(ui: &mut Ui, name_and_address: &str) {
         pal::faint(),
         width,
     );
+    resp.on_hover_text(TIP)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_adapter_menu_starts_with_automatic_then_lists_each_adapter() {
+        let wired = Adapter {
+            id: "{wired}".into(),
+            name: "Ethernet 5".into(),
+            ip: u32::from(std::net::Ipv4Addr::new(172, 16, 0, 222)),
+            prefix: 16,
+            ..Default::default()
+        };
+        let choices = adapter_choices(&[wired], "{wired}");
+        let texts: Vec<&str> = choices.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["Automatic", "Ethernet 5  -  172.16.0.222/16"]);
+        assert_eq!(choices[1].id, "{wired}");
+        assert!(!choices[0].on && choices[1].on);
+    }
+
+    #[test]
+    fn only_automatic_is_ticked_when_no_adapter_is_chosen() {
+        let unnamed = [Adapter::default(), Adapter::default()];
+        let ticked: Vec<bool> = adapter_choices(&unnamed, "").iter().map(|c| c.on).collect();
+        assert_eq!(ticked, [true, false, false]);
+    }
 
     #[test]
     fn filters_count_the_right_devices() {
