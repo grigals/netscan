@@ -279,7 +279,7 @@ impl App {
         }
     }
 
-    fn apply(&mut self) {
+    pub(super) fn apply(&mut self) {
         self.push();
         self.s.order(Order::Changed);
     }
@@ -639,7 +639,7 @@ impl App {
     fn scanning(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         let mut d = false;
         group(ui, |ui| {
-            let label = |a: &Adapter| format!("{}  -  {}/{}", a.name, net::ip_str(a.ip), a.prefix);
+            let label = super::top::adapter_label;
             row(
                 ui,
                 "Network adapter",

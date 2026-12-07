@@ -121,6 +121,8 @@ pub struct App {
     /// Settings someone changed in the file.
     edited: mpsc::Receiver<Config>,
     shot: Option<Shot>,
+    /// Read when the network corner is clicked, for its menu.
+    adapters: Vec<Adapter>,
 }
 
 fn compare(a: &Device, b: &Device, col: Col) -> Ordering {
@@ -371,6 +373,7 @@ impl App {
             repaint_look: false,
             system: cc.egui_ctx.system_theme(),
             edited,
+            adapters: Vec::new(),
             shot: shot.map(|file| Shot {
                 file,
                 frames: 0,
