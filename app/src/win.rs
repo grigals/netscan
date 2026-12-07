@@ -254,20 +254,21 @@ fn sharp_icons(h: HWND) {
 
 /// The app's icon for the taskbar and Alt+Tab; empty if it can't be read.
 pub fn icon_data() -> eframe::egui::IconData {
-    let read = || {
-        let png = include_bytes!("../assets/icon/colour/png/icon-64.png");
-        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
-            .read_info()
-            .ok()?;
-        let mut rgba = vec![0; reader.output_buffer_size()?];
-        let info = reader.next_frame(&mut rgba).ok()?;
-        (info.color_type == png::ColorType::Rgba).then_some(eframe::egui::IconData {
-            rgba,
-            width: info.width,
-            height: info.height,
-        })
-    };
-    read().unwrap_or_default()
+    rgba_png(include_bytes!("../assets/icon/colour/png/icon-64.png")).unwrap_or_default()
+}
+
+/// The pixels of an RGBA picture in PNG form; None for any other kind.
+pub fn rgba_png(png: &[u8]) -> Option<eframe::egui::IconData> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .ok()?;
+    let mut rgba = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut rgba).ok()?;
+    (info.color_type == png::ColorType::Rgba).then_some(eframe::egui::IconData {
+        rgba,
+        width: info.width,
+        height: info.height,
+    })
 }
 
 // ---------------------------------------------------------------- start with Windows
@@ -863,5 +864,13 @@ mod tests {
             (64, 64, 64 * 64 * 4)
         );
         assert_eq!(icon.rgba[(32 * 64 + 8) * 4 + 3], 253);
+    }
+
+    #[test]
+    fn the_in_app_logo_is_the_colour_icon_picture() {
+        let png = include_bytes!("../assets/icon/colour/png/icon-256.png");
+        let icon = super::rgba_png(png).expect("an RGBA picture");
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
     }
 }
