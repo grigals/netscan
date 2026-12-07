@@ -471,11 +471,15 @@ fn probe(
             } else {
                 None
             };
-            if let Some((m, rtt)) = echo
-                .map(|(m, ms)| (m, Some(ms)))
-                .or_else(|| net::arp(ip, adapter).map(|m| (m, None)))
-            {
-                found(s, n, adapter, ip, m, rtt);
+            if let Some((m, ms)) = echo {
+                found(s, n, adapter, ip, m, Some(ms));
+                // The echo used the hardware address Windows remembered, which hides a second
+                // device on the address for minutes. Asking afresh shows it in this scan.
+                if let Some(other) = net::arp(ip, adapter).filter(|o| *o != m) {
+                    found(s, n, adapter, ip, other, None);
+                }
+            } else if let Some(m) = net::arp(ip, adapter) {
+                found(s, n, adapter, ip, m, None);
             }
             if counts {
                 s.state().done += 1;

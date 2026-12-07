@@ -47,12 +47,21 @@ pub struct Log {
     owners: HashMap<u32, Vec<(u64, Mac)>>,
     /// For each device, its last move: from which address, to which, and in which scan.
     moves: HashMap<Mac, (u32, u32, u64)>,
+    /// For each address, the last scan in which two devices answered for it.
+    clashes: HashMap<u32, u64>,
 }
 
 impl Log {
     /// Notes that `mac` answered for `ip` in scan `n`.
     pub fn answered(&mut self, n: u64, ip: u32, mac: Mac) {
         let v = self.owners.entry(ip).or_default();
+        if let Some(&(scan, last)) = v.last()
+            && last != mac
+            && scan == n
+        {
+            // Nobody hands an address over within one scan: both devices hold it now.
+            self.clashes.insert(ip, n);
+        }
         if v.last().map(|(_, m)| *m) != Some(mac) {
             v.push((n, mac));
         }
@@ -80,6 +89,11 @@ impl Log {
         }
         (who, changes)
     }
+
+    /// Did two devices answer for `ip` within one of the recent scans?
+    fn clashed(&self, ip: u32, n: u64) -> bool {
+        self.clashes.get(&ip).is_some_and(|s| s + RECENT >= n)
+    }
 }
 
 /// Gives every device its most serious problem after scan `n`, or none.
@@ -106,7 +120,8 @@ fn find(list: &[Device], log: &Log, n: u64, gateway: Option<u32>, d: &Device) ->
         .collect();
     let router = Some(d.ip) == gateway;
     let current = owners.last() == Some(&d.mac);
-    if changes >= CONFLICT_CHANGES && owners.contains(&d.mac) {
+    let conflict = changes >= CONFLICT_CHANGES || log.clashed(d.ip, n);
+    if conflict && owners.contains(&d.mac) {
         let mut text = format!(
             "{} is answered in turn by this device and {}.",
             net::ip_str(d.ip),
@@ -192,6 +207,46 @@ mod tests {
         assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
         let text = &list[0].problem.as_ref().unwrap().text;
         assert!(text.contains("02-00-00-00-00-02") && text.contains("same address"));
+    }
+
+    #[test]
+    fn two_devices_answering_in_one_scan_are_a_conflict_at_once() {
+        let mut log = Log::default();
+        let mut list = [dev(1, 5, 1), dev(2, 5, 1)];
+        log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
+        log.answered(1, 5, [2, 0, 0, 0, 0, 2]);
+        check(&mut list, &log, 1, None);
+        assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
+    }
+
+    #[test]
+    fn a_router_answered_by_two_devices_in_one_scan_is_a_conflict() {
+        let mut log = Log::default();
+        let mut list = [dev(1, 1, 3), dev(9, 1, 3)];
+        log.answered(1, 1, [2, 0, 0, 0, 0, 1]);
+        log.answered(2, 1, [2, 0, 0, 0, 0, 1]);
+        log.answered(3, 1, [2, 0, 0, 0, 0, 1]);
+        log.answered(3, 1, [2, 0, 0, 0, 0, 9]);
+        check(&mut list, &log, 3, Some(1));
+        assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
+        assert!(list[1].problem.as_ref().unwrap().text.contains("spoofing"));
+    }
+
+    #[test]
+    fn a_clash_in_one_scan_is_forgotten_after_a_while() {
+        let mut log = Log::default();
+        log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
+        log.answered(1, 5, [2, 0, 0, 0, 0, 2]);
+        assert!(log.clashed(5, 1 + RECENT));
+        assert!(!log.clashed(5, 2 + RECENT));
+    }
+
+    #[test]
+    fn the_same_device_answering_twice_in_one_scan_is_no_clash() {
+        let mut log = Log::default();
+        log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
+        log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
+        assert!(!log.clashed(5, 1));
     }
 
     #[test]
