@@ -53,6 +53,7 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Monitored devices** (beta): star the devices you care about, and get alerts only for those
 - **New devices** (beta): a filter for devices never seen before, and alerts only for those
 - **Mini monitor**: a small window in a corner with the live ping of the devices you monitor
+- **Wake-on-LAN** (beta): right-click a device and choose Wake Up to send it a magic packet
 - **Looks at home on Windows:** light and dark, your accent colour, and Acrylic or Mica glass (Windows 11 22H2 or newer)
 - **Your columns:** drag a heading to move its column, right-click it to hide or show columns
 - **Export:** text, CSV, tab-separated, HTML, XML or JSON
