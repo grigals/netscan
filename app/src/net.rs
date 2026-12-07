@@ -333,6 +333,66 @@ pub fn parse_mac(s: &str) -> Option<Mac> {
     it.next().is_none().then_some(m)
 }
 
+// ---------------------------------------------------------------- open ports
+
+/// Services that let others log in or read data, often without a password or encryption.
+pub const RISKY_PORTS: [(u16, &str); 12] = [
+    (21, "FTP"),
+    (23, "Telnet"),
+    (512, "rexec"),
+    (513, "rlogin"),
+    (514, "rsh"),
+    (2323, "Telnet"),
+    (3389, "Remote Desktop"),
+    (5900, "VNC"),
+    (6379, "Redis"),
+    (9200, "Elasticsearch"),
+    (11211, "Memcached"),
+    (27017, "MongoDB"),
+];
+/// A port that stays silent this long is taken as closed; a LAN answers far sooner.
+const PORT_MS: u64 = 400;
+const PORT_STACK: usize = 64 * 1024;
+
+/// Which of the risky ports at `ip` take a connection, in the order of `RISKY_PORTS`.
+pub fn open_ports(ip: u32) -> Vec<u16> {
+    std::thread::scope(|scope| {
+        let tries: Vec<_> = RISKY_PORTS
+            .iter()
+            .map(|&(port, _)| {
+                let t = std::thread::Builder::new()
+                    .stack_size(PORT_STACK)
+                    .spawn_scoped(scope, move || takes_connection(ip, port));
+                (port, t)
+            })
+            .collect();
+        tries
+            .into_iter()
+            .filter_map(|(port, t)| {
+                let open = match t {
+                    Ok(h) => h.join().unwrap_or(false),
+                    // No thread to spare: ask here instead.
+                    Err(_) => takes_connection(ip, port),
+                };
+                open.then_some(port)
+            })
+            .collect()
+    })
+}
+
+fn takes_connection(ip: u32, port: u16) -> bool {
+    let to = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::from(ip), port));
+    TcpStream::connect_timeout(&to, Duration::from_millis(PORT_MS)).is_ok()
+}
+
+/// The service a risky port belongs to.
+pub fn port_service(port: u16) -> &'static str {
+    RISKY_PORTS
+        .iter()
+        .find(|(p, _)| *p == port)
+        .map_or("unknown", |(_, name)| name)
+}
+
 // ---------------------------------------------------------------- wake-up
 
 /// The port Wake-on-LAN packets usually go to ("discard").
@@ -691,6 +751,27 @@ pub fn dns_name(ip: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LOOPBACK: u32 = 0x7f00_0001;
+
+    #[test]
+    fn a_listening_port_takes_a_connection_and_a_closed_one_does_not() {
+        let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = open.local_addr().unwrap().port();
+        assert!(takes_connection(LOOPBACK, port));
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let shut = closed.local_addr().unwrap().port();
+        drop(closed);
+        assert!(!takes_connection(LOOPBACK, shut));
+    }
+
+    #[test]
+    fn every_risky_port_has_a_service_name() {
+        for (port, name) in RISKY_PORTS {
+            assert_eq!(port_service(port), name);
+        }
+        assert_eq!(port_service(1), "unknown");
+    }
 
     #[test]
     fn a_magic_packet_repeats_the_address_sixteen_times() {

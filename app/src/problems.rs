@@ -1,5 +1,6 @@
 //! Problems on the network: two devices on one address, a router whose hardware changed,
-//! one device on several addresses, and devices that moved. Only this session counts.
+//! risky ports left open, one device on several addresses, and devices that moved. Only
+//! this session counts.
 
 use crate::net::{self, Mac};
 use crate::store::{Device, HISTORY};
@@ -17,6 +18,8 @@ pub enum Kind {
     Conflict,
     /// The router answers with another hardware address than before.
     Router,
+    /// The device takes connections on ports that let others log in or read data.
+    Ports,
     /// One device answers for several addresses at once.
     Shared,
     /// The device changed its address.
@@ -28,6 +31,7 @@ impl Kind {
         match self {
             Kind::Conflict => "Address conflict",
             Kind::Router => "Router changed",
+            Kind::Ports => "Risky ports open",
             Kind::Shared => "Several addresses",
             Kind::Moved => "Address changed",
         }
@@ -148,6 +152,12 @@ fn find(list: &[Device], log: &Log, n: u64, gateway: Option<u32>, d: &Device) ->
             ),
         });
     }
+    if !d.ports.is_empty() {
+        all.push(Problem {
+            kind: Kind::Ports,
+            text: ports_text(&d.ports),
+        });
+    }
     let twins: Vec<String> = list
         .iter()
         .filter(|o| o.mac == d.mac && o.ip != d.ip && o.active && o.seen.abs_diff(d.seen) <= 1)
@@ -176,6 +186,18 @@ fn find(list: &[Device], log: &Log, n: u64, gateway: Option<u32>, d: &Device) ->
         });
     }
     all.into_iter().min_by_key(|p| p.kind)
+}
+
+fn ports_text(ports: &[u16]) -> String {
+    let list: Vec<String> = ports
+        .iter()
+        .map(|p| format!("{} ({p})", net::port_service(*p)))
+        .collect();
+    format!(
+        "Open to the network: {}. These let others log in or read data, often without a \
+         password or encryption. Close them unless you use them.",
+        list.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -209,6 +231,28 @@ mod tests {
         assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
         let text = &list[0].problem.as_ref().unwrap().text;
         assert!(text.contains("02-00-00-00-00-02") && text.contains("same address"));
+    }
+
+    #[test]
+    fn a_device_with_risky_ports_open_names_them() {
+        let mut list = [dev(1, 5, 1), dev(2, 6, 1)];
+        list[0].ports = vec![23, 5900];
+        check(&mut list, &Log::default(), 1, None);
+        assert_eq!(kinds(&list), [Some(Kind::Ports), None]);
+        let text = &list[0].problem.as_ref().unwrap().text;
+        assert!(text.contains("Telnet (23)") && text.contains("VNC (5900)"));
+    }
+
+    #[test]
+    fn a_conflict_outranks_open_ports() {
+        let mut log = Log::default();
+        let mut list = [dev(1, 5, 3), dev(2, 5, 2)];
+        list[0].ports = vec![23];
+        for (n, mac) in [(1, 1), (2, 2), (3, 1)] {
+            log.answered(n, 5, [2, 0, 0, 0, 0, mac]);
+        }
+        check(&mut list, &log, 3, None);
+        assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
     }
 
     #[test]
