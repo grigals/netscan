@@ -52,6 +52,8 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Alerts** (beta): sounds, tray messages or your own commands when a device appears or leaves
 - **Monitored devices** (beta): star the devices you care about, and get alerts only for those
 - **New devices** (beta): a filter for devices never seen before, and alerts only for those
+- **Problems** (beta): a filter for two devices on one address, a router whose hardware
+  address changed, one device on several addresses, and devices that changed address
 - **Mini monitor**: a small window in a corner with the live ping of the devices you monitor
 - **Looks at home on Windows:** light and dark, your accent colour, and Acrylic or Mica glass (Windows 11 22H2 or newer)
 - **Your columns:** drag a heading to move its column, right-click it to hide or show columns

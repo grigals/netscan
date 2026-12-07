@@ -304,7 +304,7 @@ pub const HISTORY: usize = 20;
 const ENOUGH: usize = 5;
 const STEADY_PERCENT: usize = 90;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Device {
     pub mac: Mac,
     pub ip: u32,
@@ -329,6 +329,8 @@ pub struct Device {
     pub missed: u32,
     /// Oldest first; only this session.
     pub history: Vec<Sample>,
+    /// The most serious problem found in this session, if any.
+    pub problem: Option<crate::problems::Problem>,
 }
 
 impl Device {
@@ -636,6 +638,7 @@ pub fn load_devices() -> Vec<Device> {
                 rtt: None,
                 missed: 0,
                 history: Vec::new(),
+                problem: None,
             })
         })
         .collect()
