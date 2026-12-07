@@ -60,6 +60,7 @@ enum Cmd {
     ReportSelected,
     Properties,
     Browser,
+    Wake,
     Forget,
     Options,
     Columns,
@@ -580,6 +581,7 @@ impl App {
                     win::open(&format!("http://{}/", net::ip_str(d.ip)));
                 }
             }
+            Cmd::Wake => self.wake(),
             Cmd::Forget => {
                 let gone = std::mem::take(&mut self.selected);
                 self.s
@@ -669,6 +671,25 @@ impl App {
             self.s.changed();
             self.s.save();
         }
+    }
+
+    /// Sends a Wake-on-LAN packet to each selected device.
+    fn wake(&mut self) {
+        let list = self.picked();
+        let adapter = self.s.state().adapter.clone();
+        let Some(adapter) = adapter.filter(|_| !list.is_empty()) else {
+            return;
+        };
+        let sent = if self.s.demo {
+            list.len()
+        } else {
+            list.iter().filter(|d| net::wake(&d.mac, &adapter)).count()
+        };
+        self.note = match (sent, list.len()) {
+            (0, _) => "The wake-up could not be sent".to_owned(),
+            (1, 1) => format!("Wake-up sent to {}", device::name_of(&list[0])),
+            (n, _) => format!("Wake-up sent to {n} devices"),
+        };
     }
 
     fn toggle_watch(&mut self, d: &Device) {
@@ -1581,17 +1602,19 @@ fn dialog<'a>(ctx: &egui::Context, title: &'a str) -> egui::Window<'a> {
 fn row_menu(ui: &mut Ui, active: bool, mac_on: bool, ip_on: bool, cmds: &mut Vec<Cmd>) {
     ui.set_min_width(220.0);
     let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
-        if ui
-            .add_enabled(on, Button::new(text).shortcut_text(key))
-            .clicked()
-        {
+        let r = ui.add_enabled(on, Button::new(text).shortcut_text(key));
+        if r.clicked() {
             cmds.push(c);
             ui.close();
         }
+        // Where it went, so a mark can follow it.
+        r.rect
     };
     item(ui, true, "Properties", "Alt+Enter", Cmd::Properties);
     item(ui, true, "Set User Text...", "F2", Cmd::Properties);
     item(ui, active, "Open In Web Browser", "", Cmd::Browser);
+    let wake = item(ui, true, "Wake Up (Wake-on-LAN)", "", Cmd::Wake);
+    widgets::beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));
     ui.separator();
     item(ui, true, "Copy IP Address", "", Cmd::CopyIp);
     item(ui, true, "Copy MAC Address", "", Cmd::CopyMac);

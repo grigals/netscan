@@ -1,4 +1,4 @@
-//! Talking to the network: adapters, ARP probes and device names.
+//! Talking to the network: adapters, ARP probes, device names and wake-up packets.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
@@ -25,6 +25,12 @@ pub struct Adapter {
 }
 
 impl Adapter {
+    /// The address that reaches every device of the subnet.
+    pub fn broadcast(&self) -> u32 {
+        let (_, hi) = self.subnet();
+        if self.prefix >= 31 { hi } else { hi + 1 }
+    }
+
     /// First and last usable address of the adapter's subnet.
     pub fn subnet(&self) -> (u32, u32) {
         let mask = if self.prefix == 0 {
@@ -262,6 +268,40 @@ pub fn parse_mac(s: &str) -> Option<Mac> {
         *b = u8::from_str_radix(it.next()?, 16).ok()?;
     }
     it.next().is_none().then_some(m)
+}
+
+// ---------------------------------------------------------------- wake-up
+
+/// The port Wake-on-LAN packets usually go to ("discard").
+const WAKE_PORT: u16 = 9;
+const MAGIC_LEN: usize = 6 + 16 * 6;
+
+/// The Wake-on-LAN "magic packet": six 0xFF bytes, then the hardware address sixteen times.
+fn magic_packet(mac: &Mac) -> [u8; MAGIC_LEN] {
+    let mut p = [0xff; MAGIC_LEN];
+    for chunk in p[6..].as_chunks_mut::<6>().0 {
+        chunk.copy_from_slice(mac);
+    }
+    p
+}
+
+/// Asks a sleeping device to wake up. Sent to the subnet's broadcast address and to
+/// everyone, since routers and switches let through one or the other. True when one left.
+pub fn wake(mac: &Mac, adapter: &Adapter) -> bool {
+    let Ok(s) = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::from(adapter.ip), 0)) else {
+        return false;
+    };
+    if s.set_broadcast(true).is_err() {
+        return false;
+    }
+    let packet = magic_packet(mac);
+    let mut sent = false;
+    for to in [adapter.broadcast(), u32::MAX] {
+        sent |= s
+            .send_to(&packet, SocketAddrV4::new(Ipv4Addr::from(to), WAKE_PORT))
+            .is_ok();
+    }
+    sent
 }
 
 // ---------------------------------------------------------------- makers
@@ -588,6 +628,27 @@ fn dns_name(ip: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_magic_packet_repeats_the_address_sixteen_times() {
+        let mac = [0x30, 0x76, 0xf5, 1, 2, 3];
+        let p = magic_packet(&mac);
+        assert_eq!(p[..6], [0xff; 6]);
+        assert!(p[6..].chunks(6).all(|c| c == mac));
+        assert_eq!(p[6..].chunks(6).count(), 16);
+    }
+
+    #[test]
+    fn the_broadcast_address_ends_the_subnet() {
+        let a = |prefix| Adapter {
+            ip: parse_ip("192.168.1.10").unwrap_or_default(),
+            prefix,
+            ..Default::default()
+        };
+        assert_eq!(ip_str(a(24).broadcast()), "192.168.1.255");
+        assert_eq!(ip_str(a(22).broadcast()), "192.168.3.255");
+        assert_eq!(ip_str(a(31).broadcast()), "192.168.1.11");
+    }
 
     #[test]
     fn mac_roundtrip() {
