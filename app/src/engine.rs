@@ -199,6 +199,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
             missed: 0,
             history: Vec::new(),
             problem: None,
+            ports: Vec::new(),
         };
         for k in 0..store::HISTORY as u32 {
             d.push_sample(if misses >> k & 1 == 1 {
@@ -539,6 +540,7 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
                     missed: 0,
                     history: Vec::new(),
                     problem: None,
+                    ports: Vec::new(),
                 });
                 let i = st.devices.len() - 1;
                 if st.baseline && !moved && mac != adapter.mac {
@@ -682,6 +684,7 @@ fn name_worker(s: &Shared, jobs: &Mutex<Receiver<(Mac, u32, u32)>>) {
         if from == ip && id.name.is_empty() {
             id.name = std::env::var("COMPUTERNAME").unwrap_or_default();
         }
+        let ports = net::open_ports(ip);
         {
             let mut st = s.state();
             st.naming = st.naming.saturating_sub(1);
@@ -692,6 +695,7 @@ fn name_worker(s: &Shared, jobs: &Mutex<Receiver<(Mac, u32, u32)>>) {
                 if !id.info.is_empty() {
                     d.info = id.info;
                 }
+                d.ports = ports;
             }
         }
         s.changed();
@@ -722,6 +726,7 @@ mod tests {
             missed: 0,
             history: Vec::new(),
             problem: None,
+            ports: Vec::new(),
         }
     }
 
