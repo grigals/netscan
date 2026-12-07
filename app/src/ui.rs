@@ -461,8 +461,9 @@ impl App {
             .map(|dev| {
                 let mut cells: Vec<String> = Col::ALL.iter().map(|c| dev.cell(*c)).collect();
                 // Here the information is what's wrong, so it can be read and searched.
+                // The whole text is too long for a cell: it is in the tooltip.
                 if let (Show::Problems, Some(p)) = (self.show, &dev.problem) {
-                    cells[Col::Info as usize] = format!("{}: {}", p.kind.title(), p.text);
+                    cells[Col::Info as usize] = p.kind.title().to_owned();
                 }
                 Row { cells, dev }
             })
@@ -1002,6 +1003,13 @@ impl App {
                         {
                             resp.clone()
                                 .on_hover_text_at_pointer(connection_text(&row.dev));
+                        }
+                        if over
+                            && c.col == Col::Info
+                            && self.show == Show::Problems
+                            && let Some(p) = &row.dev.problem
+                        {
+                            resp.clone().on_hover_text_at_pointer(&p.text);
                         }
                         if c.col == Col::History {
                             history_strip(painter, cell, &row.dev);
