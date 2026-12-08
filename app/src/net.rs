@@ -1,4 +1,5 @@
-//! Talking to the network: adapters, ARP probes, device names and wake-up packets.
+//! Talking to the network: adapters, ARP probes, echo requests, device names and wake-up
+//! packets.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
@@ -196,11 +197,21 @@ pub fn arp(ip: u32, adapter: &Adapter) -> Option<Mac> {
     }
 }
 
-/// Milliseconds an address takes to answer an echo request. Unlike `arp` it keeps the cached
-/// hardware address, so it also reaches Wi-Fi devices that miss broadcasts.
-pub fn echo(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<u32> {
-    // SAFETY: the buffers outlive the waiting call and their true sizes are given; the reply
-    // is aligned, and all zeroes when there was none. The handle is closed once.
+/// What came back for one echo request.
+struct Reply {
+    status: u32,
+    from: u32,
+    ms: u32,
+}
+
+/// One echo request; `ttl` limits how many routers it may pass.
+fn icmp(ip: u32, adapter: &Adapter, ttl: Option<u8>, timeout_ms: u32) -> Option<Reply> {
+    let options = ttl.map(|ttl| IP_OPTION_INFORMATION {
+        Ttl: ttl,
+        ..Default::default()
+    });
+    // SAFETY: the buffers and the options outlive the waiting call and their true sizes are
+    // given; the reply is aligned, and all zeroes when there was none. The handle is closed once.
     unsafe {
         let h = IcmpCreateFile();
         if h as isize == -1 {
@@ -218,18 +229,70 @@ pub fn echo(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<u32> {
             ip.to_be(),
             data.as_ptr() as _,
             data.len() as u16,
-            null(),
+            options.as_ref().map_or(null(), |o| o as *const _),
             buf.as_mut_ptr() as _,
             std::mem::size_of_val(&buf) as u32,
             timeout_ms,
         );
         let reply = &*(buf.as_ptr() as *const ICMP_ECHO_REPLY);
-        // "Unreachable" also counts as a reply, sent by this computer or a router.
-        let ok = n > 0 && reply.Status == 0 && reply.Address == ip.to_be();
-        let ms = reply.RoundTripTime;
+        let got = Reply {
+            status: reply.Status,
+            from: u32::from_be(reply.Address),
+            ms: reply.RoundTripTime,
+        };
         IcmpCloseHandle(h);
-        ok.then_some(ms)
+        (n > 0).then_some(got)
     }
+}
+
+/// Milliseconds an address takes to answer an echo request. Unlike `arp` it keeps the cached
+/// hardware address, so it also reaches Wi-Fi devices that miss broadcasts.
+pub fn echo(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<u32> {
+    let r = icmp(ip, adapter, None, timeout_ms)?;
+    // "Unreachable" also counts as a reply, sent by this computer or a router.
+    (r.status == IP_SUCCESS && r.from == ip).then_some(r.ms)
+}
+
+/// Who answered an echo request that may pass only so many routers.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct HopAnswer {
+    pub from: u32,
+    pub ms: u32,
+    /// The destination itself answered.
+    pub reached: bool,
+}
+
+/// Sends an echo request to `ip` that may pass `ttl - 1` routers; the router where it runs
+/// out answers, or the destination when it is that close.
+pub fn hop(ip: u32, adapter: &Adapter, ttl: u8, timeout_ms: u32) -> Option<HopAnswer> {
+    let r = icmp(ip, adapter, Some(ttl), timeout_ms)?;
+    let reached = r.status == IP_SUCCESS && r.from == ip;
+    (reached || r.status == IP_TTL_EXPIRED_TRANSIT).then_some(HopAnswer {
+        from: r.from,
+        ms: r.ms,
+        reached,
+    })
+}
+
+/// An address, or a name to look up, as someone typed it.
+pub fn resolve(text: &str) -> Option<u32> {
+    use std::net::ToSocketAddrs;
+    let t = text.trim();
+    if let Some(ip) = parse_ip(t) {
+        return Some(ip);
+    }
+    // Only names: no ports, paths or spaces.
+    let plain = !t.is_empty()
+        && t.len() <= 253
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    if !plain {
+        return None;
+    }
+    (t, 0).to_socket_addrs().ok()?.find_map(|a| match a {
+        SocketAddr::V4(v4) => Some(u32::from(*v4.ip())),
+        SocketAddr::V6(_) => None,
+    })
 }
 
 /// Echo request to a device that was seen before; also says who answered.
@@ -268,6 +331,66 @@ pub fn parse_mac(s: &str) -> Option<Mac> {
         *b = u8::from_str_radix(it.next()?, 16).ok()?;
     }
     it.next().is_none().then_some(m)
+}
+
+// ---------------------------------------------------------------- open ports
+
+/// Services that let others log in or read data, often without a password or encryption.
+pub const RISKY_PORTS: [(u16, &str); 12] = [
+    (21, "FTP"),
+    (23, "Telnet"),
+    (512, "rexec"),
+    (513, "rlogin"),
+    (514, "rsh"),
+    (2323, "Telnet"),
+    (3389, "Remote Desktop"),
+    (5900, "VNC"),
+    (6379, "Redis"),
+    (9200, "Elasticsearch"),
+    (11211, "Memcached"),
+    (27017, "MongoDB"),
+];
+/// A port that stays silent this long is taken as closed; a LAN answers far sooner.
+const PORT_MS: u64 = 400;
+const PORT_STACK: usize = 64 * 1024;
+
+/// Which of the risky ports at `ip` take a connection, in the order of `RISKY_PORTS`.
+pub fn open_ports(ip: u32) -> Vec<u16> {
+    std::thread::scope(|scope| {
+        let tries: Vec<_> = RISKY_PORTS
+            .iter()
+            .map(|&(port, _)| {
+                let t = std::thread::Builder::new()
+                    .stack_size(PORT_STACK)
+                    .spawn_scoped(scope, move || takes_connection(ip, port));
+                (port, t)
+            })
+            .collect();
+        tries
+            .into_iter()
+            .filter_map(|(port, t)| {
+                let open = match t {
+                    Ok(h) => h.join().unwrap_or(false),
+                    // No thread to spare: ask here instead.
+                    Err(_) => takes_connection(ip, port),
+                };
+                open.then_some(port)
+            })
+            .collect()
+    })
+}
+
+fn takes_connection(ip: u32, port: u16) -> bool {
+    let to = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::from(ip), port));
+    TcpStream::connect_timeout(&to, Duration::from_millis(PORT_MS)).is_ok()
+}
+
+/// The service a risky port belongs to.
+pub fn port_service(port: u16) -> &'static str {
+    RISKY_PORTS
+        .iter()
+        .find(|(p, _)| *p == port)
+        .map_or("unknown", |(_, name)| name)
 }
 
 // ---------------------------------------------------------------- wake-up
@@ -602,7 +725,7 @@ fn tag(xml: &str, name: &str) -> String {
 }
 
 /// Name from the network's DNS server (Windows also tries LLMNR here).
-fn dns_name(ip: u32) -> Option<String> {
+pub fn dns_name(ip: u32) -> Option<String> {
     let sa = inet(ip);
     let mut host = [0u16; 256];
     // SAFETY: the address and the buffer live through the call, with their true sizes.
@@ -628,6 +751,27 @@ fn dns_name(ip: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LOOPBACK: u32 = 0x7f00_0001;
+
+    #[test]
+    fn a_listening_port_takes_a_connection_and_a_closed_one_does_not() {
+        let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = open.local_addr().unwrap().port();
+        assert!(takes_connection(LOOPBACK, port));
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let shut = closed.local_addr().unwrap().port();
+        drop(closed);
+        assert!(!takes_connection(LOOPBACK, shut));
+    }
+
+    #[test]
+    fn every_risky_port_has_a_service_name() {
+        for (port, name) in RISKY_PORTS {
+            assert_eq!(port_service(port), name);
+        }
+        assert_eq!(port_service(1), "unknown");
+    }
 
     #[test]
     fn a_magic_packet_repeats_the_address_sixteen_times() {

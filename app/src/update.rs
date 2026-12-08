@@ -105,14 +105,31 @@ pub fn releases_page(repo: &str) -> String {
     format!("https://github.com/{repo}/releases")
 }
 
-fn version(s: &str) -> Option<(u32, u32, u32)> {
-    let mut p = s
-        .strip_prefix('v')
-        .unwrap_or(s)
-        .split('.')
-        .map(|x| x.parse().ok());
-    let v = (p.next()??, p.next()??, p.next()??);
-    p.next().is_none().then_some(v)
+/// Major, minor, patch, then whether it is final and the number of the test version:
+/// 1.2.0-beta.1 comes before 1.2.0-beta.2, and both before 1.2.0.
+type Version = (u32, u32, u32, bool, u32);
+
+fn version(s: &str) -> Option<Version> {
+    let s = s.strip_prefix('v').unwrap_or(s);
+    let (core, test) = match s.split_once('-') {
+        Some((core, test)) => (core, Some(test)),
+        None => (s, None),
+    };
+    let mut p = core.split('.').map(|x| x.parse().ok());
+    let (major, minor, patch) = (p.next()??, p.next()??, p.next()??);
+    if p.next().is_some() {
+        return None;
+    }
+    let number = match test {
+        None => 0,
+        // "beta.2", "rc.1" or just "beta"
+        Some(t) => match t.rsplit_once('.') {
+            Some((name, n)) if !name.is_empty() => n.parse().ok()?,
+            _ if !t.is_empty() && t.chars().all(|c| c.is_ascii_alphabetic()) => 0,
+            _ => return None,
+        },
+    };
+    Some((major, minor, patch, test.is_none(), number))
 }
 
 fn newer(tag: &str) -> bool {
@@ -366,7 +383,12 @@ mod tests {
     fn versions_compare_as_numbers() {
         assert!(version("v0.10.0") > version("0.9.9"));
         assert_eq!(version("v1.2"), None);
-        assert_eq!(version("v1.2.3-beta"), None);
+        assert!(version("v1.2.3-beta.1") < version("v1.2.3-beta.2"));
+        assert!(version("v1.2.3-beta.2") < version("v1.2.3"));
+        assert!(version("v1.2.3") < version("v1.3.0-beta.1"));
+        assert!(version("v1.2.3-beta").is_some());
+        assert_eq!(version("v1.2.3-"), None);
+        assert_eq!(version("v1.2.3-beta.x"), None);
         assert!(!newer(concat!("v", env!("CARGO_PKG_VERSION"))));
         assert!(newer("v999.0.0"));
         assert!(!newer("nonsense"));

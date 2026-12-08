@@ -1,5 +1,6 @@
 //! Problems on the network: two devices on one address, a router whose hardware changed,
-//! one device on several addresses, and devices that moved. Only this session counts.
+//! risky ports left open, one device on several addresses, and devices that moved. Only
+//! this session counts.
 
 use crate::net::{self, Mac};
 use crate::store::{Device, HISTORY};
@@ -17,6 +18,8 @@ pub enum Kind {
     Conflict,
     /// The router answers with another hardware address than before.
     Router,
+    /// The device takes connections on ports that let others log in or read data.
+    Ports,
     /// One device answers for several addresses at once.
     Shared,
     /// The device changed its address.
@@ -28,6 +31,7 @@ impl Kind {
         match self {
             Kind::Conflict => "Address conflict",
             Kind::Router => "Router changed",
+            Kind::Ports => "Risky ports open",
             Kind::Shared => "Several addresses",
             Kind::Moved => "Address changed",
         }
@@ -47,11 +51,22 @@ pub struct Log {
     owners: HashMap<u32, Vec<(u64, Mac)>>,
     /// For each device, its last move: from which address, to which, and in which scan.
     moves: HashMap<Mac, (u32, u32, u64)>,
+    /// For each address, the scan of its latest answer and who gave it.
+    heard: HashMap<u32, (u64, Mac)>,
+    /// For each address, the last scan in which two devices answered for it.
+    clashes: HashMap<u32, u64>,
 }
 
 impl Log {
     /// Notes that `mac` answered for `ip` in scan `n`.
     pub fn answered(&mut self, n: u64, ip: u32, mac: Mac) {
+        if let Some((scan, last)) = self.heard.insert(ip, (n, mac))
+            && last != mac
+            && scan == n
+        {
+            // Nobody hands an address over within one scan: both devices hold it now.
+            self.clashes.insert(ip, n);
+        }
         let v = self.owners.entry(ip).or_default();
         if v.last().map(|(_, m)| *m) != Some(mac) {
             v.push((n, mac));
@@ -80,6 +95,11 @@ impl Log {
         }
         (who, changes)
     }
+
+    /// Did two devices answer for `ip` within one of the recent scans?
+    fn clashed(&self, ip: u32, n: u64) -> bool {
+        self.clashes.get(&ip).is_some_and(|s| s + RECENT >= n)
+    }
 }
 
 /// Gives every device its most serious problem after scan `n`, or none.
@@ -106,7 +126,8 @@ fn find(list: &[Device], log: &Log, n: u64, gateway: Option<u32>, d: &Device) ->
         .collect();
     let router = Some(d.ip) == gateway;
     let current = owners.last() == Some(&d.mac);
-    if changes >= CONFLICT_CHANGES && owners.contains(&d.mac) {
+    let conflict = changes >= CONFLICT_CHANGES || log.clashed(d.ip, n);
+    if conflict && owners.contains(&d.mac) {
         let mut text = format!(
             "{} is answered in turn by this device and {}.",
             net::ip_str(d.ip),
@@ -129,6 +150,12 @@ fn find(list: &[Device], log: &Log, n: u64, gateway: Option<u32>, d: &Device) ->
                  replaced; otherwise something may be pretending to be it.",
                 others.join(", ")
             ),
+        });
+    }
+    if !d.ports.is_empty() {
+        all.push(Problem {
+            kind: Kind::Ports,
+            text: ports_text(&d.ports),
         });
     }
     let twins: Vec<String> = list
@@ -159,6 +186,18 @@ fn find(list: &[Device], log: &Log, n: u64, gateway: Option<u32>, d: &Device) ->
         });
     }
     all.into_iter().min_by_key(|p| p.kind)
+}
+
+fn ports_text(ports: &[u16]) -> String {
+    let list: Vec<String> = ports
+        .iter()
+        .map(|p| format!("{} ({p})", net::port_service(*p)))
+        .collect();
+    format!(
+        "Open to the network: {}. These let others log in or read data, often without a \
+         password or encryption. Close them unless you use them.",
+        list.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -192,6 +231,68 @@ mod tests {
         assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
         let text = &list[0].problem.as_ref().unwrap().text;
         assert!(text.contains("02-00-00-00-00-02") && text.contains("same address"));
+    }
+
+    #[test]
+    fn a_device_with_risky_ports_open_names_them() {
+        let mut list = [dev(1, 5, 1), dev(2, 6, 1)];
+        list[0].ports = vec![23, 5900];
+        check(&mut list, &Log::default(), 1, None);
+        assert_eq!(kinds(&list), [Some(Kind::Ports), None]);
+        let text = &list[0].problem.as_ref().unwrap().text;
+        assert!(text.contains("Telnet (23)") && text.contains("VNC (5900)"));
+    }
+
+    #[test]
+    fn a_conflict_outranks_open_ports() {
+        let mut log = Log::default();
+        let mut list = [dev(1, 5, 3), dev(2, 5, 2)];
+        list[0].ports = vec![23];
+        for (n, mac) in [(1, 1), (2, 2), (3, 1)] {
+            log.answered(n, 5, [2, 0, 0, 0, 0, mac]);
+        }
+        check(&mut list, &log, 3, None);
+        assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
+    }
+
+    #[test]
+    fn two_devices_answering_in_one_scan_are_a_conflict_at_once() {
+        let mut log = Log::default();
+        let mut list = [dev(1, 5, 1), dev(2, 5, 1)];
+        log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
+        log.answered(1, 5, [2, 0, 0, 0, 0, 2]);
+        check(&mut list, &log, 1, None);
+        assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
+    }
+
+    #[test]
+    fn a_router_answered_by_two_devices_in_one_scan_is_a_conflict() {
+        let mut log = Log::default();
+        let mut list = [dev(1, 1, 3), dev(9, 1, 3)];
+        log.answered(1, 1, [2, 0, 0, 0, 0, 1]);
+        log.answered(2, 1, [2, 0, 0, 0, 0, 1]);
+        log.answered(3, 1, [2, 0, 0, 0, 0, 1]);
+        log.answered(3, 1, [2, 0, 0, 0, 0, 9]);
+        check(&mut list, &log, 3, Some(1));
+        assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
+        assert!(list[1].problem.as_ref().unwrap().text.contains("spoofing"));
+    }
+
+    #[test]
+    fn a_clash_in_one_scan_is_forgotten_after_a_while() {
+        let mut log = Log::default();
+        log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
+        log.answered(1, 5, [2, 0, 0, 0, 0, 2]);
+        assert!(log.clashed(5, 1 + RECENT));
+        assert!(!log.clashed(5, 2 + RECENT));
+    }
+
+    #[test]
+    fn the_same_device_answering_twice_in_one_scan_is_no_clash() {
+        let mut log = Log::default();
+        log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
+        log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
+        assert!(!log.clashed(5, 1));
     }
 
     #[test]

@@ -29,6 +29,7 @@ pub mod ic {
     pub const STAR_ON: char = '\u{E735}';
     pub const NEW: char = '\u{E710}';
     pub const PROBLEM: char = '\u{E783}';
+    pub const ROUTE: char = '\u{E8F0}';
     pub const MINI: char = '\u{E7C4}';
     pub const NETWORK: char = '\u{E701}';
     pub const BELL: char = '\u{EA8F}';
@@ -136,34 +137,35 @@ pub fn panel(p: &Painter, r: Rect) {
 
 // ---------------------------------------------------------------- the window's own frame
 
-/// The program's mark, drawn like assets/icon/colour; the small ones leave out fine parts.
+/// The program's mark: the colour icon's picture, made into a texture the first time.
 pub fn logo(p: &Painter, r: Rect) {
-    const SIDE: f32 = 96.0; // of the original
-    const TEAL: Color32 = Color32::from_rgb(0x10, 0xa3, 0x9a);
-    let ink = Color32::WHITE;
-    let s = r.width() / SIDE;
-    let at = |x: f32, y: f32| r.min + vec2(x, y) * s;
-    let (tiny, small) = (r.width() <= 20.0, r.width() <= 40.0);
-    let (dot, line) = if small { (8.0, 7.5) } else { (7.0, 6.0) };
-    p.rect_filled(r, 22.0 * s, TEAL);
-    let base = at(48.0, 66.0);
-    p.circle_filled(base, dot * s, ink);
-    let faint = pal::mix(TEAL, ink, 0.55);
-    let waves = [(16.0, ink), (30.0, ink), (44.0, faint)];
-    for (radius, colour) in waves.into_iter().take(if small { 2 } else { 3 }) {
-        let points: Vec<Pos2> = (0..=24)
-            .map(|k| {
-                let a = (-135.0 + 90.0 * k as f32 / 24.0).to_radians();
-                base + vec2(a.cos(), a.sin()) * radius * s
-            })
-            .collect();
-        for end in [points[0], points[24]] {
-            p.circle_filled(end, line * s / 2.0, colour);
-        }
-        p.add(Shape::line(points, Stroke::new(line * s, colour)));
-    }
-    if !tiny {
-        p.circle_filled(at(80.0, 16.0), 5.0 * s, ink);
+    let id = egui::Id::unique("netscan-logo");
+    let ctx = p.ctx();
+    let texture = ctx.data_mut(|d| d.get_temp::<Option<egui::TextureHandle>>(id));
+    let texture = texture.unwrap_or_else(|| {
+        let made = logo_image().map(|image| ctx.load_texture("logo", image, logo_filter()));
+        ctx.data_mut(|d| d.insert_temp(id, made.clone()));
+        made
+    });
+    let Some(texture) = texture else {
+        return;
+    };
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    p.image(texture.id(), r, whole, Color32::WHITE);
+}
+
+/// The picture in the largest size the program draws it, so small ones are scaled down.
+fn logo_image() -> Option<egui::ColorImage> {
+    let icon = crate::win::rgba_png(include_bytes!("../../assets/icon/colour/png/icon-256.png"))?;
+    let size = [icon.width as usize, icon.height as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba))
+}
+
+/// Mipmaps keep the 256 px picture crisp in the 16 px mini window as well as the About page.
+fn logo_filter() -> egui::TextureOptions {
+    egui::TextureOptions {
+        mipmap_mode: Some(egui::TextureFilter::Linear),
+        ..egui::TextureOptions::LINEAR
     }
 }
 

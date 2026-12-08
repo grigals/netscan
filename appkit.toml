@@ -1,5 +1,5 @@
 # Per-app settings for grigals/app-standards. The only shared-setup file that differs between apps.
-standards = "v1.0.1"
+standards = "v1.1.0"
 
 [app]
 name = "NetScan"

@@ -331,6 +331,8 @@ pub struct Device {
     pub history: Vec<Sample>,
     /// The most serious problem found in this session, if any.
     pub problem: Option<crate::problems::Problem>,
+    /// Risky ports found open in this session.
+    pub ports: Vec<u16>,
 }
 
 impl Device {
@@ -639,6 +641,7 @@ pub fn load_devices() -> Vec<Device> {
                 missed: 0,
                 history: Vec::new(),
                 problem: None,
+                ports: Vec::new(),
             })
         })
         .collect()
