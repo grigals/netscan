@@ -140,6 +140,13 @@ pub struct Config {
     pub watch: Vec<String>,
     pub command_new: String,
     pub command_gone: String,
+    /// The activity log: written at all, for every device or only monitored ones.
+    pub log_on: bool,
+    pub log_all: bool,
+    /// Days kept; 0 keeps everything.
+    pub log_days: u32,
+    /// The log stops when its files take this much.
+    pub log_max_mb: u32,
     pub grid_lines: bool,
     pub shade_rows: bool,
     pub only_active: bool,
@@ -191,6 +198,10 @@ impl Default for Config {
             watch: Vec::new(),
             command_new: String::new(),
             command_gone: String::new(),
+            log_on: true,
+            log_all: false,
+            log_days: 30,
+            log_max_mb: 100,
             grid_lines: false,
             shade_rows: false,
             only_active: false,
@@ -384,6 +395,19 @@ impl Device {
         self.history.push(s);
     }
 
+    /// What the user calls it, else its own name, else its maker.
+    pub fn label(&self) -> String {
+        [
+            self.user.as_str(),
+            self.name.as_str(),
+            net::vendor(&self.mac),
+        ]
+        .into_iter()
+        .find(|t| !t.is_empty())
+        .unwrap_or("Unknown device")
+        .to_owned()
+    }
+
     pub fn information(&self) -> String {
         let role = match (self.is_self, self.is_router) {
             (true, _) => "Your Computer",
@@ -567,6 +591,9 @@ fn tidy(mut c: Config) -> Config {
         TEXT_SIZE
     };
     c.interval_secs = c.interval_secs.clamp(5, 86_400);
+    let (days, mb) = (crate::journal::DAYS, crate::journal::SIZES_MB);
+    c.log_days = c.log_days.clamp(*days.start(), *days.end());
+    c.log_max_mb = c.log_max_mb.clamp(*mb.start(), *mb.end());
     for v in &mut c.window {
         *v = if v.is_finite() {
             v.clamp(300.0, 6000.0)

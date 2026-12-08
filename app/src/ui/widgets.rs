@@ -42,6 +42,7 @@ pub mod ic {
     pub const OPEN: char = '\u{E8A7}';
     pub const KEYBOARD: char = '\u{E765}';
     pub const FOLDER: char = '\u{E8B7}';
+    pub const LOG: char = '\u{E81C}';
     #[cfg(feature = "installer")]
     pub const DELETE: char = '\u{E74D}';
     pub const SEEN: char = '\u{E7B3}';

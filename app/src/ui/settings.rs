@@ -2,6 +2,7 @@
 
 use super::widgets::*;
 use super::*;
+use crate::journal;
 use crate::store::{Glass, Theme};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -12,6 +13,7 @@ pub enum Page {
     Notifications,
     Watch,
     Commands,
+    Log,
     Keys,
     Files,
     Updates,
@@ -21,7 +23,7 @@ pub enum Page {
 /// Page, icon, name, what it is for, and whether it is still hardly tested. The order is the
 /// one all grigals apps share: General, Appearance, the app's own pages, Shortcuts, Backup and
 /// files, Updates, About.
-const PAGES: [(Page, char, &str, &str, bool); 10] = [
+const PAGES: [(Page, char, &str, &str, bool); 11] = [
     (
         Page::General,
         ic::SETTINGS,
@@ -65,6 +67,13 @@ const PAGES: [(Page, char, &str, &str, bool); 10] = [
         true,
     ),
     (
+        Page::Log,
+        ic::LOG,
+        "Activity log",
+        "A file of devices coming, going and moving",
+        true,
+    ),
+    (
         Page::Keys,
         ic::KEYBOARD,
         "Shortcuts",
@@ -95,7 +104,7 @@ const PAGES: [(Page, char, &str, &str, bool); 10] = [
 ];
 
 /// The settings that can be looked for. The keys of the Shortcuts page come from `KEYS`.
-const TITLES: [(Page, &[&str]); 10] = [
+const TITLES: [(Page, &[&str]); 11] = [
     (
         Page::General,
         &[
@@ -149,6 +158,17 @@ const TITLES: [(Page, &[&str]); 10] = [
     (
         Page::Commands,
         &["A new device appears", "A device disconnects"],
+    ),
+    (
+        Page::Log,
+        &[
+            "Log activity",
+            "Devices to log",
+            "Keep entries",
+            "Stop logging at",
+            "Log files",
+            "Clear the log",
+        ],
     ),
     (Page::Keys, &[]),
     (
@@ -229,6 +249,10 @@ pub struct Settings {
     starts_with_windows: bool,
     /// Reset all settings was clicked once and waits to be confirmed.
     resetting: bool,
+    /// What the log files take, counted when the page opens.
+    log_bytes: u64,
+    /// Clear the log was clicked once and waits to be confirmed.
+    clearing: bool,
 }
 
 impl App {
@@ -252,6 +276,8 @@ impl App {
             colouring: false,
             starts_with_windows: self.s.live && win::starts_with_windows(),
             resetting: false,
+            log_bytes: if self.s.live { journal::total() } else { 0 },
+            clearing: false,
         };
         if set.from.trim().is_empty() || set.to.trim().is_empty() {
             let (lo, hi) = self.s.state().range;
@@ -387,6 +413,7 @@ impl App {
                                 Page::Notifications => self.notifications(ui, &mut set),
                                 Page::Watch => self.watch_list(ui, &mut set),
                                 Page::Commands => self.commands(ui, &mut set),
+                                Page::Log => self.activity_log(ui, &mut set),
                                 Page::Keys => shortcuts(ui),
                                 Page::Files => self.files(ui, &mut set),
                                 Page::Updates => self.updates(ui, &mut set, cmds),
@@ -930,6 +957,126 @@ impl App {
         left && self.take_commands(set)
     }
 
+    fn activity_log(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
+        let mut d = false;
+        group(ui, |ui| {
+            d |= switch_row(
+                ui,
+                "Log activity",
+                "Devices coming online, going offline and changing address",
+                &mut self.cfg.log_on,
+            );
+        });
+        ui.add_enabled_ui(self.cfg.log_on, |ui| {
+            section(ui, "What");
+            group(ui, |ui| {
+                row(ui, "Devices to log", "", |ui| {
+                    d |= segmented(
+                        ui,
+                        &mut self.cfg.log_all,
+                        &[(false, "Monitored only"), (true, "All devices")],
+                    );
+                });
+            });
+            section(ui, "How much");
+            group(ui, |ui| {
+                row(ui, "Keep entries", "Older days are deleted", |ui| {
+                    if self.cfg.log_days > 0 {
+                        let r = ui.add(
+                            egui::DragValue::new(&mut self.cfg.log_days)
+                                .range(1..=*journal::DAYS.end())
+                                .suffix(" days"),
+                        );
+                        d |= r.drag_stopped() || r.lost_focus();
+                    }
+                    d |= segmented(
+                        ui,
+                        &mut self.cfg.log_days,
+                        &[
+                            (7, "7 days"),
+                            (30, "30 days"),
+                            (365, "A year"),
+                            (0, "Forever"),
+                        ],
+                    );
+                });
+                row(
+                    ui,
+                    "Stop logging at",
+                    "When the log files take this much",
+                    |ui| {
+                        let r = ui.add(
+                            egui::DragValue::new(&mut self.cfg.log_max_mb)
+                                .range(journal::SIZES_MB)
+                                .suffix(" MB"),
+                        );
+                        d |= r.drag_stopped() || r.lost_focus();
+                        d |= segmented(
+                            ui,
+                            &mut self.cfg.log_max_mb,
+                            &[(10, "10 MB"), (100, "100 MB"), (1000, "1 GB")],
+                        );
+                    },
+                );
+            });
+        });
+        section(ui, "Files");
+        group(ui, |ui| {
+            // Not the full path: it holds the user's name, also in pictures of the page.
+            let hint = format!(
+                "{} in %APPDATA%\\NetScan\\logs, one file a day",
+                size_text(set.log_bytes)
+            );
+            row(ui, "Log files", &hint, |ui| {
+                if let Some(dir) = journal::folder().filter(|d| d.exists())
+                    && open_button(ui, "Open folder")
+                {
+                    win::open(&dir.to_string_lossy());
+                }
+            });
+            row(ui, "Clear the log", "Deletes every log file", |ui| {
+                if !set.clearing {
+                    set.clearing = ui.button("Clear...").clicked();
+                    return;
+                }
+                if ui.button("Cancel").clicked() {
+                    set.clearing = false;
+                }
+                if ui.button("Delete now").clicked() {
+                    if self.s.live {
+                        self.s.journal().clear();
+                    }
+                    (set.clearing, set.log_bytes) = (false, 0);
+                }
+            });
+        });
+        ui.add_space(6.0);
+        muted(
+            ui,
+            "Each line has the time, what happened, the device, its addresses and details, separated by tabs, so a spreadsheet opens the file as columns.",
+        );
+        let c = &self.cfg;
+        if c.log_on && self.s.journal().full {
+            ui.colored_label(
+                pal::dark_amber(),
+                "The log reached its size limit and stopped. Raise the limit, keep fewer days or clear it.",
+            );
+        }
+        if c.log_on && !c.background {
+            ui.colored_label(
+                pal::dark_amber(),
+                "Background scanning is off, so changes are only noticed when you scan.",
+            );
+        }
+        if c.log_on && !c.log_all && c.watch.is_empty() {
+            ui.colored_label(
+                pal::dark_amber(),
+                "No devices are monitored yet, so only starts and network changes are logged.",
+            );
+        }
+        d
+    }
+
     fn list_look(&mut self, ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) -> bool {
         section(ui, "Colours");
         let mut d = self.colours(ui, set);
@@ -1307,6 +1454,16 @@ fn findings(ui: &mut Ui, main: Rect, set: &mut Settings) {
 const PAGE_WIDTH: f32 = 860.0;
 
 /// Space to the left of a page so that it sits in the middle of `room`.
+/// Bytes as KB, MB or GB.
+fn size_text(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    match bytes as f64 {
+        b if b < KB * KB => format!("{:.0} KB", (b / KB).ceil()),
+        b if b < KB * KB * KB => format!("{:.1} MB", b / KB / KB),
+        b => format!("{:.1} GB", b / KB / KB / KB),
+    }
+}
+
 fn page_inset(room: f32) -> f32 {
     ((room - PAGE_WIDTH) / 2.0).max(0.0)
 }
@@ -1414,6 +1571,14 @@ mod tests {
         assert_eq!(page_inset(PAGE_WIDTH + 400.0), 200.0);
         assert_eq!(page_inset(PAGE_WIDTH), 0.0);
         assert_eq!(page_inset(500.0), 0.0);
+    }
+
+    #[test]
+    fn log_sizes_are_written_in_the_largest_fitting_unit() {
+        assert_eq!(size_text(0), "0 KB");
+        assert_eq!(size_text(1), "1 KB");
+        assert_eq!(size_text(5 * 1024 * 1024 + 512 * 1024), "5.5 MB");
+        assert_eq!(size_text(3 << 30), "3.0 GB");
     }
 
     #[test]

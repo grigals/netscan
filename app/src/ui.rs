@@ -398,6 +398,7 @@ impl App {
             Some("updates") => app.open_settings(Page::Updates),
             Some("shortcuts") => app.open_settings(Page::Keys),
             Some("files") => app.open_settings(Page::Files),
+            Some("log") => app.open_settings(Page::Log),
             Some("setting") => {
                 app.open_settings(Page::General);
                 if let Some(set) = &mut app.settings {
