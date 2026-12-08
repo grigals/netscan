@@ -139,7 +139,7 @@ pub fn panel(p: &Painter, r: Rect) {
 
 /// The program's mark: the colour icon's picture, made into a texture the first time.
 pub fn logo(p: &Painter, r: Rect) {
-    let id = egui::Id::new("netscan-logo");
+    let id = egui::Id::unique("netscan-logo");
     let ctx = p.ctx();
     let texture = ctx.data_mut(|d| d.get_temp::<Option<egui::TextureHandle>>(id));
     let texture = texture.unwrap_or_else(|| {
