@@ -1,5 +1,6 @@
 //! The scanner. It runs beside the window, so the window never waits for it.
 
+use crate::journal::{Event, Journal};
 use crate::net::{self, Adapter, Mac};
 use crate::problems::{self, Log};
 use crate::store::{self, Config, Device, Sample};
@@ -58,6 +59,7 @@ pub struct Shared {
     pub demo: bool,
     orders: Mutex<Sender<Order>>,
     names: Mutex<Sender<(Mac, u32, u32)>>,
+    pub journal: Mutex<Journal>,
 }
 
 impl Shared {
@@ -81,6 +83,22 @@ impl Shared {
         self.generation.fetch_add(1, Ordering::Relaxed);
         if let Some(c) = self.ctx.get() {
             c.request_repaint();
+        }
+    }
+
+    pub fn journal(&self) -> MutexGuard<'_, Journal> {
+        self.journal.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Writes to the activity log when the settings ask for it; never in checks or pictures.
+    /// Call it without holding the state, which the log never needs.
+    pub fn note(&self, ev: &Event, d: Option<&Device>) {
+        if !self.live {
+            return;
+        }
+        let cfg = self.config();
+        if d.is_none_or(|d| crate::journal::wants(&cfg, d)) {
+            self.journal().note(&cfg, crate::win::now(), ev, d);
         }
     }
 
@@ -115,6 +133,7 @@ pub fn start(config: Config, live: bool, looping: bool) -> Arc<Shared> {
         demo: false,
         orders: Mutex::new(orders),
         names: Mutex::new(names),
+        journal: Mutex::default(),
     });
     let jobs = Arc::new(Mutex::new(name_jobs));
     for _ in 0..NAME_WORKERS {
@@ -123,6 +142,7 @@ pub fn start(config: Config, live: bool, looping: bool) -> Arc<Shared> {
             .stack_size(256 * 1024)
             .spawn(move || name_worker(&s, &jobs));
     }
+    shared.note(&Event::Started, None);
     if looping {
         let s = shared.clone();
         std::thread::spawn(move || run(&s, &inbox));
@@ -244,6 +264,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
         demo: true,
         orders: Mutex::new(orders),
         names: Mutex::new(names),
+        journal: Mutex::default(),
     })
 }
 
@@ -367,12 +388,21 @@ pub fn scan(s: &Arc<Shared>) {
     let cfg = s.config().clone();
     let (adapter, (lo, hi), error) = plan(&cfg);
     s.stop.store(false, Ordering::Relaxed);
+    let mut network = None;
     let (n, targets, known, adapter) = {
         let mut st = s.state();
         st.adapter = adapter.clone();
         if st.range != (lo, hi) {
             // On another network everything is unknown at first; that is not news.
             st.baseline = st.devices.iter().any(|d| (lo..=hi).contains(&d.ip));
+            if let Some(a) = adapter.as_ref().filter(|_| lo <= hi) {
+                network = Some(format!(
+                    "{} to {} on {}",
+                    net::ip_str(lo),
+                    net::ip_str(hi),
+                    a.name
+                ));
+            }
         }
         st.range = (lo, hi);
         st.error = error;
@@ -398,6 +428,9 @@ pub fn scan(s: &Arc<Shared>) {
         st.total = t.len();
         (st.scans, t, known, adapter)
     };
+    if let Some(text) = network {
+        s.note(&Event::Network(text), None);
+    }
     s.changed();
     let start = Instant::now();
     if (lo..=hi).contains(&adapter.ip) {
@@ -417,6 +450,7 @@ pub fn scan(s: &Arc<Shared>) {
     }
     let stopped = s.stop.load(Ordering::Relaxed);
     let mut gone = Vec::new();
+    let mut notes = Vec::new();
     {
         let mut st = s.state();
         if !stopped {
@@ -424,6 +458,9 @@ pub fn scan(s: &Arc<Shared>) {
         }
         for (mac, from, to) in merge_moved(&mut st.devices, n) {
             st.log.moved(n, mac, from, to);
+            if let Some(d) = st.devices.iter().find(|d| d.mac == mac && d.ip == to) {
+                notes.push((Event::Moved { from }, d.clone()));
+            }
         }
         if !stopped {
             record(&mut st.devices, n, (lo, hi), adapter.gateway);
@@ -436,6 +473,7 @@ pub fn scan(s: &Arc<Shared>) {
                 d.active = false;
                 if here {
                     gone.push(d.clone());
+                    notes.push((Event::Offline { missed: d.missed }, d.clone()));
                 }
             }
             st.baseline = true;
@@ -444,6 +482,9 @@ pub fn scan(s: &Arc<Shared>) {
         let st = &mut *st;
         problems::check(&mut st.devices, &st.log, n, adapter.gateway);
         st.scanning = false;
+    }
+    for (ev, d) in &notes {
+        s.note(ev, Some(d));
     }
     for d in gone {
         crate::win::announce(s, &d, Change::Gone);
@@ -521,6 +562,14 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
         let mut st = s.state();
         // In the first scan everything remembered "returns"; that is not news.
         let back = n > 1 && st.baseline && came_back(&st.devices, &watch, mac, ip);
+        // For the log every device counts, not only monitored ones.
+        let was_away = n > 1 && st.baseline && !st.devices.iter().any(|d| d.mac == mac && d.active);
+        let last_seen = st
+            .devices
+            .iter()
+            .filter(|d| d.mac == mac)
+            .map(|d| d.last)
+            .max();
         let i = match st.devices.iter().position(|d| d.mac == mac && d.ip == ip) {
             Some(i) => i,
             None => {
@@ -578,8 +627,17 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
         } else {
             None
         };
+        let note = match (new.is_some(), was_away, last_seen) {
+            (true, _, _) => Some(Event::New),
+            (false, true, Some(t)) => Some(Event::Online { last_seen: t }),
+            _ => None,
+        };
+        let logged = note.map(|e| (e, st.devices[i].clone()));
         let snapshot = change.map(|c| (st.devices[i].clone(), c));
         drop(st);
+        if let Some((e, d)) = logged {
+            s.note(&e, Some(&d));
+        }
         if let Some((d, c)) = snapshot {
             crate::win::announce(s, &d, c);
         }

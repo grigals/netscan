@@ -6,6 +6,7 @@ mod engine;
 mod export;
 #[cfg(feature = "installer")]
 mod install;
+mod journal;
 mod net;
 mod problems;
 mod route;
