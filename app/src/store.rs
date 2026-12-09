@@ -110,6 +110,18 @@ pub enum Theme {
     Dark,
 }
 
+/// A network found beyond this computer's own, as kept in the settings.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkSetup {
+    /// Such as "192.168.40.0/24".
+    pub network: String,
+    /// The router that answered for it, or that the routing table names.
+    pub router: String,
+    /// The routing table names it; otherwise its size is a guess.
+    pub from_routes: bool,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -117,6 +129,10 @@ pub struct Config {
     pub custom_range: bool,
     pub range_from: String,
     pub range_to: String,
+    /// Looks for networks beyond this computer's own.
+    pub other_networks: bool,
+    /// What the last look found.
+    pub networks: Vec<NetworkSetup>,
     pub scan_on_start: bool,
     pub background: bool,
     pub interval_secs: u32,
@@ -181,6 +197,8 @@ impl Default for Config {
             custom_range: false,
             range_from: String::new(),
             range_to: String::new(),
+            other_networks: false,
+            networks: Vec::new(),
             scan_on_start: true,
             background: true,
             interval_secs: 30,
@@ -543,6 +561,10 @@ fn parse_config(text: &str) -> Option<Config> {
 
 /// Brings everything into its allowed range.
 fn tidy(mut c: Config) -> Config {
+    // Networks that can't be read, or more of them than a look ever finds, were edited in.
+    c.networks
+        .retain(|n| crate::networks::parse_network(&n.network).is_some());
+    c.networks.truncate(crate::networks::MOST_KEPT);
     // Every column exactly once, whatever the file says.
     let mut seen = Vec::new();
     c.columns.retain(|s| {
@@ -708,6 +730,24 @@ mod tests {
         assert!(c.grid_lines && c.theme == Theme::Dark);
         assert_eq!(c.interval_secs, Config::default().interval_secs);
         assert!(parse_config("{\"grid_lines\": fal").is_none());
+    }
+
+    #[test]
+    fn found_networks_that_cannot_be_read_are_dropped() {
+        let c = tidy(
+            parse_config(
+                r#"{"other_networks": true, "networks": [
+                    {"network": "192.168.40.0/24", "router": "192.168.40.1"},
+                    {"network": "the office"},
+                    {"network": "10.20.0.0/16", "from_routes": true}
+                ]}"#,
+            )
+            .unwrap_or_default(),
+        );
+        let kept: Vec<&str> = c.networks.iter().map(|n| n.network.as_str()).collect();
+        assert!(c.other_networks);
+        assert_eq!(kept, ["192.168.40.0/24", "10.20.0.0/16"]);
+        assert!(c.networks[1].from_routes);
     }
 
     #[test]
