@@ -432,7 +432,7 @@ fn neighbour_rows(if_index: u32) -> Vec<(Option<u32>, Mac)> {
         let rows =
             std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
         for r in rows {
-            let heard = matches!(r.State, NlnsProbe | NlnsDelay | NlnsStale | NlnsReachable);
+            let heard = HEARD.contains(&r.State);
             if r.InterfaceIndex != if_index || !heard {
                 continue;
             }
@@ -447,6 +447,9 @@ fn neighbour_rows(if_index: u32) -> Vec<(Option<u32>, Mac)> {
     }
     out
 }
+
+/// Neighbour rows for devices that answered lately; not failed lookups or fixed rows.
+const HEARD: [NL_NEIGHBOR_STATE; 4] = [NlnsProbe, NlnsDelay, NlnsStale, NlnsReachable];
 
 /// Set in the first byte of a group address; a single device never has it.
 const MULTICAST_BIT: u8 = 0x01;
