@@ -3,7 +3,8 @@
 use super::widgets::*;
 use super::*;
 use crate::journal;
-use crate::store::{Glass, Theme};
+use crate::networks::Finder;
+use crate::store::{Glass, NetworkSetup, Theme};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -137,6 +138,8 @@ const TITLES: [(Page, &[&str]); 11] = [
         &[
             "Network adapter",
             "Addresses",
+            "Look for other networks",
+            "Found networks",
             "Scan when NetScan starts",
             "Keep scanning in the background",
             "Time between scans",
@@ -230,6 +233,15 @@ fn look_for(what: &str) -> Vec<(Page, &'static str)> {
         .collect()
 }
 
+/// Where a found network came from.
+fn found_how(n: &NetworkSetup) -> String {
+    if n.from_routes {
+        format!("In the routing table, through {}", n.router)
+    } else {
+        format!("Your router answers at {}", n.router)
+    }
+}
+
 pub struct Settings {
     page: Page,
     adapters: Vec<Adapter>,
@@ -253,6 +265,8 @@ pub struct Settings {
     log_bytes: u64,
     /// Clear the log was clicked once and waits to be confirmed.
     clearing: bool,
+    /// Looking for other networks, while it lasts.
+    finder: Option<Finder>,
 }
 
 impl App {
@@ -278,6 +292,7 @@ impl App {
             resetting: false,
             log_bytes: if self.s.live { journal::total() } else { 0 },
             clearing: false,
+            finder: None,
         };
         if set.from.trim().is_empty() || set.to.trim().is_empty() {
             let (lo, hi) = self.s.state().range;
@@ -664,6 +679,53 @@ impl App {
         false
     }
 
+    /// Networks beyond this computer's own: found on request and remembered.
+    fn other_networks(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
+        let mut d = switch_row(
+            ui,
+            "Look for other networks",
+            "Ones your router is also on, and ones in the routing table",
+            &mut self.cfg.other_networks,
+        );
+        if !self.cfg.other_networks {
+            set.finder = None;
+            return d;
+        }
+        if d && self.cfg.networks.is_empty() {
+            self.find_networks(ui.ctx(), set);
+        }
+        if let Some(found) = set.finder.as_ref().and_then(Finder::take) {
+            self.cfg.networks = crate::networks::remember(&found);
+            set.finder = None;
+            d = true;
+        }
+        let looking = set.finder.is_some();
+        let hint = match (looking, self.cfg.networks.is_empty()) {
+            (true, _) => "Looking, this takes a few seconds",
+            (false, true) => "None found",
+            (false, false) => "Scanning them comes in a later version",
+        };
+        row(ui, "Found networks", hint, |ui| {
+            if !looking && open_button(ui, "Look again") {
+                self.find_networks(ui.ctx(), set);
+            }
+        });
+        for n in &self.cfg.networks {
+            row(ui, &n.network, &found_how(n), |_| {});
+        }
+        d
+    }
+
+    fn find_networks(&self, ctx: &egui::Context, set: &mut Settings) {
+        set.finder = if self.s.demo {
+            Some(Finder::demo())
+        } else {
+            let ctx = ctx.clone();
+            let adapter = self.s.state().adapter.clone();
+            adapter.map(|a| Finder::start(a, move || ctx.request_repaint()))
+        };
+    }
+
     fn scanning(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         let mut d = false;
         group(ui, |ui| {
@@ -725,6 +787,8 @@ impl App {
                 }
             }
         });
+        section(ui, "Other networks");
+        group(ui, |ui| d |= self.other_networks(ui, set));
         section(ui, "When");
         group(ui, |ui| {
             d |= switch_row(

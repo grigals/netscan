@@ -349,6 +349,48 @@ pub fn ping(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<(Mac, u32)> {
     Some((six(&row.PhysicalAddress, row.PhysicalAddressLength)?, ms))
 }
 
+// ---------------------------------------------------------------- routes
+
+/// A network Windows sends through a router, from its routing table.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Route {
+    pub base: u32,
+    pub prefix: u8,
+    pub via: u32,
+}
+
+/// IPv4 routes that pass a router. Leaves out the default route and on-link networks.
+pub fn routes() -> Vec<Route> {
+    let mut table: *mut MIB_IPFORWARD_TABLE2 = null_mut();
+    // SAFETY: Windows allocates the table and hands it over to be freed.
+    if unsafe { GetIpForwardTable2(AF_INET, &mut table) } != 0 || table.is_null() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    // SAFETY: the table holds `NumEntries` rows and stays valid until it is freed, once.
+    unsafe {
+        let rows =
+            std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+        for r in rows {
+            let dest = &r.DestinationPrefix;
+            let base = sockaddr_v4(&dest.Prefix as *const _ as *const SOCKADDR);
+            let via = sockaddr_v4(&r.NextHop as *const _ as *const SOCKADDR);
+            if let (Some(base), Some(via)) = (base, via)
+                && via != 0
+                && dest.PrefixLength > 0
+            {
+                out.push(Route {
+                    base,
+                    prefix: dest.PrefixLength,
+                    via,
+                });
+            }
+        }
+        FreeMibTable(table as _);
+    }
+    out
+}
+
 // ---------------------------------------------------------------- the link
 
 /// A device Windows has lately heard on one adapter's link.
