@@ -134,30 +134,70 @@ pub fn adapters() -> Vec<Adapter> {
                 gateway = sockaddr_v4((*g).Address.lpSockaddr as _);
                 g = (*g).Next;
             }
+            let mut addresses = Vec::new();
             let mut u = a.FirstUnicastAddress as *const IP_ADAPTER_UNICAST_ADDRESS_LH;
             while !u.is_null() {
                 if let Some(ip) = sockaddr_v4((*u).Address.lpSockaddr as _) {
-                    out.push(Adapter {
-                        id: std::ffi::CStr::from_ptr(a.AdapterName as _)
-                            .to_string_lossy()
-                            .into_owned(),
-                        name: wide(a.FriendlyName),
-                        description: wide(a.Description),
-                        if_index: a.Anonymous1.Anonymous.IfIndex,
-                        mac,
-                        ip,
-                        prefix: (*u).OnLinkPrefixLength,
-                        gateway,
-                        metric: a.Ipv4Metric,
-                    });
-                    break;
+                    addresses.push((ip, (*u).OnLinkPrefixLength));
                 }
                 u = (*u).Next;
             }
+            let base = Adapter {
+                id: std::ffi::CStr::from_ptr(a.AdapterName as _)
+                    .to_string_lossy()
+                    .into_owned(),
+                name: wide(a.FriendlyName),
+                description: wide(a.Description),
+                if_index: a.Anonymous1.Anonymous.IfIndex,
+                mac,
+                gateway,
+                metric: a.Ipv4Metric,
+                ..Default::default()
+            };
+            out.extend(per_address(&base, &addresses));
         }
     }
-    out.sort_by_key(|a| (a.gateway.is_none(), a.ip >> 16 == 0xA9FE, a.metric));
+    out.sort_by_key(|a| (a.gateway.is_none(), is_self_assigned(a.ip), a.metric));
     out
+}
+
+/// Joins an adapter's id to the address it stands for, after the first address.
+const ID_SEP: char = '@';
+
+/// One entry per IPv4 address of an adapter, so a second network on the same cable can be
+/// scanned too. The first keeps the plain id, which older settings saved.
+fn per_address(base: &Adapter, addresses: &[(u32, u8)]) -> Vec<Adapter> {
+    addresses
+        .iter()
+        .enumerate()
+        .map(|(i, &(ip, prefix))| {
+            let mut a = Adapter {
+                ip,
+                prefix,
+                ..base.clone()
+            };
+            if i > 0 {
+                a.id = format!("{}{ID_SEP}{}", base.id, ip_str(ip));
+                // The router belongs to the network of the first address.
+                let (lo, hi) = a.subnet();
+                a.gateway = a.gateway.filter(|g| (lo..=hi).contains(g));
+            }
+            a
+        })
+        .collect()
+}
+
+/// The adapter a saved choice means. A second address that has gone falls back to its
+/// adapter's first one; an empty or unknown choice means the best candidate.
+pub fn pick<'a>(all: &'a [Adapter], chosen: &str) -> Option<&'a Adapter> {
+    let card = chosen.split_once(ID_SEP).map_or(chosen, |(id, _)| id);
+    let find = |id: &str| all.iter().find(|a| !id.is_empty() && a.id == id);
+    find(chosen).or_else(|| find(card)).or(all.first())
+}
+
+/// 169.254.x.x: what a device gives itself when no DHCP server answers.
+pub fn is_self_assigned(ip: u32) -> bool {
+    ip >> 16 == 0xA9FE
 }
 
 fn inet(ip: u32) -> SOCKADDR_INET {
@@ -307,6 +347,128 @@ pub fn ping(ip: u32, adapter: &Adapter, timeout_ms: u32) -> Option<(Mac, u32)> {
         return None;
     }
     Some((six(&row.PhysicalAddress, row.PhysicalAddressLength)?, ms))
+}
+
+// ---------------------------------------------------------------- the link
+
+/// A device Windows has lately heard on one adapter's link.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Neighbour {
+    pub mac: Mac,
+    /// Its IPv4 address, when Windows knows one; IPv6-only devices have none.
+    pub ip: Option<u32>,
+}
+
+/// ff02::1, which every IPv6 device on the link answers.
+const ALL_NODES: [u8; 16] = [0xff, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+
+/// Asks every IPv6 device on the adapter's link to answer, then lists what Windows knows
+/// about the link. Nearly every device has IPv6, even one that got no IPv4 address, and
+/// answering teaches Windows its hardware address. Takes about `wait_ms`.
+pub fn link_neighbours(adapter: &Adapter, wait_ms: u32) -> Vec<Neighbour> {
+    let start = Instant::now();
+    all_nodes_echo(adapter.if_index, wait_ms);
+    // The echo returns at the first answer; the others need a moment to arrive.
+    let left = Duration::from_millis(wait_ms.into()).saturating_sub(start.elapsed());
+    std::thread::sleep(left);
+    pair_up(&neighbour_rows(adapter.if_index))
+}
+
+fn all_nodes_echo(if_index: u32, timeout_ms: u32) {
+    let to = SOCKADDR_IN6 {
+        sin6_family: AF_INET6,
+        sin6_addr: IN6_ADDR {
+            u: IN6_ADDR_0 { Byte: ALL_NODES },
+        },
+        // Link addresses mean nothing without saying which link.
+        Anonymous: SOCKADDR_IN6_0 {
+            sin6_scope_id: if_index,
+        },
+        ..Default::default()
+    };
+    // Unspecified: Windows picks this link's own address.
+    let from = SOCKADDR_IN6 {
+        sin6_family: AF_INET6,
+        ..Default::default()
+    };
+    // SAFETY: the addresses and buffers outlive the waiting call and their true sizes are
+    // given. The handle is closed once.
+    unsafe {
+        let h = Icmp6CreateFile();
+        if h as isize == -1 {
+            return;
+        }
+        let data = [0u8; 16];
+        let mut buf = [0u64; 32];
+        Icmp6SendEcho2(
+            h,
+            null_mut(),
+            None,
+            null(),
+            &from,
+            &to,
+            data.as_ptr() as _,
+            data.len() as u16,
+            null(),
+            buf.as_mut_ptr() as _,
+            std::mem::size_of_val(&buf) as u32,
+            timeout_ms,
+        );
+        IcmpCloseHandle(h);
+    }
+}
+
+/// Hardware addresses Windows holds for the link, each with its IPv4 address if the row
+/// has one. Leaves out failed lookups and the fixed rows for multicast.
+fn neighbour_rows(if_index: u32) -> Vec<(Option<u32>, Mac)> {
+    let mut table: *mut MIB_IPNET_TABLE2 = null_mut();
+    // SAFETY: Windows allocates the table and hands it over to be freed.
+    if unsafe { GetIpNetTable2(AF_UNSPEC, &mut table) } != 0 || table.is_null() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    // SAFETY: the table holds `NumEntries` rows and stays valid until it is freed, once.
+    unsafe {
+        let rows =
+            std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+        for r in rows {
+            let heard = HEARD.contains(&r.State);
+            if r.InterfaceIndex != if_index || !heard {
+                continue;
+            }
+            if let Some(mac) = six(&r.PhysicalAddress, r.PhysicalAddressLength)
+                .filter(|m| m[0] & MULTICAST_BIT == 0)
+            {
+                let ip = sockaddr_v4(&r.Address as *const _ as *const SOCKADDR);
+                out.push((ip, mac));
+            }
+        }
+        FreeMibTable(table as _);
+    }
+    out
+}
+
+/// Neighbour rows for devices that answered lately; not failed lookups or fixed rows.
+const HEARD: [NL_NEIGHBOR_STATE; 4] = [NlnsProbe, NlnsDelay, NlnsStale, NlnsReachable];
+
+/// Set in the first byte of a group address; a single device never has it.
+const MULTICAST_BIT: u8 = 0x01;
+
+/// One entry per device and IPv4 address; a device known only by IPv6 gets one without.
+fn pair_up(rows: &[(Option<u32>, Mac)]) -> Vec<Neighbour> {
+    let mut out: Vec<Neighbour> = Vec::new();
+    for &(ip, mac) in rows {
+        if ip.is_some() {
+            out.retain(|n| n.mac != mac || n.ip.is_some());
+        } else if out.iter().any(|n| n.mac == mac) {
+            continue;
+        }
+        let n = Neighbour { mac, ip };
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out
 }
 
 pub fn ip_str(ip: u32) -> String {
@@ -831,6 +993,102 @@ mod tests {
             (ip_str(lo), ip_str(hi)),
             ("192.168.1.1".into(), "192.168.1.254".into())
         );
+    }
+
+    fn ip(s: &str) -> u32 {
+        parse_ip(s).unwrap_or_default()
+    }
+
+    fn wifi() -> Adapter {
+        Adapter {
+            id: "{wifi}".into(),
+            gateway: Some(ip("192.168.0.1")),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_second_address_on_an_adapter_gets_its_own_entry() {
+        let both = per_address(
+            &wifi(),
+            &[(ip("192.168.0.113"), 22), (ip("192.168.40.7"), 24)],
+        );
+        let ids: Vec<&str> = both.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["{wifi}", "{wifi}@192.168.40.7"]);
+        assert_eq!(both[1].ip, ip("192.168.40.7"));
+        assert_eq!(both[1].prefix, 24);
+    }
+
+    #[test]
+    fn the_router_stays_with_the_address_whose_network_it_is_in() {
+        let both = per_address(
+            &wifi(),
+            &[(ip("192.168.0.113"), 22), (ip("192.168.40.7"), 24)],
+        );
+        assert_eq!(both[0].gateway, Some(ip("192.168.0.1")));
+        assert_eq!(both[1].gateway, None);
+    }
+
+    #[test]
+    fn a_saved_second_address_that_has_gone_falls_back_to_its_adapter() {
+        let all = [
+            Adapter {
+                id: "{wired}".into(),
+                ..Default::default()
+            },
+            wifi(),
+        ];
+        let pick_id = |chosen| pick(&all, chosen).map(|a| a.id.as_str());
+        assert_eq!(pick_id("{wifi}@192.168.40.7"), Some("{wifi}"));
+        assert_eq!(pick_id("{wifi}"), Some("{wifi}"));
+        assert_eq!(pick_id("{gone}"), Some("{wired}"));
+        assert_eq!(pick_id(""), Some("{wired}"));
+        assert_eq!(pick(&[], "{wifi}"), None);
+    }
+
+    #[test]
+    fn self_assigned_addresses_are_told_apart() {
+        assert!(is_self_assigned(ip("169.254.129.33")));
+        assert!(!is_self_assigned(ip("192.168.0.113")));
+    }
+
+    #[test]
+    fn a_neighbour_known_by_both_ipv4_and_ipv6_is_listed_by_its_ipv4_address() {
+        let (a, b) = ([0x28, 0x6f, 0xb9, 1, 2, 3], [0x28, 0x6f, 0xb9, 4, 5, 6]);
+        let rows = [
+            (None, a),
+            (Some(ip("192.168.0.20")), a),
+            (None, a),
+            (None, b),
+            (Some(ip("192.168.0.20")), a),
+        ];
+        assert_eq!(
+            pair_up(&rows),
+            [
+                Neighbour {
+                    mac: a,
+                    ip: Some(ip("192.168.0.20"))
+                },
+                Neighbour { mac: b, ip: None },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_device_with_two_ipv4_addresses_is_listed_twice() {
+        let a = [0x28, 0x6f, 0xb9, 1, 2, 3];
+        let rows = [(Some(ip("192.168.0.20")), a), (Some(ip("169.254.9.9")), a)];
+        assert_eq!(pair_up(&rows).len(), 2);
+    }
+
+    #[test]
+    #[ignore = "needs a network with IPv6 devices"]
+    fn ipv6_devices_on_the_link_answer_the_all_nodes_address() {
+        let a = adapters()
+            .into_iter()
+            .find(|a| a.gateway.is_some())
+            .unwrap_or_default();
+        assert!(!link_neighbours(&a, 1000).is_empty());
     }
 
     #[test]

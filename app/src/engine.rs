@@ -17,6 +17,8 @@ const PARALLEL: usize = 1024;
 pub const MAX_HOSTS: u32 = 8192;
 /// How long a known device may take to answer an echo request.
 const PING_MS: u32 = 1500;
+/// How long IPv6 devices on the link get to answer; the sweep takes longer anyway.
+const LINK_MS: u32 = 1000;
 /// Finished scans in a row a device may miss before it counts as gone.
 const GONE_AFTER: u32 = 4;
 const NAME_WORKERS: usize = 64;
@@ -293,11 +295,7 @@ fn demo_problem(host: u32, base: u32) -> Option<problems::Problem> {
 /// Which adapter and addresses the settings ask for, or what's wrong.
 pub fn plan(cfg: &Config) -> (Option<Adapter>, (u32, u32), String) {
     let all = net::adapters();
-    let picked = all
-        .iter()
-        .find(|a| !cfg.adapter.is_empty() && a.id == cfg.adapter)
-        .or(all.first())
-        .cloned();
+    let picked = net::pick(&all, &cfg.adapter).cloned();
     let Some(a) = picked else {
         return (None, (1, 0), "No network connection was found.".into());
     };
@@ -436,16 +434,26 @@ pub fn scan(s: &Arc<Shared>) {
     if (lo..=hi).contains(&adapter.ip) {
         found(s, n, &adapter, adapter.ip, adapter.mac, None);
     }
-    probe(s, n, &adapter, &targets, &known, true);
+    let near = std::thread::scope(|scope| {
+        let asked = scope.spawn(|| net::link_neighbours(&adapter, LINK_MS));
+        probe(s, n, &adapter, &targets, &known, true);
+        asked.join().unwrap_or_default()
+    });
     if !s.stop.load(Ordering::Relaxed) {
-        // Every known device gets a second chance.
-        let missing: Vec<u32> = s
-            .state()
-            .devices
-            .iter()
-            .filter(|d| d.seen != n && known.contains(&d.ip))
-            .map(|d| d.ip)
-            .collect();
+        // Every known device gets a second chance, and so does anyone Windows heard lately.
+        let missing: Vec<u32> = {
+            let st = s.state();
+            let mut m: Vec<u32> = st
+                .devices
+                .iter()
+                .filter(|d| d.seen != n && known.contains(&d.ip))
+                .map(|d| d.ip)
+                .collect();
+            m.extend(unheard(&st.devices, &near, n, (lo, hi), adapter.ip));
+            m.sort_unstable();
+            m.dedup();
+            m
+        };
         probe(s, n, &adapter, &missing, &known, false);
     }
     let stopped = s.stop.load(Ordering::Relaxed);
@@ -652,6 +660,25 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
     s.changed();
 }
 
+/// Addresses in the range that Windows heard on the link lately, but this scan didn't.
+fn unheard(
+    list: &[Device],
+    near: &[net::Neighbour],
+    n: u64,
+    (lo, hi): (u32, u32),
+    me: u32,
+) -> Vec<u32> {
+    near.iter()
+        .filter_map(|x| {
+            let ip = x.ip.filter(|ip| (lo..=hi).contains(ip) && *ip != me)?;
+            let heard = list
+                .iter()
+                .any(|d| d.seen == n && d.ip == ip && d.mac == x.mac);
+            (!heard).then_some(ip)
+        })
+        .collect()
+}
+
 /// Notes how each device seen in this session did in a finished scan.
 fn record(list: &mut [Device], n: u64, (lo, hi): (u32, u32), gateway: Option<u32>) {
     // When even the router was silent the trouble is most likely here, so that scan
@@ -767,6 +794,25 @@ fn name_worker(s: &Shared, jobs: &Mutex<Receiver<(Mac, u32, u32)>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_neighbours_this_scan_missed_inside_the_range_get_a_second_chance() {
+        let heard = Device {
+            mac: [1; 6],
+            ip: 20,
+            seen: 7,
+            ..Default::default()
+        };
+        let near = |ip| net::Neighbour { mac: [1; 6], ip };
+        let near = [
+            near(Some(20)), // answered this scan
+            near(Some(21)), // missed
+            near(Some(10)), // this computer
+            near(Some(99)), // outside the range
+            near(None),     // IPv6 only
+        ];
+        assert_eq!(unheard(&[heard], &near, 7, (1, 50), 10), [21]);
+    }
 
     fn dev(ip: u32, seen: u64, count: u32, user: &str) -> Device {
         Device {
