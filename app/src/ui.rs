@@ -408,8 +408,8 @@ impl App {
             Some("watch") => app.run(&cc.egui_ctx, Cmd::Watch),
             Some("about") => app.run(&cc.egui_ctx, Cmd::About),
             Some("mini") => app.run(&cc.egui_ctx, Cmd::Mini),
-            Some("problems") => app.show = Show::Problems,
-            Some("problem") => {
+            Some("issues" | "problems") => app.show = Show::Problems,
+            Some("issue" | "problem") => {
                 let d = app
                     .s
                     .state()
@@ -1070,7 +1070,7 @@ impl App {
             let t = if self.show == Show::Watched && self.cfg.watch.is_empty() {
                 "Nothing is monitored yet. Click the star next to a device."
             } else if self.show == Show::Problems && self.find.trim().is_empty() {
-                "No problems found. Two devices on one address, a router that changed, risky \
+                "No issues found. Two devices on one address, a router that changed, risky \
                  open ports and devices that move show up here."
             } else if self.show == Show::New && self.find.trim().is_empty() {
                 "No new devices. One that was never seen before shows up here until you open it."

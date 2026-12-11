@@ -23,7 +23,7 @@ impl Show {
         (Show::Offline, "Offline"),
         (Show::Watched, "Monitored"),
         (Show::New, "New"),
-        (Show::Problems, "Problems"),
+        (Show::Problems, "Issues"),
     ];
 
     pub fn takes(self, d: &Device, watch: &[String]) -> bool {
