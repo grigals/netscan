@@ -1545,7 +1545,8 @@ const CORNER: f32 = 8.0;
 
 /// Where the title bar, the side list and the rest lie.
 fn layout(all: Rect, small: bool) -> [Rect; 3] {
-    const BAR: f32 = 44.0;
+    /// The height of a standard Windows 11 title bar.
+    const BAR: f32 = 32.0;
     const SIDE: f32 = 216.0;
     const SMALL: f32 = 64.0;
     let (top, split) = (
@@ -1563,16 +1564,16 @@ fn layout(all: Rect, small: bool) -> [Rect; 3] {
 }
 
 fn title_bar(ui: &mut Ui, bar: Rect) {
-    widgets::caption_buttons(ui, bar.shrink(4.0));
+    widgets::caption_buttons(ui, bar.shrink2(vec2(4.0, 0.0)));
     widgets::logo(
         ui.painter(),
-        Rect::from_center_size(pos2(bar.min.x + 27.0, bar.center().y), Vec2::splat(22.0)),
+        Rect::from_center_size(pos2(bar.min.x + 24.0, bar.center().y), Vec2::splat(18.0)),
     );
     ui.painter().text(
-        pos2(bar.min.x + 47.0, bar.center().y),
+        pos2(bar.min.x + 41.0, bar.center().y),
         Align2::LEFT_CENTER,
         "NetScan",
-        semibold(14.5),
+        semibold(13.0),
         pal::text(),
     );
 }
