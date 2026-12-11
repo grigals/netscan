@@ -1081,13 +1081,7 @@ impl App {
             } else {
                 "No devices found yet."
             };
-            ui.painter().text(
-                pos2(full.center().x, full.min.y + 90.0),
-                Align2::CENTER_CENTER,
-                t,
-                FontId::proportional(14.0),
-                pal::faint(),
-            );
+            empty_note(ui.painter(), full, t);
         }
         // Ctrl and the wheel.
         let zoom = ui.input(|i| i.zoom_delta());
@@ -1560,6 +1554,23 @@ fn layout(all: Rect, small: bool) -> [Rect; 3] {
         ),
         Rect::from_min_max(pos2(split + 4.0, top), all.max - vec2(12.0, 12.0)),
     ]
+}
+
+/// The note in an empty list, wrapped so a long one stays inside the list.
+fn empty_note(p: &egui::Painter, list: Rect, text: &str) {
+    const SIDE_GAP: f32 = 24.0;
+    const TOP: f32 = 80.0;
+    /// Lines longer than this are hard to read.
+    const MAX_WIDTH: f32 = 460.0;
+    let mut job = egui::text::LayoutJob::simple(
+        text.to_owned(),
+        FontId::proportional(14.0),
+        pal::faint(),
+        (list.width() - 2.0 * SIDE_GAP).clamp(1.0, MAX_WIDTH),
+    );
+    job.halign = Align::Center;
+    let galley = p.layout_job(job);
+    p.galley(pos2(list.center().x, list.min.y + TOP), galley, pal::faint());
 }
 
 fn title_bar(ui: &mut Ui, bar: Rect) {
