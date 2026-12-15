@@ -259,6 +259,18 @@ impl App {
         let wake = item(ui, any, "Wake up selected", "", Cmd::Wake);
         beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));
         item(ui, any, "Forget disconnected", "", Cmd::Forget);
+        let issues = self
+            .rows
+            .iter()
+            .any(|r| r.dev.problem.is_some() && self.selected.contains(&r.dev.key()));
+        item(ui, issues, "Accept issues of selected", "", Cmd::Accept);
+        item(
+            ui,
+            !self.cfg.accepted.is_empty(),
+            "Show accepted issues again",
+            "",
+            Cmd::UnacceptAll,
+        );
         item(
             ui,
             self.counts[Show::New as usize] > 0,

@@ -154,6 +154,8 @@ pub struct Config {
     pub new_only: bool,
     /// MAC or IP addresses.
     pub watch: Vec<String>,
+    /// Issues the user knows about and leaves as they are.
+    pub accepted: Vec<crate::problems::Accepted>,
     pub command_new: String,
     pub command_gone: String,
     /// The activity log: written at all, for every device or only monitored ones.
@@ -217,6 +219,7 @@ impl Default for Config {
             watch_only: false,
             new_only: false,
             watch: Vec::new(),
+            accepted: Vec::new(),
             command_new: String::new(),
             command_gone: String::new(),
             log_on: true,

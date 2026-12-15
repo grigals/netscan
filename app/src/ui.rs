@@ -1,7 +1,8 @@
 //! The window.
 
-use crate::engine::{Order, Shared, State};
+use crate::engine::{self, Order, Shared, State};
 use crate::net::{self, Adapter, Mac};
+use crate::problems::Accepted;
 use crate::store::{self, Col, Config, Device, Sample};
 use crate::update::{self, Status};
 use crate::{export, win};
@@ -82,6 +83,8 @@ enum Cmd {
     Smaller,
     UsualSize,
     AllSeen,
+    Accept,
+    UnacceptAll,
     Exit,
 }
 
@@ -647,6 +650,12 @@ impl App {
                 self.push();
             }
             Cmd::AllSeen => self.mark_seen(|_| true),
+            Cmd::Accept => self.accept_issues(),
+            Cmd::UnacceptAll => {
+                self.cfg.accepted.clear();
+                self.push();
+                engine::recheck(&self.s);
+            }
             Cmd::CheckUpdate => update::check_now(ctx.clone(), update::Source::of(&self.cfg)),
             Cmd::DownloadUpdate if update::can_install(&update::Source::of(&self.cfg)) => {
                 update::download_now(ctx.clone(), update::Source::of(&self.cfg))
@@ -663,6 +672,21 @@ impl App {
     fn set_text_size(&mut self, size: f32) {
         self.cfg.text_size = size.clamp(*store::TEXT_SIZES.start(), *store::TEXT_SIZES.end());
         self.push();
+    }
+
+    /// The selected devices' issues are known and stay as they are.
+    fn accept_issues(&mut self) {
+        let mut any = false;
+        for d in self.picked() {
+            if let Some(p) = &d.problem {
+                crate::problems::accept(&mut self.cfg.accepted, Accepted::of(&d, p.kind));
+                any = true;
+            }
+        }
+        if any {
+            self.push();
+            engine::recheck(&self.s);
+        }
     }
 
     /// These devices are no longer new.
@@ -1055,7 +1079,19 @@ impl App {
                                 .filter(|r| self.selected.contains(&r.dev.key()))
                                 .all(|r| self.cfg.watch.contains(&r.cells[c as usize]))
                         };
-                        row_menu(ui, row.dev.active, all(Col::Mac), all(Col::Ip), cmds)
+                        row_menu(ui, row.dev.active, all(Col::Mac), all(Col::Ip), cmds);
+                        if let Some(p) = &row.dev.problem {
+                            ui.separator();
+                            let text = format!("Accept Issue: {}", p.kind.title());
+                            if ui
+                                .button(text)
+                                .on_hover_text("Known and fine: stop listing it for this device")
+                                .clicked()
+                            {
+                                cmds.push(Cmd::Accept);
+                                ui.close();
+                            }
+                        }
                     });
                 }
                 if scroll_to && let Some(i) = cursor {

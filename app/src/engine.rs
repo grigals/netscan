@@ -384,6 +384,23 @@ fn look_again(s: &Shared, always_tell: bool) -> bool {
     ok
 }
 
+/// Looks for problems again without scanning, after the accepted ones changed.
+pub fn recheck(s: &Shared) {
+    let ok = s.config().accepted.clone();
+    {
+        let mut st = s.state();
+        let st = &mut *st;
+        if s.demo {
+            // The made-up problems have no log behind them to check again.
+            problems::drop_accepted(&mut st.devices, &ok);
+        } else {
+            let gateway = st.adapter.as_ref().and_then(|a| a.gateway);
+            problems::check(&mut st.devices, &st.log, st.scans, gateway, &ok);
+        }
+    }
+    s.changed();
+}
+
 /// One complete scan, on the calling thread.
 pub fn scan(s: &Arc<Shared>) {
     let cfg = s.config().clone();
@@ -491,7 +508,7 @@ pub fn scan(s: &Arc<Shared>) {
             st.last_ms = Some(start.elapsed().as_millis() as u64);
         }
         let st = &mut *st;
-        problems::check(&mut st.devices, &st.log, n, adapter.gateway);
+        problems::check(&mut st.devices, &st.log, n, adapter.gateway, &cfg.accepted);
         st.scanning = false;
     }
     for (ev, d) in &notes {
