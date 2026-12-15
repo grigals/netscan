@@ -227,7 +227,14 @@ impl App {
             if std::mem::take(&mut self.find_focus) {
                 ui.memory_mut(|m| m.request_focus(id));
             }
-            if search_field(ui, &mut self.find, "Search name, address, maker...", id).changed() {
+            if search_field(
+                ui,
+                &mut self.find,
+                "Search name, address, maker; -word hides",
+                id,
+            )
+            .changed()
+            {
                 self.built = None;
             }
         });

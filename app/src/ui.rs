@@ -21,6 +21,7 @@ const FONT: f32 = 13.5;
 pub const LEAST: [f32; 2] = [760.0, 420.0];
 
 mod device;
+mod find;
 mod mini;
 mod pal;
 mod route;
@@ -469,10 +470,9 @@ impl App {
                 Row { cells, dev }
             })
             .collect();
-        let what = self.find.trim().to_lowercase();
-        if !what.is_empty() {
-            self.rows
-                .retain(|r| r.cells.iter().any(|c| c.to_lowercase().contains(&what)));
+        let query = find::Query::parse(&self.find);
+        if !query.is_empty() {
+            self.rows.retain(|r| query.matches(&r.cells));
         }
         if !self.selected.is_empty() {
             let here: HashSet<RowKey> = self.rows.iter().map(|r| r.dev.key()).collect();
