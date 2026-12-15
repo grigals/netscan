@@ -198,7 +198,7 @@ pub fn caption_buttons(ui: &mut Ui, bar: Rect) {
     let mut x = bar.max.x;
     for (glyph, name, command) in buttons {
         x -= 46.0;
-        let r = Rect::from_min_size(pos2(x, bar.min.y), vec2(46.0, 34.0)).shrink(2.0);
+        let r = Rect::from_min_size(pos2(x, bar.min.y), vec2(46.0, bar.height())).shrink(2.0);
         let resp = ui.interact(r, ui.scope_id().with(name), Sense::click());
         resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, name));
         let hot = resp.hovered() || resp.has_focus();
