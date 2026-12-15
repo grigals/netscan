@@ -227,7 +227,14 @@ impl App {
             if std::mem::take(&mut self.find_focus) {
                 ui.memory_mut(|m| m.request_focus(id));
             }
-            if search_field(ui, &mut self.find, "Search name, address, maker...", id).changed() {
+            if search_field(
+                ui,
+                &mut self.find,
+                "Search name, address, maker; -word hides",
+                id,
+            )
+            .changed()
+            {
                 self.built = None;
             }
         });
@@ -259,6 +266,11 @@ impl App {
         let wake = item(ui, any, "Wake up selected", "", Cmd::Wake);
         beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));
         item(ui, any, "Forget disconnected", "", Cmd::Forget);
+        let picked_new = self
+            .rows
+            .iter()
+            .any(|r| r.dev.fresh && self.selected.contains(&r.dev.key()));
+        item(ui, picked_new, "Mark selected as seen", "", Cmd::Seen);
         let issues = self
             .rows
             .iter()

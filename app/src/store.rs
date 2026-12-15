@@ -158,9 +158,16 @@ pub struct Config {
     pub accepted: Vec<crate::problems::Accepted>,
     pub command_new: String,
     pub command_gone: String,
-    /// The activity log: written at all, for every device or only monitored ones.
+    /// The activity log: written at all, and for which devices.
     pub log_on: bool,
     pub log_all: bool,
+    pub log_watched: bool,
+    /// Devices still listed as new.
+    pub log_new: bool,
+    /// Devices whose own text or name has one of these words, such as "#iot, printer".
+    pub log_tags: String,
+    /// Devices whose own text or name has one of these words are never logged.
+    pub log_skip: String,
     /// Days kept; 0 keeps everything.
     pub log_days: u32,
     /// The log stops when its files take this much.
@@ -224,6 +231,10 @@ impl Default for Config {
             command_gone: String::new(),
             log_on: true,
             log_all: false,
+            log_watched: true,
+            log_new: true,
+            log_tags: String::new(),
+            log_skip: String::new(),
             log_days: 30,
             log_max_mb: 100,
             speed_test: false,

@@ -22,6 +22,7 @@ const FONT: f32 = 13.5;
 pub const LEAST: [f32; 2] = [760.0, 420.0];
 
 mod device;
+mod find;
 mod mini;
 mod pal;
 mod route;
@@ -82,6 +83,7 @@ enum Cmd {
     Bigger,
     Smaller,
     UsualSize,
+    Seen,
     AllSeen,
     Accept,
     UnacceptAll,
@@ -472,10 +474,9 @@ impl App {
                 Row { cells, dev }
             })
             .collect();
-        let what = self.find.trim().to_lowercase();
-        if !what.is_empty() {
-            self.rows
-                .retain(|r| r.cells.iter().any(|c| c.to_lowercase().contains(&what)));
+        let query = find::Query::parse(&self.find);
+        if !query.is_empty() {
+            self.rows.retain(|r| query.matches(&r.cells));
         }
         if !self.selected.is_empty() {
             let here: HashSet<RowKey> = self.rows.iter().map(|r| r.dev.key()).collect();
@@ -648,6 +649,10 @@ impl App {
             Cmd::Side => {
                 self.cfg.side_small = !self.cfg.side_small;
                 self.push();
+            }
+            Cmd::Seen => {
+                let picked: HashSet<RowKey> = self.picked().iter().map(Device::key).collect();
+                self.mark_seen(|d| picked.contains(&d.key()));
             }
             Cmd::AllSeen => self.mark_seen(|_| true),
             Cmd::Accept => self.accept_issues(),
@@ -1073,25 +1078,23 @@ impl App {
                         context = Some(i);
                     }
                     resp.context_menu(|ui| {
-                        let all = |c: Col| {
+                        let picked = || {
                             self.rows
                                 .iter()
                                 .filter(|r| self.selected.contains(&r.dev.key()))
-                                .all(|r| self.cfg.watch.contains(&r.cells[c as usize]))
                         };
-                        row_menu(ui, row.dev.active, all(Col::Mac), all(Col::Ip), cmds);
-                        if let Some(p) = &row.dev.problem {
-                            ui.separator();
-                            let text = format!("Accept Issue: {}", p.kind.title());
-                            if ui
-                                .button(text)
-                                .on_hover_text("Known and fine: stop listing it for this device")
-                                .clicked()
-                            {
-                                cmds.push(Cmd::Accept);
-                                ui.close();
-                            }
-                        }
+                        let all = |c: Col| {
+                            picked().all(|r| self.cfg.watch.contains(&r.cells[c as usize]))
+                        };
+                        let about = RowMenu {
+                            active: row.dev.active,
+                            mac_on: all(Col::Mac),
+                            ip_on: all(Col::Ip),
+                            fresh: picked().any(|r| r.dev.fresh),
+                            any_new: self.counts[Show::New as usize] > 0,
+                            issue: row.dev.problem.as_ref().map(|p| p.kind),
+                        };
+                        row_menu(ui, &about, cmds)
                     });
                 }
                 if scroll_to && let Some(i) = cursor {
@@ -1109,7 +1112,8 @@ impl App {
                 "No issues found. Two devices on one address, a router that changed, risky \
                  open ports and devices that move show up here."
             } else if self.show == Show::New && self.find.trim().is_empty() {
-                "No new devices. One that was never seen before shows up here until you open it."
+                "No new devices. One that was never seen before shows up here until you open it \
+                 or mark it as seen."
             } else if self.show != Show::All || !self.find.trim().is_empty() {
                 "Nothing matches."
             } else if self.s.state().scanning {
@@ -1655,7 +1659,31 @@ fn dialog<'a>(ctx: &egui::Context, title: &'a str) -> egui::Window<'a> {
         .default_pos(ctx.content_rect().center())
 }
 
-fn row_menu(ui: &mut Ui, active: bool, mac_on: bool, ip_on: bool, cmds: &mut Vec<Cmd>) {
+/// What the right-click menu of the list needs to know about the picked rows.
+#[derive(Clone, Copy)]
+struct RowMenu {
+    active: bool,
+    /// Every picked device is monitored by its MAC address.
+    mac_on: bool,
+    /// Every picked device is monitored by its IP address.
+    ip_on: bool,
+    /// Some picked device is still new.
+    fresh: bool,
+    /// Some device in the whole list is still new.
+    any_new: bool,
+    /// The issue of the right-clicked device, if it has one.
+    issue: Option<crate::problems::Kind>,
+}
+
+fn row_menu(ui: &mut Ui, about: &RowMenu, cmds: &mut Vec<Cmd>) {
+    let RowMenu {
+        active,
+        mac_on,
+        ip_on,
+        fresh,
+        any_new,
+        issue,
+    } = *about;
     ui.set_min_width(220.0);
     let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
         let r = ui.add_enabled(on, Button::new(text).shortcut_text(key));
@@ -1708,6 +1736,14 @@ fn row_menu(ui: &mut Ui, active: bool, mac_on: bool, ip_on: bool, cmds: &mut Vec
         "",
         Cmd::WatchIp,
     );
+    ui.separator();
+    item(ui, fresh, "Mark as Seen", "", Cmd::Seen);
+    item(ui, any_new, "Mark All New as Seen", "", Cmd::AllSeen);
+    if let Some(kind) = issue {
+        ui.separator();
+        let text = format!("Accept Issue: {}", kind.title());
+        item(ui, true, &text, "", Cmd::Accept);
+    }
     ui.separator();
     item(ui, !active, "Forget This Device", "", Cmd::Forget);
 }

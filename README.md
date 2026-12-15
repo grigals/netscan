@@ -51,8 +51,8 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Live ping:** double-click a device for a graph with average, best, worst, jitter and lost answers
 - **Trace route** (beta): every router on the way to a device or any address, with loss and
   times per router, refreshed each second like MTR
-- **Alerts** (beta): sounds, tray messages or your own commands when a device appears or leaves
-- **Monitored devices** (beta): star the devices you care about, and get alerts only for those
+- **Alerts:** sounds and tray messages, or your own commands (beta), when a device appears or leaves
+- **Monitored devices:** star the devices you care about, and get alerts only for those
 - **New devices** (beta): a filter for devices never seen before, and alerts only for those
 - **Issues** (beta): a filter for two devices on one address, a router whose hardware
   address changed, one device on several addresses, and devices that changed address
@@ -83,6 +83,7 @@ current session only.
 | Right-click the device | Copy IP or MAC address |
 | `Ctrl+C` | Copy whole rows |
 | `Ctrl+F` / `Esc` | Search / clear |
+| `-word` in the search | Hide devices that contain the word, e.g. `-uniview` |
 | `Ctrl+L` | Compact list |
 | `Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`, or `Ctrl` + wheel | Text size of the list |
 | `Ctrl+E` | Fit columns |
