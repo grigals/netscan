@@ -52,14 +52,14 @@ const PAGES: [(Page, char, &str, &str, bool); 11] = [
         ic::BELL,
         "Notifications",
         "Sounds and tray messages",
-        true,
+        false,
     ),
     (
         Page::Watch,
         ic::STAR,
         "Monitored devices",
         "The devices you care about",
-        true,
+        false,
     ),
     (
         Page::Commands,
@@ -73,7 +73,7 @@ const PAGES: [(Page, char, &str, &str, bool); 11] = [
         ic::LOG,
         "Activity log",
         "A file of devices coming, going and moving",
-        true,
+        false,
     ),
     (
         Page::Keys,
