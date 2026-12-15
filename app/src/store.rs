@@ -163,6 +163,9 @@ pub struct Config {
     pub log_days: u32,
     /// The log stops when its files take this much.
     pub log_max_mb: u32,
+    /// Tests the internet speed for the log; off unless asked for, since it sends data out.
+    pub speed_test: bool,
+    pub speed_minutes: u32,
     pub grid_lines: bool,
     pub shade_rows: bool,
     pub only_active: bool,
@@ -220,6 +223,8 @@ impl Default for Config {
             log_all: false,
             log_days: 30,
             log_max_mb: 100,
+            speed_test: false,
+            speed_minutes: 60,
             grid_lines: false,
             shade_rows: false,
             only_active: false,
@@ -616,6 +621,8 @@ fn tidy(mut c: Config) -> Config {
     let (days, mb) = (crate::journal::DAYS, crate::journal::SIZES_MB);
     c.log_days = c.log_days.clamp(*days.start(), *days.end());
     c.log_max_mb = c.log_max_mb.clamp(*mb.start(), *mb.end());
+    let minutes = crate::speedtest::MINUTES;
+    c.speed_minutes = c.speed_minutes.clamp(*minutes.start(), *minutes.end());
     for v in &mut c.window {
         *v = if v.is_finite() {
             v.clamp(300.0, 6000.0)
@@ -770,11 +777,15 @@ mod tests {
     #[test]
     fn values_out_of_range_are_brought_back() {
         let c = tidy(
-            parse_config(r#"{"size": 900, "repository": "https://example.com/a/b/../c"}"#).unwrap(),
+            parse_config(r#"{"size": 900, "repository": "https://example.com/a/b/../c", "speed_minutes": 1}"#).unwrap(),
         );
         assert_eq!(
-            (c.size, c.repository.as_str()),
-            (*SIZES.end(), crate::update::REPO)
+            (c.size, c.repository.as_str(), c.speed_minutes),
+            (
+                *SIZES.end(),
+                crate::update::REPO,
+                *crate::speedtest::MINUTES.start()
+            )
         );
     }
 

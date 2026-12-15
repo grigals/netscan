@@ -36,6 +36,10 @@ pub enum Event {
     },
     /// Another adapter or range.
     Network(String),
+    /// What an internet speed test measured.
+    Speed(String),
+    /// Why it could not measure.
+    SpeedFailed(String),
 }
 
 impl Event {
@@ -47,6 +51,8 @@ impl Event {
             Event::Offline { .. } => "OFFLINE",
             Event::Moved { .. } => "IP CHANGED",
             Event::Network(_) => "NETWORK",
+            Event::Speed(_) => "SPEED TEST",
+            Event::SpeedFailed(_) => "SPEED TEST FAILED",
         }
     }
 
@@ -60,7 +66,7 @@ impl Event {
             Event::Online { .. } => String::new(),
             Event::Offline { missed } => format!("No answer in {missed} scans"),
             Event::Moved { from } => format!("Was {}", net::ip_str(*from)),
-            Event::Network(text) => clean(text),
+            Event::Network(text) | Event::Speed(text) | Event::SpeedFailed(text) => clean(text),
         }
     }
 }

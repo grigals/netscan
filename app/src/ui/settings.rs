@@ -4,6 +4,7 @@ use super::widgets::*;
 use super::*;
 use crate::journal;
 use crate::networks::Finder;
+use crate::speedtest;
 use crate::store::{Glass, NetworkSetup, Theme};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -169,6 +170,9 @@ const TITLES: [(Page, &[&str]); 11] = [
             "Devices to log",
             "Keep entries",
             "Stop logging at",
+            "Test internet speed",
+            "Test every",
+            "Last speed test",
             "Log files",
             "Clear the log",
         ],
@@ -1083,6 +1087,9 @@ impl App {
                     },
                 );
             });
+            if cfg!(feature = "speed-test") {
+                d |= self.speed_test(ui);
+            }
         });
         section(ui, "Files");
         group(ui, |ui| {
@@ -1138,6 +1145,54 @@ impl App {
                 "No devices are monitored yet, so only starts and network changes are logged.",
             );
         }
+        d
+    }
+
+    fn speed_test(&mut self, ui: &mut Ui) -> bool {
+        let mut d = false;
+        section(ui, "Internet speed");
+        group(ui, |ui| {
+            d |= switch_row(
+                ui,
+                "Test internet speed",
+                "Download and upload to Cloudflare, and log the result",
+                &mut self.cfg.speed_test,
+            );
+            ui.add_enabled_ui(self.cfg.speed_test, |ui| {
+                row(ui, "Test every", "Skipped on metered connections", |ui| {
+                    let r = ui.add(
+                        egui::DragValue::new(&mut self.cfg.speed_minutes)
+                            .range(speedtest::MINUTES)
+                            .suffix(" min"),
+                    );
+                    d |= r.drag_stopped() || r.lost_focus();
+                    d |= segmented(
+                        ui,
+                        &mut self.cfg.speed_minutes,
+                        &[(30, "30 min"), (60, "1 h"), (180, "3 h"), (1440, "A day")],
+                    );
+                });
+            });
+            let status = speedtest::status();
+            row(ui, "Last speed test", &speed_status(&status), |ui| {
+                let idle = !matches!(status, speedtest::Status::Testing);
+                let live = self.s.live;
+                if ui
+                    .add_enabled(idle && live, egui::Button::new("Test now"))
+                    .clicked()
+                {
+                    speedtest::test_now(self.s.clone());
+                }
+            });
+        });
+        ui.add_space(6.0);
+        muted(
+            ui,
+            &format!(
+                "A test moves up to {} MB to and from speed.cloudflare.com, which sees your IP address. Nothing else is sent.",
+                speedtest::MOST_MB
+            ),
+        );
         d
     }
 
@@ -1516,6 +1571,19 @@ fn findings(ui: &mut Ui, main: Rect, set: &mut Settings) {
 
 /// Widest a settings page gets, so rows stay easy to follow on a wide window.
 const PAGE_WIDTH: f32 = 860.0;
+
+/// The last test, the way the page shows it.
+fn speed_status(status: &speedtest::Status) -> String {
+    use speedtest::Status;
+    let at = |t: &u64| win::stamp(*t).map_or(String::new(), |(_, time)| format!("{time}: "));
+    match status {
+        Status::Idle => "None yet in this session".into(),
+        Status::Testing => "Testing...".into(),
+        Status::Done(t, s) => format!("{}{}", at(t), s.text()),
+        Status::Failed(t, why) => format!("{}Failed: {why}", at(t)),
+        Status::Skipped(t, why) => format!("{}Skipped: {why}", at(t)),
+    }
+}
 
 /// Space to the left of a page so that it sits in the middle of `room`.
 /// Bytes as KB, MB or GB.
