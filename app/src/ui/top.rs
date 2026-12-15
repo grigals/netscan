@@ -271,6 +271,18 @@ impl App {
             .iter()
             .any(|r| r.dev.fresh && self.selected.contains(&r.dev.key()));
         item(ui, picked_new, "Mark selected as seen", "", Cmd::Seen);
+        let issues = self
+            .rows
+            .iter()
+            .any(|r| r.dev.problem.is_some() && self.selected.contains(&r.dev.key()));
+        item(ui, issues, "Accept issues of selected", "", Cmd::Accept);
+        item(
+            ui,
+            !self.cfg.accepted.is_empty(),
+            "Show accepted issues again",
+            "",
+            Cmd::UnacceptAll,
+        );
         item(
             ui,
             self.counts[Show::New as usize] > 0,

@@ -1,7 +1,8 @@
 //! The window.
 
-use crate::engine::{Order, Shared, State};
+use crate::engine::{self, Order, Shared, State};
 use crate::net::{self, Adapter, Mac};
+use crate::problems::Accepted;
 use crate::store::{self, Col, Config, Device, Sample};
 use crate::update::{self, Status};
 use crate::{export, win};
@@ -84,6 +85,8 @@ enum Cmd {
     UsualSize,
     Seen,
     AllSeen,
+    Accept,
+    UnacceptAll,
     Exit,
 }
 
@@ -652,6 +655,12 @@ impl App {
                 self.mark_seen(|d| picked.contains(&d.key()));
             }
             Cmd::AllSeen => self.mark_seen(|_| true),
+            Cmd::Accept => self.accept_issues(),
+            Cmd::UnacceptAll => {
+                self.cfg.accepted.clear();
+                self.push();
+                engine::recheck(&self.s);
+            }
             Cmd::CheckUpdate => update::check_now(ctx.clone(), update::Source::of(&self.cfg)),
             Cmd::DownloadUpdate if update::can_install(&update::Source::of(&self.cfg)) => {
                 update::download_now(ctx.clone(), update::Source::of(&self.cfg))
@@ -668,6 +677,21 @@ impl App {
     fn set_text_size(&mut self, size: f32) {
         self.cfg.text_size = size.clamp(*store::TEXT_SIZES.start(), *store::TEXT_SIZES.end());
         self.push();
+    }
+
+    /// The selected devices' issues are known and stay as they are.
+    fn accept_issues(&mut self) {
+        let mut any = false;
+        for d in self.picked() {
+            if let Some(p) = &d.problem {
+                crate::problems::accept(&mut self.cfg.accepted, Accepted::of(&d, p.kind));
+                any = true;
+            }
+        }
+        if any {
+            self.push();
+            engine::recheck(&self.s);
+        }
     }
 
     /// These devices are no longer new.
@@ -1068,6 +1092,7 @@ impl App {
                             ip_on: all(Col::Ip),
                             fresh: picked().any(|r| r.dev.fresh),
                             any_new: self.counts[Show::New as usize] > 0,
+                            issue: row.dev.problem.as_ref().map(|p| p.kind),
                         };
                         row_menu(ui, &about, cmds)
                     });
@@ -1646,6 +1671,8 @@ struct RowMenu {
     fresh: bool,
     /// Some device in the whole list is still new.
     any_new: bool,
+    /// The issue of the right-clicked device, if it has one.
+    issue: Option<crate::problems::Kind>,
 }
 
 fn row_menu(ui: &mut Ui, about: &RowMenu, cmds: &mut Vec<Cmd>) {
@@ -1655,6 +1682,7 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, cmds: &mut Vec<Cmd>) {
         ip_on,
         fresh,
         any_new,
+        issue,
     } = *about;
     ui.set_min_width(220.0);
     let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
@@ -1711,6 +1739,11 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, cmds: &mut Vec<Cmd>) {
     ui.separator();
     item(ui, fresh, "Mark as Seen", "", Cmd::Seen);
     item(ui, any_new, "Mark All New as Seen", "", Cmd::AllSeen);
+    if let Some(kind) = issue {
+        ui.separator();
+        let text = format!("Accept Issue: {}", kind.title());
+        item(ui, true, &text, "", Cmd::Accept);
+    }
     ui.separator();
     item(ui, !active, "Forget This Device", "", Cmd::Forget);
 }
