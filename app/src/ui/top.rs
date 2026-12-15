@@ -259,6 +259,11 @@ impl App {
         let wake = item(ui, any, "Wake up selected", "", Cmd::Wake);
         beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));
         item(ui, any, "Forget disconnected", "", Cmd::Forget);
+        let picked_new = self
+            .rows
+            .iter()
+            .any(|r| r.dev.fresh && self.selected.contains(&r.dev.key()));
+        item(ui, picked_new, "Mark selected as seen", "", Cmd::Seen);
         item(
             ui,
             self.counts[Show::New as usize] > 0,
