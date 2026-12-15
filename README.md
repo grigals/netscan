@@ -61,7 +61,12 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Looks at home on Windows:** light and dark, your accent colour, and Acrylic or Mica glass (Windows 11 22H2 or newer)
 - **Your columns:** drag a heading to move its column, right-click it to hide or show columns
 - **Export:** text, CSV, tab-separated, HTML, XML or JSON
-- **Private:** nothing leaves your PC except the update check, which can be turned off
+- **Internet speed** (beta): when you turn it on, tests download and upload speed, latency and
+  jitter against Cloudflare every 30 minutes to once a day, and writes each result to the
+  activity log; skipped on metered connections
+- **Private:** nothing leaves your PC except the update check, which can be turned off, and
+  the speed test, which is off until you turn it on. A speed test moves up to 48 MB to and
+  from `speed.cloudflare.com`, which sees your IP address
 
 A device turns red after four missed scans in a row. Connection history covers the
 current session only.
@@ -132,7 +137,7 @@ cd app
 cargo build --release --locked
 ```
 
-`--no-default-features` leaves the updater and the installer out.
+`--no-default-features` leaves the updater, the installer and the speed test out.
 
 ## Contributing
 

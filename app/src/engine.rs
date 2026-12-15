@@ -148,6 +148,9 @@ pub fn start(config: Config, live: bool, looping: bool) -> Arc<Shared> {
     if looping {
         let s = shared.clone();
         std::thread::spawn(move || run(&s, &inbox));
+        if live {
+            crate::speedtest::start(shared.clone());
+        }
     }
     shared
 }
