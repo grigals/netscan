@@ -83,6 +83,7 @@ current session only.
 | Right-click the device | Copy IP or MAC address |
 | `Ctrl+C` | Copy whole rows |
 | `Ctrl+F` / `Esc` | Search / clear |
+| `-word` in the search | Hide devices that contain the word, e.g. `-uniview` |
 | `Ctrl+L` | Compact list |
 | `Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`, or `Ctrl` + wheel | Text size of the list |
 | `Ctrl+E` | Fit columns |
