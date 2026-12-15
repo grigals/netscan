@@ -167,7 +167,11 @@ const TITLES: [(Page, &[&str]); 11] = [
         Page::Log,
         &[
             "Log activity",
-            "Devices to log",
+            "All devices",
+            "Monitored devices",
+            "New devices",
+            "Devices tagged",
+            "Never log devices tagged",
             "Keep entries",
             "Stop logging at",
             "Test internet speed",
@@ -1036,15 +1040,41 @@ impl App {
             );
         });
         ui.add_enabled_ui(self.cfg.log_on, |ui| {
-            section(ui, "What");
+            section(ui, "Which devices");
             group(ui, |ui| {
-                row(ui, "Devices to log", "", |ui| {
-                    d |= segmented(
+                d |= switch_row(
+                    ui,
+                    "All devices",
+                    "Every device on the network",
+                    &mut self.cfg.log_all,
+                );
+                // All devices already covers the others.
+                if !self.cfg.log_all {
+                    d |= switch_row(
                         ui,
-                        &mut self.cfg.log_all,
-                        &[(false, "Monitored only"), (true, "All devices")],
+                        "Monitored devices",
+                        "The ones with a star",
+                        &mut self.cfg.log_watched,
                     );
-                });
+                    d |= switch_row(
+                        ui,
+                        "New devices",
+                        "Until they are opened or marked as seen",
+                        &mut self.cfg.log_new,
+                    );
+                    row(
+                        ui,
+                        "Devices tagged",
+                        "Their own text or name has one of these words",
+                        |ui| d |= tag_field(ui, &mut self.cfg.log_tags, "#iot, printer"),
+                    );
+                }
+                row(
+                    ui,
+                    "Never log devices tagged",
+                    "Left out even when monitored, new or tagged above",
+                    |ui| d |= tag_field(ui, &mut self.cfg.log_skip, "#nolog"),
+                );
             });
             section(ui, "How much");
             group(ui, |ui| {
@@ -1139,10 +1169,12 @@ impl App {
                 "Background scanning is off, so changes are only noticed when you scan.",
             );
         }
-        if c.log_on && !c.log_all && c.watch.is_empty() {
+        let any_tag = c.log_tags.split([',', ' ']).any(|w| !w.trim().is_empty());
+        let monitored = c.log_watched && !c.watch.is_empty();
+        if c.log_on && !c.log_all && !monitored && !c.log_new && !any_tag {
             ui.colored_label(
                 pal::dark_amber(),
-                "No devices are monitored yet, so only starts and network changes are logged.",
+                "No devices are picked, so only starts and network changes are logged.",
             );
         }
         d
@@ -1692,6 +1724,16 @@ fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
         dirty = true;
     }
     dirty
+}
+
+/// Words that pick devices by their own text or name; applies as it is typed.
+fn tag_field(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
+    ui.add(
+        TextEdit::singleline(text)
+            .desired_width(220.0)
+            .hint_text(hint),
+    )
+    .changed()
 }
 
 #[cfg(test)]

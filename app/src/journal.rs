@@ -77,7 +77,22 @@ pub fn folder() -> Option<PathBuf> {
 
 /// Is this device's activity logged at all?
 pub fn wants(cfg: &Config, d: &Device) -> bool {
-    cfg.log_on && (cfg.log_all || store::watches(&cfg.watch, d))
+    cfg.log_on
+        && !tagged(&cfg.log_skip, d)
+        && (cfg.log_all
+            || (cfg.log_watched && store::watches(&cfg.watch, d))
+            || (cfg.log_new && d.fresh)
+            || tagged(&cfg.log_tags, d))
+}
+
+/// Does the device's own text or name have one of the words, given apart by commas or spaces?
+fn tagged(words: &str, d: &Device) -> bool {
+    let (user, name) = (d.user.to_lowercase(), d.name.to_lowercase());
+    words
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .any(|w| user.contains(&w) || name.contains(&w))
 }
 
 #[derive(Default)]
@@ -317,17 +332,67 @@ mod tests {
         assert_eq!(span(3 * DAY_SECS), "3 days 0 h");
     }
 
-    #[test]
-    fn only_monitored_devices_are_logged_unless_all_are_asked_for() {
-        let d = Device {
+    fn device(user: &str) -> Device {
+        Device {
             mac: [1; 6],
             ip: 5,
+            user: user.to_owned(),
             ..Default::default()
-        };
+        }
+    }
+
+    #[test]
+    fn new_devices_are_logged_until_they_are_seen() {
+        let mut d = device("");
+        d.fresh = true;
+        let mut cfg = config(1);
+        assert!(wants(&cfg, &d));
+        cfg.log_new = false;
+        assert!(!wants(&cfg, &d));
+        cfg.log_new = true;
+        d.fresh = false;
+        assert!(!wants(&cfg, &d));
+    }
+
+    #[test]
+    fn tagged_devices_are_logged_too() {
+        let mut cfg = config(1);
+        cfg.log_tags = "#iot, printer".into();
+        assert!(wants(&cfg, &device("Kitchen plug #IoT")));
+        assert!(wants(&cfg, &device("Office printer")));
+        assert!(!wants(&cfg, &device("Laptop")));
+    }
+
+    #[test]
+    fn a_skip_word_keeps_a_device_out_of_the_log_whatever_else_says() {
+        let d = device("Guest phone #nolog");
+        let mut cfg = config(1);
+        cfg.log_all = true;
+        cfg.watch = vec![net::mac_str(&d.mac)];
+        cfg.log_skip = "#nolog".into();
+        assert!(!wants(&cfg, &d));
+        assert!(wants(&cfg, &device("Laptop")));
+    }
+
+    #[test]
+    fn empty_tag_lists_match_nothing() {
+        let mut cfg = config(1);
+        cfg.log_tags = " , ".into();
+        cfg.log_skip = ",".into();
+        assert!(!wants(&cfg, &device("anything")));
+        cfg.log_all = true;
+        assert!(wants(&cfg, &device("anything")));
+    }
+
+    #[test]
+    fn only_monitored_devices_are_logged_unless_all_are_asked_for() {
+        let d = device("");
         let mut cfg = config(1);
         assert!(!wants(&cfg, &d));
         cfg.watch = vec![net::mac_str(&d.mac)];
         assert!(wants(&cfg, &d));
+        cfg.log_watched = false;
+        assert!(!wants(&cfg, &d));
         cfg.watch.clear();
         cfg.log_all = true;
         assert!(wants(&cfg, &d));
