@@ -1,5 +1,6 @@
 //! The scanner. It runs beside the window, so the window never waits for it.
 
+use crate::journal::{Event, Journal};
 use crate::net::{self, Adapter, Mac};
 use crate::problems::{self, Log};
 use crate::store::{self, Config, Device, Sample};
@@ -16,6 +17,8 @@ const PARALLEL: usize = 1024;
 pub const MAX_HOSTS: u32 = 8192;
 /// How long a known device may take to answer an echo request.
 const PING_MS: u32 = 1500;
+/// How long IPv6 devices on the link get to answer; the sweep takes longer anyway.
+const LINK_MS: u32 = 1000;
 /// Finished scans in a row a device may miss before it counts as gone.
 const GONE_AFTER: u32 = 4;
 const NAME_WORKERS: usize = 64;
@@ -58,6 +61,7 @@ pub struct Shared {
     pub demo: bool,
     orders: Mutex<Sender<Order>>,
     names: Mutex<Sender<(Mac, u32, u32)>>,
+    pub journal: Mutex<Journal>,
 }
 
 impl Shared {
@@ -81,6 +85,22 @@ impl Shared {
         self.generation.fetch_add(1, Ordering::Relaxed);
         if let Some(c) = self.ctx.get() {
             c.request_repaint();
+        }
+    }
+
+    pub fn journal(&self) -> MutexGuard<'_, Journal> {
+        self.journal.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Writes to the activity log when the settings ask for it; never in checks or pictures.
+    /// Call it without holding the state, which the log never needs.
+    pub fn note(&self, ev: &Event, d: Option<&Device>) {
+        if !self.live {
+            return;
+        }
+        let cfg = self.config();
+        if d.is_none_or(|d| crate::journal::wants(&cfg, d)) {
+            self.journal().note(&cfg, crate::win::now(), ev, d);
         }
     }
 
@@ -115,6 +135,7 @@ pub fn start(config: Config, live: bool, looping: bool) -> Arc<Shared> {
         demo: false,
         orders: Mutex::new(orders),
         names: Mutex::new(names),
+        journal: Mutex::default(),
     });
     let jobs = Arc::new(Mutex::new(name_jobs));
     for _ in 0..NAME_WORKERS {
@@ -123,9 +144,13 @@ pub fn start(config: Config, live: bool, looping: bool) -> Arc<Shared> {
             .stack_size(256 * 1024)
             .spawn(move || name_worker(&s, &jobs));
     }
+    shared.note(&Event::Started, None);
     if looping {
         let s = shared.clone();
         std::thread::spawn(move || run(&s, &inbox));
+        if live {
+            crate::speedtest::start(shared.clone());
+        }
     }
     shared
 }
@@ -244,6 +269,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
         demo: true,
         orders: Mutex::new(orders),
         names: Mutex::new(names),
+        journal: Mutex::default(),
     })
 }
 
@@ -272,11 +298,7 @@ fn demo_problem(host: u32, base: u32) -> Option<problems::Problem> {
 /// Which adapter and addresses the settings ask for, or what's wrong.
 pub fn plan(cfg: &Config) -> (Option<Adapter>, (u32, u32), String) {
     let all = net::adapters();
-    let picked = all
-        .iter()
-        .find(|a| !cfg.adapter.is_empty() && a.id == cfg.adapter)
-        .or(all.first())
-        .cloned();
+    let picked = net::pick(&all, &cfg.adapter).cloned();
     let Some(a) = picked else {
         return (None, (1, 0), "No network connection was found.".into());
     };
@@ -362,17 +384,43 @@ fn look_again(s: &Shared, always_tell: bool) -> bool {
     ok
 }
 
+/// Looks for problems again without scanning, after the accepted ones changed.
+pub fn recheck(s: &Shared) {
+    let ok = s.config().accepted.clone();
+    {
+        let mut st = s.state();
+        let st = &mut *st;
+        if s.demo {
+            // The made-up problems have no log behind them to check again.
+            problems::drop_accepted(&mut st.devices, &ok);
+        } else {
+            let gateway = st.adapter.as_ref().and_then(|a| a.gateway);
+            problems::check(&mut st.devices, &st.log, st.scans, gateway, &ok);
+        }
+    }
+    s.changed();
+}
+
 /// One complete scan, on the calling thread.
 pub fn scan(s: &Arc<Shared>) {
     let cfg = s.config().clone();
     let (adapter, (lo, hi), error) = plan(&cfg);
     s.stop.store(false, Ordering::Relaxed);
+    let mut network = None;
     let (n, targets, known, adapter) = {
         let mut st = s.state();
         st.adapter = adapter.clone();
         if st.range != (lo, hi) {
             // On another network everything is unknown at first; that is not news.
             st.baseline = st.devices.iter().any(|d| (lo..=hi).contains(&d.ip));
+            if let Some(a) = adapter.as_ref().filter(|_| lo <= hi) {
+                network = Some(format!(
+                    "{} to {} on {}",
+                    net::ip_str(lo),
+                    net::ip_str(hi),
+                    a.name
+                ));
+            }
         }
         st.range = (lo, hi);
         st.error = error;
@@ -398,25 +446,39 @@ pub fn scan(s: &Arc<Shared>) {
         st.total = t.len();
         (st.scans, t, known, adapter)
     };
+    if let Some(text) = network {
+        s.note(&Event::Network(text), None);
+    }
     s.changed();
     let start = Instant::now();
     if (lo..=hi).contains(&adapter.ip) {
         found(s, n, &adapter, adapter.ip, adapter.mac, None);
     }
-    probe(s, n, &adapter, &targets, &known, true);
+    let near = std::thread::scope(|scope| {
+        let asked = scope.spawn(|| net::link_neighbours(&adapter, LINK_MS));
+        probe(s, n, &adapter, &targets, &known, true);
+        asked.join().unwrap_or_default()
+    });
     if !s.stop.load(Ordering::Relaxed) {
-        // Every known device gets a second chance.
-        let missing: Vec<u32> = s
-            .state()
-            .devices
-            .iter()
-            .filter(|d| d.seen != n && known.contains(&d.ip))
-            .map(|d| d.ip)
-            .collect();
+        // Every known device gets a second chance, and so does anyone Windows heard lately.
+        let missing: Vec<u32> = {
+            let st = s.state();
+            let mut m: Vec<u32> = st
+                .devices
+                .iter()
+                .filter(|d| d.seen != n && known.contains(&d.ip))
+                .map(|d| d.ip)
+                .collect();
+            m.extend(unheard(&st.devices, &near, n, (lo, hi), adapter.ip));
+            m.sort_unstable();
+            m.dedup();
+            m
+        };
         probe(s, n, &adapter, &missing, &known, false);
     }
     let stopped = s.stop.load(Ordering::Relaxed);
     let mut gone = Vec::new();
+    let mut notes = Vec::new();
     {
         let mut st = s.state();
         if !stopped {
@@ -424,6 +486,9 @@ pub fn scan(s: &Arc<Shared>) {
         }
         for (mac, from, to) in merge_moved(&mut st.devices, n) {
             st.log.moved(n, mac, from, to);
+            if let Some(d) = st.devices.iter().find(|d| d.mac == mac && d.ip == to) {
+                notes.push((Event::Moved { from }, d.clone()));
+            }
         }
         if !stopped {
             record(&mut st.devices, n, (lo, hi), adapter.gateway);
@@ -436,14 +501,18 @@ pub fn scan(s: &Arc<Shared>) {
                 d.active = false;
                 if here {
                     gone.push(d.clone());
+                    notes.push((Event::Offline { missed: d.missed }, d.clone()));
                 }
             }
             st.baseline = true;
             st.last_ms = Some(start.elapsed().as_millis() as u64);
         }
         let st = &mut *st;
-        problems::check(&mut st.devices, &st.log, n, adapter.gateway);
+        problems::check(&mut st.devices, &st.log, n, adapter.gateway, &cfg.accepted);
         st.scanning = false;
+    }
+    for (ev, d) in &notes {
+        s.note(ev, Some(d));
     }
     for d in gone {
         crate::win::announce(s, &d, Change::Gone);
@@ -521,6 +590,14 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
         let mut st = s.state();
         // In the first scan everything remembered "returns"; that is not news.
         let back = n > 1 && st.baseline && came_back(&st.devices, &watch, mac, ip);
+        // For the log every device counts, not only monitored ones.
+        let was_away = n > 1 && st.baseline && !st.devices.iter().any(|d| d.mac == mac && d.active);
+        let last_seen = st
+            .devices
+            .iter()
+            .filter(|d| d.mac == mac)
+            .map(|d| d.last)
+            .max();
         let i = match st.devices.iter().position(|d| d.mac == mac && d.ip == ip) {
             Some(i) => i,
             None => {
@@ -578,8 +655,17 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
         } else {
             None
         };
+        let note = match (new.is_some(), was_away, last_seen) {
+            (true, _, _) => Some(Event::New),
+            (false, true, Some(t)) => Some(Event::Online { last_seen: t }),
+            _ => None,
+        };
+        let logged = note.map(|e| (e, st.devices[i].clone()));
         let snapshot = change.map(|c| (st.devices[i].clone(), c));
         drop(st);
+        if let Some((e, d)) = logged {
+            s.note(&e, Some(&d));
+        }
         if let Some((d, c)) = snapshot {
             crate::win::announce(s, &d, c);
         }
@@ -592,6 +678,25 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
             .send((mac, ip, adapter.ip));
     }
     s.changed();
+}
+
+/// Addresses in the range that Windows heard on the link lately, but this scan didn't.
+fn unheard(
+    list: &[Device],
+    near: &[net::Neighbour],
+    n: u64,
+    (lo, hi): (u32, u32),
+    me: u32,
+) -> Vec<u32> {
+    near.iter()
+        .filter_map(|x| {
+            let ip = x.ip.filter(|ip| (lo..=hi).contains(ip) && *ip != me)?;
+            let heard = list
+                .iter()
+                .any(|d| d.seen == n && d.ip == ip && d.mac == x.mac);
+            (!heard).then_some(ip)
+        })
+        .collect()
 }
 
 /// Notes how each device seen in this session did in a finished scan.
@@ -709,6 +814,25 @@ fn name_worker(s: &Shared, jobs: &Mutex<Receiver<(Mac, u32, u32)>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_neighbours_this_scan_missed_inside_the_range_get_a_second_chance() {
+        let heard = Device {
+            mac: [1; 6],
+            ip: 20,
+            seen: 7,
+            ..Default::default()
+        };
+        let near = |ip| net::Neighbour { mac: [1; 6], ip };
+        let near = [
+            near(Some(20)), // answered this scan
+            near(Some(21)), // missed
+            near(Some(10)), // this computer
+            near(Some(99)), // outside the range
+            near(None),     // IPv6 only
+        ];
+        assert_eq!(unheard(&[heard], &near, 7, (1, 50), 10), [21]);
+    }
 
     fn dev(ip: u32, seen: u64, count: u32, user: &str) -> Device {
         Device {

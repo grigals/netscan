@@ -23,7 +23,7 @@ impl Show {
         (Show::Offline, "Offline"),
         (Show::Watched, "Monitored"),
         (Show::New, "New"),
-        (Show::Problems, "Problems"),
+        (Show::Problems, "Issues"),
     ];
 
     pub fn takes(self, d: &Device, watch: &[String]) -> bool {
@@ -227,7 +227,14 @@ impl App {
             if std::mem::take(&mut self.find_focus) {
                 ui.memory_mut(|m| m.request_focus(id));
             }
-            if search_field(ui, &mut self.find, "Search name, address, maker...", id).changed() {
+            if search_field(
+                ui,
+                &mut self.find,
+                "Search name, address, maker; -word hides",
+                id,
+            )
+            .changed()
+            {
                 self.built = None;
             }
         });
@@ -259,6 +266,23 @@ impl App {
         let wake = item(ui, any, "Wake up selected", "", Cmd::Wake);
         beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));
         item(ui, any, "Forget disconnected", "", Cmd::Forget);
+        let picked_new = self
+            .rows
+            .iter()
+            .any(|r| r.dev.fresh && self.selected.contains(&r.dev.key()));
+        item(ui, picked_new, "Mark selected as seen", "", Cmd::Seen);
+        let issues = self
+            .rows
+            .iter()
+            .any(|r| r.dev.problem.is_some() && self.selected.contains(&r.dev.key()));
+        item(ui, issues, "Accept issues of selected", "", Cmd::Accept);
+        item(
+            ui,
+            !self.cfg.accepted.is_empty(),
+            "Show accepted issues again",
+            "",
+            Cmd::UnacceptAll,
+        );
         item(
             ui,
             self.counts[Show::New as usize] > 0,

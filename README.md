@@ -51,17 +51,22 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Live ping:** double-click a device for a graph with average, best, worst, jitter and lost answers
 - **Trace route** (beta): every router on the way to a device or any address, with loss and
   times per router, refreshed each second like MTR
-- **Alerts** (beta): sounds, tray messages or your own commands when a device appears or leaves
-- **Monitored devices** (beta): star the devices you care about, and get alerts only for those
+- **Alerts:** sounds and tray messages, or your own commands (beta), when a device appears or leaves
+- **Monitored devices:** star the devices you care about, and get alerts only for those
 - **New devices** (beta): a filter for devices never seen before, and alerts only for those
-- **Problems** (beta): a filter for two devices on one address, a router whose hardware
+- **Issues** (beta): a filter for two devices on one address, a router whose hardware
   address changed, one device on several addresses, and devices that changed address
 - **Mini monitor**: a small window in a corner with the live ping of the devices you monitor
 - **Wake-on-LAN** (beta): right-click a device and choose Wake Up to send it a magic packet
 - **Looks at home on Windows:** light and dark, your accent colour, and Acrylic or Mica glass (Windows 11 22H2 or newer)
 - **Your columns:** drag a heading to move its column, right-click it to hide or show columns
 - **Export:** text, CSV, tab-separated, HTML, XML or JSON
-- **Private:** nothing leaves your PC except the update check, which can be turned off
+- **Internet speed** (beta): when you turn it on, tests download and upload speed, latency and
+  jitter against Cloudflare every 30 minutes to once a day, and writes each result to the
+  activity log; skipped on metered connections
+- **Private:** nothing leaves your PC except the update check, which can be turned off, and
+  the speed test, which is off until you turn it on. A speed test moves up to 48 MB to and
+  from `speed.cloudflare.com`, which sees your IP address
 
 A device turns red after four missed scans in a row. Connection history covers the
 current session only.
@@ -78,6 +83,7 @@ current session only.
 | Right-click the device | Copy IP or MAC address |
 | `Ctrl+C` | Copy whole rows |
 | `Ctrl+F` / `Esc` | Search / clear |
+| `-word` in the search | Hide devices that contain the word, e.g. `-uniview` |
 | `Ctrl+L` | Compact list |
 | `Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`, or `Ctrl` + wheel | Text size of the list |
 | `Ctrl+E` | Fit columns |
@@ -132,7 +138,7 @@ cd app
 cargo build --release --locked
 ```
 
-`--no-default-features` leaves the updater and the installer out.
+`--no-default-features` leaves the updater, the installer and the speed test out.
 
 ## Contributing
 

@@ -110,6 +110,18 @@ pub enum Theme {
     Dark,
 }
 
+/// A network found beyond this computer's own, as kept in the settings.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkSetup {
+    /// Such as "192.168.40.0/24".
+    pub network: String,
+    /// The router that answered for it, or that the routing table names.
+    pub router: String,
+    /// The routing table names it; otherwise its size is a guess.
+    pub from_routes: bool,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -117,6 +129,10 @@ pub struct Config {
     pub custom_range: bool,
     pub range_from: String,
     pub range_to: String,
+    /// Looks for networks beyond this computer's own.
+    pub other_networks: bool,
+    /// What the last look found.
+    pub networks: Vec<NetworkSetup>,
     pub scan_on_start: bool,
     pub background: bool,
     pub interval_secs: u32,
@@ -138,8 +154,27 @@ pub struct Config {
     pub new_only: bool,
     /// MAC or IP addresses.
     pub watch: Vec<String>,
+    /// Issues the user knows about and leaves as they are.
+    pub accepted: Vec<crate::problems::Accepted>,
     pub command_new: String,
     pub command_gone: String,
+    /// The activity log: written at all, and for which devices.
+    pub log_on: bool,
+    pub log_all: bool,
+    pub log_watched: bool,
+    /// Devices still listed as new.
+    pub log_new: bool,
+    /// Devices whose own text or name has one of these words, such as "#iot, printer".
+    pub log_tags: String,
+    /// Devices whose own text or name has one of these words are never logged.
+    pub log_skip: String,
+    /// Days kept; 0 keeps everything.
+    pub log_days: u32,
+    /// The log stops when its files take this much.
+    pub log_max_mb: u32,
+    /// Tests the internet speed for the log; off unless asked for, since it sends data out.
+    pub speed_test: bool,
+    pub speed_minutes: u32,
     pub grid_lines: bool,
     pub shade_rows: bool,
     pub only_active: bool,
@@ -174,6 +209,8 @@ impl Default for Config {
             custom_range: false,
             range_from: String::new(),
             range_to: String::new(),
+            other_networks: false,
+            networks: Vec::new(),
             scan_on_start: true,
             background: true,
             interval_secs: 30,
@@ -189,8 +226,19 @@ impl Default for Config {
             watch_only: false,
             new_only: false,
             watch: Vec::new(),
+            accepted: Vec::new(),
             command_new: String::new(),
             command_gone: String::new(),
+            log_on: true,
+            log_all: false,
+            log_watched: true,
+            log_new: true,
+            log_tags: String::new(),
+            log_skip: String::new(),
+            log_days: 30,
+            log_max_mb: 100,
+            speed_test: false,
+            speed_minutes: 60,
             grid_lines: false,
             shade_rows: false,
             only_active: false,
@@ -384,6 +432,19 @@ impl Device {
         self.history.push(s);
     }
 
+    /// What the user calls it, else its own name, else its maker.
+    pub fn label(&self) -> String {
+        [
+            self.user.as_str(),
+            self.name.as_str(),
+            net::vendor(&self.mac),
+        ]
+        .into_iter()
+        .find(|t| !t.is_empty())
+        .unwrap_or("Unknown device")
+        .to_owned()
+    }
+
     pub fn information(&self) -> String {
         let role = match (self.is_self, self.is_router) {
             (true, _) => "Your Computer",
@@ -519,6 +580,10 @@ fn parse_config(text: &str) -> Option<Config> {
 
 /// Brings everything into its allowed range.
 fn tidy(mut c: Config) -> Config {
+    // Networks that can't be read, or more of them than a look ever finds, were edited in.
+    c.networks
+        .retain(|n| crate::networks::parse_network(&n.network).is_some());
+    c.networks.truncate(crate::networks::MOST_KEPT);
     // Every column exactly once, whatever the file says.
     let mut seen = Vec::new();
     c.columns.retain(|s| {
@@ -567,6 +632,11 @@ fn tidy(mut c: Config) -> Config {
         TEXT_SIZE
     };
     c.interval_secs = c.interval_secs.clamp(5, 86_400);
+    let (days, mb) = (crate::journal::DAYS, crate::journal::SIZES_MB);
+    c.log_days = c.log_days.clamp(*days.start(), *days.end());
+    c.log_max_mb = c.log_max_mb.clamp(*mb.start(), *mb.end());
+    let minutes = crate::speedtest::MINUTES;
+    c.speed_minutes = c.speed_minutes.clamp(*minutes.start(), *minutes.end());
     for v in &mut c.window {
         *v = if v.is_finite() {
             v.clamp(300.0, 6000.0)
@@ -684,6 +754,24 @@ mod tests {
     }
 
     #[test]
+    fn found_networks_that_cannot_be_read_are_dropped() {
+        let c = tidy(
+            parse_config(
+                r#"{"other_networks": true, "networks": [
+                    {"network": "192.168.40.0/24", "router": "192.168.40.1"},
+                    {"network": "the office"},
+                    {"network": "10.20.0.0/16", "from_routes": true}
+                ]}"#,
+            )
+            .unwrap_or_default(),
+        );
+        let kept: Vec<&str> = c.networks.iter().map(|n| n.network.as_str()).collect();
+        assert!(c.other_networks);
+        assert_eq!(kept, ["192.168.40.0/24", "10.20.0.0/16"]);
+        assert!(c.networks[1].from_routes);
+    }
+
+    #[test]
     fn settings_of_version_0_3_still_load() {
         let c = parse_config(
             r#"{"auto_update": false, "watch": ["192.168.1.2"], "tint": 200, "glass": true}"#,
@@ -703,11 +791,15 @@ mod tests {
     #[test]
     fn values_out_of_range_are_brought_back() {
         let c = tidy(
-            parse_config(r#"{"size": 900, "repository": "https://example.com/a/b/../c"}"#).unwrap(),
+            parse_config(r#"{"size": 900, "repository": "https://example.com/a/b/../c", "speed_minutes": 1}"#).unwrap(),
         );
         assert_eq!(
-            (c.size, c.repository.as_str()),
-            (*SIZES.end(), crate::update::REPO)
+            (c.size, c.repository.as_str(), c.speed_minutes),
+            (
+                *SIZES.end(),
+                crate::update::REPO,
+                *crate::speedtest::MINUTES.start()
+            )
         );
     }
 

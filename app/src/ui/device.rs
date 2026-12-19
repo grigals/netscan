@@ -124,12 +124,7 @@ pub struct Properties {
 
 /// What to call a device: your own text first.
 pub fn name_of(d: &Device) -> String {
-    let names = [d.user.as_str(), d.name.as_str(), net::vendor(&d.mac)];
-    names
-        .into_iter()
-        .find(|t| !t.is_empty())
-        .unwrap_or("Unknown device")
-        .to_owned()
+    d.label()
 }
 
 impl Properties {

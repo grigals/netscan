@@ -31,6 +31,32 @@ pub fn use_console() {
     }
 }
 
+/// Takes the "only one NetScan" mark; when another NetScan already holds it, that one's window
+/// is brought forward (it may be hidden in the tray) and this returns true.
+pub fn another_is_running() -> bool {
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name = w("Local\\NetScan.SingleInstance");
+    // SAFETY: the name ends in a zero; the handle is kept open on purpose until the program
+    // ends, which is what holds the mark.
+    let taken = unsafe {
+        let handle = CreateMutexW(null(), 0, name.as_ptr());
+        !handle.is_null() && GetLastError() == ERROR_ALREADY_EXISTS
+    };
+    if taken {
+        let title = w("NetScan");
+        // SAFETY: the title ends in a zero; a window that is gone is refused.
+        unsafe {
+            let window = FindWindowW(null(), title.as_ptr());
+            if !window.is_null() {
+                ShowWindow(window, SW_SHOW);
+                ShowWindow(window, SW_RESTORE);
+                SetForegroundWindow(window);
+            }
+        }
+    }
+    taken
+}
+
 /// Windows must not look for libraries in the folder the program was started from.
 pub fn safe_libraries() {
     use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
@@ -66,22 +92,42 @@ pub fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Date and time the way this computer writes them.
-pub fn format_time(t: u64) -> String {
+/// Seconds since 1970 as the local calendar time.
+fn local(t: u64) -> Option<SYSTEMTIME> {
     if t == 0 || t > 32_000_000_000 {
-        return String::new();
+        return None;
     }
     let ticks = (t + 11_644_473_600) * 10_000_000;
+    let ft = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    // SAFETY: SYSTEMTIME is plain numbers, so all zeros is a valid value.
+    let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = unsafe { std::mem::zeroed() };
+    // SAFETY: every pointer is to a local of the right type.
+    let ok = unsafe {
+        FileTimeToSystemTime(&ft, &mut utc) != 0
+            && SystemTimeToTzSpecificLocalTime(null(), &utc, &mut local) != 0
+    };
+    ok.then_some(local)
+}
+
+/// Local date and time written the same way on every computer: 2026-12-08 and 14:02:11.
+pub fn stamp(t: u64) -> Option<(String, String)> {
+    let l = local(t)?;
+    Some((
+        format!("{:04}-{:02}-{:02}", l.wYear, l.wMonth, l.wDay),
+        format!("{:02}:{:02}:{:02}", l.wHour, l.wMinute, l.wSecond),
+    ))
+}
+
+/// Date and time the way this computer writes them.
+pub fn format_time(t: u64) -> String {
+    let Some(local) = local(t) else {
+        return String::new();
+    };
     // SAFETY: every pointer is to a local of the right type, and buffer lengths are true.
     unsafe {
-        let ft = FILETIME {
-            dwLowDateTime: ticks as u32,
-            dwHighDateTime: (ticks >> 32) as u32,
-        };
-        let mut utc: SYSTEMTIME = std::mem::zeroed();
-        let mut local: SYSTEMTIME = std::mem::zeroed();
-        FileTimeToSystemTime(&ft, &mut utc);
-        SystemTimeToTzSpecificLocalTime(null(), &utc, &mut local);
         let mut d = [0u16; 80];
         let mut h = [0u16; 80];
         let nd = GetDateFormatEx(

@@ -1,9 +1,10 @@
 //! Problems on the network: two devices on one address, a router whose hardware changed,
 //! risky ports left open, one device on several addresses, and devices that moved. Only
-//! this session counts.
+//! this session counts. Issues the user accepted for a device are left out.
 
 use crate::net::{self, Mac};
 use crate::store::{Device, HISTORY};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Scans a problem stays listed after it last happened.
@@ -12,7 +13,8 @@ const RECENT: u64 = HISTORY as u64;
 const CONFLICT_CHANGES: usize = 2;
 
 /// The most serious first.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// Two devices take turns answering for one address.
     Conflict,
@@ -42,6 +44,54 @@ impl Kind {
 pub struct Problem {
     pub kind: Kind,
     pub text: String,
+}
+
+/// An issue the user knows about and has accepted for one device, as kept in the settings.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Accepted {
+    /// The device's MAC address, as the list shows it.
+    pub mac: String,
+    pub kind: Kind,
+    /// For open ports: the ones that were open. Another port opening is news again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<u16>,
+}
+
+impl Accepted {
+    pub fn of(d: &Device, kind: Kind) -> Self {
+        Self {
+            mac: net::mac_str(&d.mac),
+            kind,
+            ports: if kind == Kind::Ports {
+                d.ports.clone()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    fn covers(&self, d: &Device, kind: Kind) -> bool {
+        self.kind == kind
+            && net::parse_mac(&self.mac) == Some(d.mac)
+            && (kind != Kind::Ports || d.ports.iter().all(|p| self.ports.contains(p)))
+    }
+}
+
+/// Takes away the problems that are accepted, leaving the rest as they are.
+pub fn drop_accepted(list: &mut [Device], ok: &[Accepted]) {
+    for d in list {
+        if let Some(p) = &d.problem
+            && ok.iter().any(|a| a.covers(d, p.kind))
+        {
+            d.problem = None;
+        }
+    }
+}
+
+/// Adds `a` to the list, in place of an older acceptance of the same issue.
+pub fn accept(list: &mut Vec<Accepted>, a: Accepted) {
+    list.retain(|o| !(o.mac == a.mac && o.kind == a.kind));
+    list.push(a);
 }
 
 /// What happened in this session, as far as the checks need it.
@@ -102,20 +152,26 @@ impl Log {
     }
 }
 
-/// Gives every device its most serious problem after scan `n`, or none.
-pub fn check(list: &mut [Device], log: &Log, n: u64, gateway: Option<u32>) {
+/// Gives every device its most serious problem after scan `n` that isn't accepted, or none.
+pub fn check(list: &mut [Device], log: &Log, n: u64, gateway: Option<u32>, ok: &[Accepted]) {
     let found: Vec<Option<Problem>> = list
         .iter()
-        .map(|d| find(list, log, n, gateway, d))
+        .map(|d| {
+            find(list, log, n, gateway, d)
+                .into_iter()
+                .filter(|p| !ok.iter().any(|a| a.covers(d, p.kind)))
+                .min_by_key(|p| p.kind)
+        })
         .collect();
     for (d, p) in list.iter_mut().zip(found) {
         d.problem = p;
     }
 }
 
-fn find(list: &[Device], log: &Log, n: u64, gateway: Option<u32>, d: &Device) -> Option<Problem> {
+/// Every problem of the device.
+fn find(list: &[Device], log: &Log, n: u64, gateway: Option<u32>, d: &Device) -> Vec<Problem> {
     if d.seen == 0 {
-        return None;
+        return Vec::new();
     }
     let mut all = Vec::new();
     let (owners, changes) = log.owners(d.ip, n);
@@ -185,7 +241,7 @@ fn find(list: &[Device], log: &Log, n: u64, gateway: Option<u32>, d: &Device) ->
             ),
         });
     }
-    all.into_iter().min_by_key(|p| p.kind)
+    all
 }
 
 fn ports_text(ports: &[u16]) -> String {
@@ -227,7 +283,7 @@ mod tests {
         for (n, mac) in [(1, 1), (2, 2), (3, 1)] {
             log.answered(n, 5, [2, 0, 0, 0, 0, mac]);
         }
-        check(&mut list, &log, 3, None);
+        check(&mut list, &log, 3, None, &[]);
         assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
         let text = &list[0].problem.as_ref().unwrap().text;
         assert!(text.contains("02-00-00-00-00-02") && text.contains("same address"));
@@ -237,10 +293,62 @@ mod tests {
     fn a_device_with_risky_ports_open_names_them() {
         let mut list = [dev(1, 5, 1), dev(2, 6, 1)];
         list[0].ports = vec![23, 5900];
-        check(&mut list, &Log::default(), 1, None);
+        check(&mut list, &Log::default(), 1, None, &[]);
         assert_eq!(kinds(&list), [Some(Kind::Ports), None]);
         let text = &list[0].problem.as_ref().unwrap().text;
         assert!(text.contains("Telnet (23)") && text.contains("VNC (5900)"));
+    }
+
+    #[test]
+    fn an_accepted_issue_is_left_out() {
+        let mut list = [dev(1, 5, 1)];
+        list[0].ports = vec![23];
+        let ok = [Accepted::of(&list[0], Kind::Ports)];
+        check(&mut list, &Log::default(), 1, None, &ok);
+        assert_eq!(kinds(&list), [None]);
+    }
+
+    #[test]
+    fn another_port_opening_is_an_issue_again() {
+        let mut list = [dev(1, 5, 1)];
+        list[0].ports = vec![23];
+        let ok = [Accepted::of(&list[0], Kind::Ports)];
+        list[0].ports = vec![23, 5900];
+        check(&mut list, &Log::default(), 1, None, &ok);
+        assert_eq!(kinds(&list), [Some(Kind::Ports)]);
+    }
+
+    #[test]
+    fn accepting_one_issue_shows_the_next_one() {
+        let mut log = Log::default();
+        let mut list = [dev(1, 5, 3), dev(2, 5, 2)];
+        list[0].ports = vec![23];
+        for (n, mac) in [(1, 1), (2, 2), (3, 1)] {
+            log.answered(n, 5, [2, 0, 0, 0, 0, mac]);
+        }
+        let ok = [Accepted::of(&list[0], Kind::Conflict)];
+        check(&mut list, &log, 3, None, &ok);
+        assert_eq!(kinds(&list), [Some(Kind::Ports), Some(Kind::Conflict)]);
+    }
+
+    #[test]
+    fn accepting_again_replaces_the_older_one() {
+        let mut d = dev(1, 5, 1);
+        d.ports = vec![23];
+        let mut ok = Vec::new();
+        accept(&mut ok, Accepted::of(&d, Kind::Ports));
+        d.ports = vec![23, 5900];
+        accept(&mut ok, Accepted::of(&d, Kind::Ports));
+        assert_eq!(ok.len(), 1);
+        assert_eq!(ok[0].ports, [23, 5900]);
+    }
+
+    #[test]
+    fn accepted_issues_read_back_from_the_settings() {
+        let a = Accepted::of(&dev(1, 5, 1), Kind::Moved);
+        let text = serde_json::to_string(&a).unwrap();
+        assert_eq!(text, r#"{"mac":"02-00-00-00-00-01","kind":"moved"}"#);
+        assert_eq!(serde_json::from_str::<Accepted>(&text).unwrap(), a);
     }
 
     #[test]
@@ -251,7 +359,7 @@ mod tests {
         for (n, mac) in [(1, 1), (2, 2), (3, 1)] {
             log.answered(n, 5, [2, 0, 0, 0, 0, mac]);
         }
-        check(&mut list, &log, 3, None);
+        check(&mut list, &log, 3, None, &[]);
         assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
     }
 
@@ -261,7 +369,7 @@ mod tests {
         let mut list = [dev(1, 5, 1), dev(2, 5, 1)];
         log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
         log.answered(1, 5, [2, 0, 0, 0, 0, 2]);
-        check(&mut list, &log, 1, None);
+        check(&mut list, &log, 1, None, &[]);
         assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
     }
 
@@ -273,7 +381,7 @@ mod tests {
         log.answered(2, 1, [2, 0, 0, 0, 0, 1]);
         log.answered(3, 1, [2, 0, 0, 0, 0, 1]);
         log.answered(3, 1, [2, 0, 0, 0, 0, 9]);
-        check(&mut list, &log, 3, Some(1));
+        check(&mut list, &log, 3, Some(1), &[]);
         assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
         assert!(list[1].problem.as_ref().unwrap().text.contains("spoofing"));
     }
@@ -301,7 +409,7 @@ mod tests {
         let mut list = [dev(1, 5, 1), dev(2, 5, 2)];
         log.answered(1, 5, [2, 0, 0, 0, 0, 1]);
         log.answered(2, 5, [2, 0, 0, 0, 0, 2]);
-        check(&mut list, &log, 2, None);
+        check(&mut list, &log, 2, None, &[]);
         assert_eq!(kinds(&list), [None, None]);
     }
 
@@ -311,12 +419,12 @@ mod tests {
         let mut list = [dev(1, 1, 1), dev(2, 1, 2)];
         log.answered(1, 1, [2, 0, 0, 0, 0, 1]);
         log.answered(2, 1, [2, 0, 0, 0, 0, 2]);
-        check(&mut list, &log, 2, Some(1));
+        check(&mut list, &log, 2, Some(1), &[]);
         assert_eq!(kinds(&list), [None, Some(Kind::Router)]);
         let later = 2 + RECENT + 1;
         log.answered(later, 1, [2, 0, 0, 0, 0, 2]);
         list[1].seen = later;
-        check(&mut list, &log, later, Some(1));
+        check(&mut list, &log, later, Some(1), &[]);
         assert_eq!(kinds(&list), [None, None]);
     }
 
@@ -327,7 +435,7 @@ mod tests {
         for (n, mac) in [(1, 1), (2, 9), (3, 9), (4, 1)] {
             log.answered(n, 1, [2, 0, 0, 0, 0, mac]);
         }
-        check(&mut list, &log, 4, Some(1));
+        check(&mut list, &log, 4, Some(1), &[]);
         assert_eq!(kinds(&list), [Some(Kind::Conflict); 2]);
         assert!(list[0].problem.as_ref().unwrap().text.contains("spoofing"));
     }
@@ -335,7 +443,7 @@ mod tests {
     #[test]
     fn one_device_on_two_addresses_is_shown_on_both() {
         let mut list = [dev(1, 5, 2), dev(1, 6, 2), dev(2, 7, 2)];
-        check(&mut list, &Log::default(), 2, None);
+        check(&mut list, &Log::default(), 2, None, &[]);
         assert_eq!(kinds(&list), [Some(Kind::Shared), Some(Kind::Shared), None]);
     }
 
@@ -344,16 +452,16 @@ mod tests {
         let mut log = Log::default();
         log.moved(2, [2, 0, 0, 0, 0, 1], 5, 6);
         let mut list = [dev(1, 6, 2)];
-        check(&mut list, &log, 2, None);
+        check(&mut list, &log, 2, None, &[]);
         assert_eq!(kinds(&list), [Some(Kind::Moved)]);
-        check(&mut list, &log, 3 + RECENT, None);
+        check(&mut list, &log, 3 + RECENT, None, &[]);
         assert_eq!(kinds(&list), [None]);
     }
 
     #[test]
     fn devices_not_seen_in_this_session_have_no_problems() {
         let mut list = [dev(1, 5, 0), dev(1, 6, 0)];
-        check(&mut list, &Log::default(), 1, None);
+        check(&mut list, &Log::default(), 1, None, &[]);
         assert_eq!(kinds(&list), [None, None]);
     }
 

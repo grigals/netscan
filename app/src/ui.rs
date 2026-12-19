@@ -1,7 +1,8 @@
 //! The window.
 
-use crate::engine::{Order, Shared, State};
+use crate::engine::{self, Order, Shared, State};
 use crate::net::{self, Adapter, Mac};
+use crate::problems::Accepted;
 use crate::store::{self, Col, Config, Device, Sample};
 use crate::update::{self, Status};
 use crate::{export, win};
@@ -21,6 +22,7 @@ const FONT: f32 = 13.5;
 pub const LEAST: [f32; 2] = [760.0, 420.0];
 
 mod device;
+mod find;
 mod mini;
 mod pal;
 mod route;
@@ -81,7 +83,10 @@ enum Cmd {
     Bigger,
     Smaller,
     UsualSize,
+    Seen,
     AllSeen,
+    Accept,
+    UnacceptAll,
     Exit,
 }
 
@@ -398,6 +403,7 @@ impl App {
             Some("updates") => app.open_settings(Page::Updates),
             Some("shortcuts") => app.open_settings(Page::Keys),
             Some("files") => app.open_settings(Page::Files),
+            Some("log") => app.open_settings(Page::Log),
             Some("setting") => {
                 app.open_settings(Page::General);
                 if let Some(set) = &mut app.settings {
@@ -407,8 +413,8 @@ impl App {
             Some("watch") => app.run(&cc.egui_ctx, Cmd::Watch),
             Some("about") => app.run(&cc.egui_ctx, Cmd::About),
             Some("mini") => app.run(&cc.egui_ctx, Cmd::Mini),
-            Some("problems") => app.show = Show::Problems,
-            Some("problem") => {
+            Some("issues" | "problems") => app.show = Show::Problems,
+            Some("issue" | "problem") => {
                 let d = app
                     .s
                     .state()
@@ -468,10 +474,9 @@ impl App {
                 Row { cells, dev }
             })
             .collect();
-        let what = self.find.trim().to_lowercase();
-        if !what.is_empty() {
-            self.rows
-                .retain(|r| r.cells.iter().any(|c| c.to_lowercase().contains(&what)));
+        let query = find::Query::parse(&self.find);
+        if !query.is_empty() {
+            self.rows.retain(|r| query.matches(&r.cells));
         }
         if !self.selected.is_empty() {
             let here: HashSet<RowKey> = self.rows.iter().map(|r| r.dev.key()).collect();
@@ -645,7 +650,17 @@ impl App {
                 self.cfg.side_small = !self.cfg.side_small;
                 self.push();
             }
+            Cmd::Seen => {
+                let picked: HashSet<RowKey> = self.picked().iter().map(Device::key).collect();
+                self.mark_seen(|d| picked.contains(&d.key()));
+            }
             Cmd::AllSeen => self.mark_seen(|_| true),
+            Cmd::Accept => self.accept_issues(),
+            Cmd::UnacceptAll => {
+                self.cfg.accepted.clear();
+                self.push();
+                engine::recheck(&self.s);
+            }
             Cmd::CheckUpdate => update::check_now(ctx.clone(), update::Source::of(&self.cfg)),
             Cmd::DownloadUpdate if update::can_install(&update::Source::of(&self.cfg)) => {
                 update::download_now(ctx.clone(), update::Source::of(&self.cfg))
@@ -662,6 +677,21 @@ impl App {
     fn set_text_size(&mut self, size: f32) {
         self.cfg.text_size = size.clamp(*store::TEXT_SIZES.start(), *store::TEXT_SIZES.end());
         self.push();
+    }
+
+    /// The selected devices' issues are known and stay as they are.
+    fn accept_issues(&mut self) {
+        let mut any = false;
+        for d in self.picked() {
+            if let Some(p) = &d.problem {
+                crate::problems::accept(&mut self.cfg.accepted, Accepted::of(&d, p.kind));
+                any = true;
+            }
+        }
+        if any {
+            self.push();
+            engine::recheck(&self.s);
+        }
     }
 
     /// These devices are no longer new.
@@ -1048,13 +1078,23 @@ impl App {
                         context = Some(i);
                     }
                     resp.context_menu(|ui| {
-                        let all = |c: Col| {
+                        let picked = || {
                             self.rows
                                 .iter()
                                 .filter(|r| self.selected.contains(&r.dev.key()))
-                                .all(|r| self.cfg.watch.contains(&r.cells[c as usize]))
                         };
-                        row_menu(ui, row.dev.active, all(Col::Mac), all(Col::Ip), cmds)
+                        let all = |c: Col| {
+                            picked().all(|r| self.cfg.watch.contains(&r.cells[c as usize]))
+                        };
+                        let about = RowMenu {
+                            active: row.dev.active,
+                            mac_on: all(Col::Mac),
+                            ip_on: all(Col::Ip),
+                            fresh: picked().any(|r| r.dev.fresh),
+                            any_new: self.counts[Show::New as usize] > 0,
+                            issue: row.dev.problem.as_ref().map(|p| p.kind),
+                        };
+                        row_menu(ui, &about, cmds)
                     });
                 }
                 if scroll_to && let Some(i) = cursor {
@@ -1069,10 +1109,11 @@ impl App {
             let t = if self.show == Show::Watched && self.cfg.watch.is_empty() {
                 "Nothing is monitored yet. Click the star next to a device."
             } else if self.show == Show::Problems && self.find.trim().is_empty() {
-                "No problems found. Two devices on one address, a router that changed, risky \
+                "No issues found. Two devices on one address, a router that changed, risky \
                  open ports and devices that move show up here."
             } else if self.show == Show::New && self.find.trim().is_empty() {
-                "No new devices. One that was never seen before shows up here until you open it."
+                "No new devices. One that was never seen before shows up here until you open it \
+                 or mark it as seen."
             } else if self.show != Show::All || !self.find.trim().is_empty() {
                 "Nothing matches."
             } else if self.s.state().scanning {
@@ -1080,13 +1121,7 @@ impl App {
             } else {
                 "No devices found yet."
             };
-            ui.painter().text(
-                pos2(full.center().x, full.min.y + 90.0),
-                Align2::CENTER_CENTER,
-                t,
-                FontId::proportional(14.0),
-                pal::faint(),
-            );
+            empty_note(ui.painter(), full, t);
         }
         // Ctrl and the wheel.
         let zoom = ui.input(|i| i.zoom_delta());
@@ -1544,7 +1579,8 @@ const CORNER: f32 = 8.0;
 
 /// Where the title bar, the side list and the rest lie.
 fn layout(all: Rect, small: bool) -> [Rect; 3] {
-    const BAR: f32 = 44.0;
+    /// The height of a standard Windows 11 title bar.
+    const BAR: f32 = 32.0;
     const SIDE: f32 = 216.0;
     const SMALL: f32 = 64.0;
     let (top, split) = (
@@ -1561,17 +1597,38 @@ fn layout(all: Rect, small: bool) -> [Rect; 3] {
     ]
 }
 
+/// The note in an empty list, wrapped so a long one stays inside the list.
+fn empty_note(p: &egui::Painter, list: Rect, text: &str) {
+    const SIDE_GAP: f32 = 24.0;
+    const TOP: f32 = 80.0;
+    /// Lines longer than this are hard to read.
+    const MAX_WIDTH: f32 = 460.0;
+    let mut job = egui::text::LayoutJob::simple(
+        text.to_owned(),
+        FontId::proportional(14.0),
+        pal::faint(),
+        (list.width() - 2.0 * SIDE_GAP).clamp(1.0, MAX_WIDTH),
+    );
+    job.halign = Align::Center;
+    let galley = p.layout_job(job);
+    p.galley(
+        pos2(list.center().x, list.min.y + TOP),
+        galley,
+        pal::faint(),
+    );
+}
+
 fn title_bar(ui: &mut Ui, bar: Rect) {
-    widgets::caption_buttons(ui, bar.shrink(4.0));
+    widgets::caption_buttons(ui, bar.shrink2(vec2(4.0, 0.0)));
     widgets::logo(
         ui.painter(),
-        Rect::from_center_size(pos2(bar.min.x + 27.0, bar.center().y), Vec2::splat(22.0)),
+        Rect::from_center_size(pos2(bar.min.x + 24.0, bar.center().y), Vec2::splat(18.0)),
     );
     ui.painter().text(
-        pos2(bar.min.x + 47.0, bar.center().y),
+        pos2(bar.min.x + 41.0, bar.center().y),
         Align2::LEFT_CENTER,
         "NetScan",
-        semibold(14.5),
+        semibold(13.0),
         pal::text(),
     );
 }
@@ -1617,7 +1674,31 @@ fn dialog<'a>(ctx: &egui::Context, title: &'a str) -> egui::Window<'a> {
         .default_pos(ctx.content_rect().center())
 }
 
-fn row_menu(ui: &mut Ui, active: bool, mac_on: bool, ip_on: bool, cmds: &mut Vec<Cmd>) {
+/// What the right-click menu of the list needs to know about the picked rows.
+#[derive(Clone, Copy)]
+struct RowMenu {
+    active: bool,
+    /// Every picked device is monitored by its MAC address.
+    mac_on: bool,
+    /// Every picked device is monitored by its IP address.
+    ip_on: bool,
+    /// Some picked device is still new.
+    fresh: bool,
+    /// Some device in the whole list is still new.
+    any_new: bool,
+    /// The issue of the right-clicked device, if it has one.
+    issue: Option<crate::problems::Kind>,
+}
+
+fn row_menu(ui: &mut Ui, about: &RowMenu, cmds: &mut Vec<Cmd>) {
+    let RowMenu {
+        active,
+        mac_on,
+        ip_on,
+        fresh,
+        any_new,
+        issue,
+    } = *about;
     ui.set_min_width(220.0);
     let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
         let r = ui.add_enabled(on, Button::new(text).shortcut_text(key));
@@ -1670,6 +1751,14 @@ fn row_menu(ui: &mut Ui, active: bool, mac_on: bool, ip_on: bool, cmds: &mut Vec
         "",
         Cmd::WatchIp,
     );
+    ui.separator();
+    item(ui, fresh, "Mark as Seen", "", Cmd::Seen);
+    item(ui, any_new, "Mark All New as Seen", "", Cmd::AllSeen);
+    if let Some(kind) = issue {
+        ui.separator();
+        let text = format!("Accept Issue: {}", kind.title());
+        item(ui, true, &text, "", Cmd::Accept);
+    }
     ui.separator();
     item(ui, !active, "Forget This Device", "", Cmd::Forget);
 }

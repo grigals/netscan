@@ -2,7 +2,10 @@
 
 use super::widgets::*;
 use super::*;
-use crate::store::{Glass, Theme};
+use crate::journal;
+use crate::networks::Finder;
+use crate::speedtest;
+use crate::store::{Glass, NetworkSetup, Theme};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -12,6 +15,7 @@ pub enum Page {
     Notifications,
     Watch,
     Commands,
+    Log,
     Keys,
     Files,
     Updates,
@@ -21,7 +25,7 @@ pub enum Page {
 /// Page, icon, name, what it is for, and whether it is still hardly tested. The order is the
 /// one all grigals apps share: General, Appearance, the app's own pages, Shortcuts, Backup and
 /// files, Updates, About.
-const PAGES: [(Page, char, &str, &str, bool); 10] = [
+const PAGES: [(Page, char, &str, &str, bool); 11] = [
     (
         Page::General,
         ic::SETTINGS,
@@ -48,14 +52,14 @@ const PAGES: [(Page, char, &str, &str, bool); 10] = [
         ic::BELL,
         "Notifications",
         "Sounds and tray messages",
-        true,
+        false,
     ),
     (
         Page::Watch,
         ic::STAR,
         "Monitored devices",
         "The devices you care about",
-        true,
+        false,
     ),
     (
         Page::Commands,
@@ -63,6 +67,13 @@ const PAGES: [(Page, char, &str, &str, bool); 10] = [
         "Commands",
         "Run something when a device comes or goes",
         true,
+    ),
+    (
+        Page::Log,
+        ic::LOG,
+        "Activity log",
+        "A file of devices coming, going and moving",
+        false,
     ),
     (
         Page::Keys,
@@ -95,7 +106,7 @@ const PAGES: [(Page, char, &str, &str, bool); 10] = [
 ];
 
 /// The settings that can be looked for. The keys of the Shortcuts page come from `KEYS`.
-const TITLES: [(Page, &[&str]); 10] = [
+const TITLES: [(Page, &[&str]); 11] = [
     (
         Page::General,
         &[
@@ -128,6 +139,8 @@ const TITLES: [(Page, &[&str]); 10] = [
         &[
             "Network adapter",
             "Addresses",
+            "Look for other networks",
+            "Found networks",
             "Scan when NetScan starts",
             "Keep scanning in the background",
             "Time between scans",
@@ -149,6 +162,24 @@ const TITLES: [(Page, &[&str]); 10] = [
     (
         Page::Commands,
         &["A new device appears", "A device disconnects"],
+    ),
+    (
+        Page::Log,
+        &[
+            "Log activity",
+            "All devices",
+            "Monitored devices",
+            "New devices",
+            "Devices tagged",
+            "Never log devices tagged",
+            "Keep entries",
+            "Stop logging at",
+            "Test internet speed",
+            "Test every",
+            "Last speed test",
+            "Log files",
+            "Clear the log",
+        ],
     ),
     (Page::Keys, &[]),
     (
@@ -210,6 +241,15 @@ fn look_for(what: &str) -> Vec<(Page, &'static str)> {
         .collect()
 }
 
+/// Where a found network came from.
+fn found_how(n: &NetworkSetup) -> String {
+    if n.from_routes {
+        format!("In the routing table, through {}", n.router)
+    } else {
+        format!("Your router answers at {}", n.router)
+    }
+}
+
 pub struct Settings {
     page: Page,
     adapters: Vec<Adapter>,
@@ -229,6 +269,12 @@ pub struct Settings {
     starts_with_windows: bool,
     /// Reset all settings was clicked once and waits to be confirmed.
     resetting: bool,
+    /// What the log files take, counted when the page opens.
+    log_bytes: u64,
+    /// Clear the log was clicked once and waits to be confirmed.
+    clearing: bool,
+    /// Looking for other networks, while it lasts.
+    finder: Option<Finder>,
 }
 
 impl App {
@@ -252,6 +298,9 @@ impl App {
             colouring: false,
             starts_with_windows: self.s.live && win::starts_with_windows(),
             resetting: false,
+            log_bytes: if self.s.live { journal::total() } else { 0 },
+            clearing: false,
+            finder: None,
         };
         if set.from.trim().is_empty() || set.to.trim().is_empty() {
             let (lo, hi) = self.s.state().range;
@@ -387,6 +436,7 @@ impl App {
                                 Page::Notifications => self.notifications(ui, &mut set),
                                 Page::Watch => self.watch_list(ui, &mut set),
                                 Page::Commands => self.commands(ui, &mut set),
+                                Page::Log => self.activity_log(ui, &mut set),
                                 Page::Keys => shortcuts(ui),
                                 Page::Files => self.files(ui, &mut set),
                                 Page::Updates => self.updates(ui, &mut set, cmds),
@@ -637,6 +687,53 @@ impl App {
         false
     }
 
+    /// Networks beyond this computer's own: found on request and remembered.
+    fn other_networks(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
+        let mut d = switch_row(
+            ui,
+            "Look for other networks",
+            "Ones your router is also on, and ones in the routing table",
+            &mut self.cfg.other_networks,
+        );
+        if !self.cfg.other_networks {
+            set.finder = None;
+            return d;
+        }
+        if d && self.cfg.networks.is_empty() {
+            self.find_networks(ui.ctx(), set);
+        }
+        if let Some(found) = set.finder.as_ref().and_then(Finder::take) {
+            self.cfg.networks = crate::networks::remember(&found);
+            set.finder = None;
+            d = true;
+        }
+        let looking = set.finder.is_some();
+        let hint = match (looking, self.cfg.networks.is_empty()) {
+            (true, _) => "Looking, this takes a few seconds",
+            (false, true) => "None found",
+            (false, false) => "Scanning them comes in a later version",
+        };
+        row(ui, "Found networks", hint, |ui| {
+            if !looking && open_button(ui, "Look again") {
+                self.find_networks(ui.ctx(), set);
+            }
+        });
+        for n in &self.cfg.networks {
+            row(ui, &n.network, &found_how(n), |_| {});
+        }
+        d
+    }
+
+    fn find_networks(&self, ctx: &egui::Context, set: &mut Settings) {
+        set.finder = if self.s.demo {
+            Some(Finder::demo())
+        } else {
+            let ctx = ctx.clone();
+            let adapter = self.s.state().adapter.clone();
+            adapter.map(|a| Finder::start(a, move || ctx.request_repaint()))
+        };
+    }
+
     fn scanning(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         let mut d = false;
         group(ui, |ui| {
@@ -698,6 +795,8 @@ impl App {
                 }
             }
         });
+        section(ui, "Other networks");
+        group(ui, |ui| d |= self.other_networks(ui, set));
         section(ui, "When");
         group(ui, |ui| {
             d |= switch_row(
@@ -928,6 +1027,205 @@ impl App {
             "%ip% and %mac% are replaced with the device's addresses. Commands run for every device, monitored or not.",
         );
         left && self.take_commands(set)
+    }
+
+    fn activity_log(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
+        let mut d = false;
+        group(ui, |ui| {
+            d |= switch_row(
+                ui,
+                "Log activity",
+                "Devices coming online, going offline and changing address",
+                &mut self.cfg.log_on,
+            );
+        });
+        ui.add_enabled_ui(self.cfg.log_on, |ui| {
+            section(ui, "Which devices");
+            group(ui, |ui| {
+                d |= switch_row(
+                    ui,
+                    "All devices",
+                    "Every device on the network",
+                    &mut self.cfg.log_all,
+                );
+                // All devices already covers the others.
+                if !self.cfg.log_all {
+                    d |= switch_row(
+                        ui,
+                        "Monitored devices",
+                        "The ones with a star",
+                        &mut self.cfg.log_watched,
+                    );
+                    d |= switch_row(
+                        ui,
+                        "New devices",
+                        "Until they are opened or marked as seen",
+                        &mut self.cfg.log_new,
+                    );
+                    row(
+                        ui,
+                        "Devices tagged",
+                        "Their own text or name has one of these words",
+                        |ui| d |= tag_field(ui, &mut self.cfg.log_tags, "#iot, printer"),
+                    );
+                }
+                row(
+                    ui,
+                    "Never log devices tagged",
+                    "Left out even when monitored, new or tagged above",
+                    |ui| d |= tag_field(ui, &mut self.cfg.log_skip, "#nolog"),
+                );
+            });
+            section(ui, "How much");
+            group(ui, |ui| {
+                row(ui, "Keep entries", "Older days are deleted", |ui| {
+                    if self.cfg.log_days > 0 {
+                        let r = ui.add(
+                            egui::DragValue::new(&mut self.cfg.log_days)
+                                .range(1..=*journal::DAYS.end())
+                                .suffix(" days"),
+                        );
+                        d |= r.drag_stopped() || r.lost_focus();
+                    }
+                    d |= segmented(
+                        ui,
+                        &mut self.cfg.log_days,
+                        &[
+                            (7, "7 days"),
+                            (30, "30 days"),
+                            (365, "A year"),
+                            (0, "Forever"),
+                        ],
+                    );
+                });
+                row(
+                    ui,
+                    "Stop logging at",
+                    "When the log files take this much",
+                    |ui| {
+                        let r = ui.add(
+                            egui::DragValue::new(&mut self.cfg.log_max_mb)
+                                .range(journal::SIZES_MB)
+                                .suffix(" MB"),
+                        );
+                        d |= r.drag_stopped() || r.lost_focus();
+                        d |= segmented(
+                            ui,
+                            &mut self.cfg.log_max_mb,
+                            &[(10, "10 MB"), (100, "100 MB"), (1000, "1 GB")],
+                        );
+                    },
+                );
+            });
+            if cfg!(feature = "speed-test") {
+                d |= self.speed_test(ui);
+            }
+        });
+        section(ui, "Files");
+        group(ui, |ui| {
+            // Not the full path: it holds the user's name, also in pictures of the page.
+            let hint = format!(
+                "{} in %APPDATA%\\NetScan\\logs, one file a day",
+                size_text(set.log_bytes)
+            );
+            row(ui, "Log files", &hint, |ui| {
+                if let Some(dir) = journal::folder().filter(|d| d.exists())
+                    && open_button(ui, "Open folder")
+                {
+                    win::open(&dir.to_string_lossy());
+                }
+            });
+            row(ui, "Clear the log", "Deletes every log file", |ui| {
+                if !set.clearing {
+                    set.clearing = ui.button("Clear...").clicked();
+                    return;
+                }
+                if ui.button("Cancel").clicked() {
+                    set.clearing = false;
+                }
+                if ui.button("Delete now").clicked() {
+                    if self.s.live {
+                        self.s.journal().clear();
+                    }
+                    (set.clearing, set.log_bytes) = (false, 0);
+                }
+            });
+        });
+        ui.add_space(6.0);
+        muted(
+            ui,
+            "Each line has the time, what happened, the device, its addresses and details, separated by tabs, so a spreadsheet opens the file as columns.",
+        );
+        let c = &self.cfg;
+        if c.log_on && self.s.journal().full {
+            ui.colored_label(
+                pal::dark_amber(),
+                "The log reached its size limit and stopped. Raise the limit, keep fewer days or clear it.",
+            );
+        }
+        if c.log_on && !c.background {
+            ui.colored_label(
+                pal::dark_amber(),
+                "Background scanning is off, so changes are only noticed when you scan.",
+            );
+        }
+        let any_tag = c.log_tags.split([',', ' ']).any(|w| !w.trim().is_empty());
+        let monitored = c.log_watched && !c.watch.is_empty();
+        if c.log_on && !c.log_all && !monitored && !c.log_new && !any_tag {
+            ui.colored_label(
+                pal::dark_amber(),
+                "No devices are picked, so only starts and network changes are logged.",
+            );
+        }
+        d
+    }
+
+    fn speed_test(&mut self, ui: &mut Ui) -> bool {
+        let mut d = false;
+        section(ui, "Internet speed");
+        group(ui, |ui| {
+            d |= switch_row(
+                ui,
+                "Test internet speed",
+                "Download and upload to Cloudflare, and log the result",
+                &mut self.cfg.speed_test,
+            );
+            ui.add_enabled_ui(self.cfg.speed_test, |ui| {
+                row(ui, "Test every", "Skipped on metered connections", |ui| {
+                    let r = ui.add(
+                        egui::DragValue::new(&mut self.cfg.speed_minutes)
+                            .range(speedtest::MINUTES)
+                            .suffix(" min"),
+                    );
+                    d |= r.drag_stopped() || r.lost_focus();
+                    d |= segmented(
+                        ui,
+                        &mut self.cfg.speed_minutes,
+                        &[(30, "30 min"), (60, "1 h"), (180, "3 h"), (1440, "A day")],
+                    );
+                });
+            });
+            let status = speedtest::status();
+            row(ui, "Last speed test", &speed_status(&status), |ui| {
+                let idle = !matches!(status, speedtest::Status::Testing);
+                let live = self.s.live;
+                if ui
+                    .add_enabled(idle && live, egui::Button::new("Test now"))
+                    .clicked()
+                {
+                    speedtest::test_now(self.s.clone());
+                }
+            });
+        });
+        ui.add_space(6.0);
+        muted(
+            ui,
+            &format!(
+                "A test moves up to {} MB to and from speed.cloudflare.com, which sees your IP address. Nothing else is sent.",
+                speedtest::MOST_MB
+            ),
+        );
+        d
     }
 
     fn list_look(&mut self, ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) -> bool {
@@ -1306,7 +1604,30 @@ fn findings(ui: &mut Ui, main: Rect, set: &mut Settings) {
 /// Widest a settings page gets, so rows stay easy to follow on a wide window.
 const PAGE_WIDTH: f32 = 860.0;
 
+/// The last test, the way the page shows it.
+fn speed_status(status: &speedtest::Status) -> String {
+    use speedtest::Status;
+    let at = |t: &u64| win::stamp(*t).map_or(String::new(), |(_, time)| format!("{time}: "));
+    match status {
+        Status::Idle => "None yet in this session".into(),
+        Status::Testing => "Testing...".into(),
+        Status::Done(t, s) => format!("{}{}", at(t), s.text()),
+        Status::Failed(t, why) => format!("{}Failed: {why}", at(t)),
+        Status::Skipped(t, why) => format!("{}Skipped: {why}", at(t)),
+    }
+}
+
 /// Space to the left of a page so that it sits in the middle of `room`.
+/// Bytes as KB, MB or GB.
+fn size_text(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    match bytes as f64 {
+        b if b < KB * KB => format!("{:.0} KB", (b / KB).ceil()),
+        b if b < KB * KB * KB => format!("{:.1} MB", b / KB / KB),
+        b => format!("{:.1} GB", b / KB / KB / KB),
+    }
+}
+
 fn page_inset(room: f32) -> f32 {
     ((room - PAGE_WIDTH) / 2.0).max(0.0)
 }
@@ -1405,6 +1726,16 @@ fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
     dirty
 }
 
+/// Words that pick devices by their own text or name; applies as it is typed.
+fn tag_field(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
+    ui.add(
+        TextEdit::singleline(text)
+            .desired_width(220.0)
+            .hint_text(hint),
+    )
+    .changed()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1414,6 +1745,14 @@ mod tests {
         assert_eq!(page_inset(PAGE_WIDTH + 400.0), 200.0);
         assert_eq!(page_inset(PAGE_WIDTH), 0.0);
         assert_eq!(page_inset(500.0), 0.0);
+    }
+
+    #[test]
+    fn log_sizes_are_written_in_the_largest_fitting_unit() {
+        assert_eq!(size_text(0), "0 KB");
+        assert_eq!(size_text(1), "1 KB");
+        assert_eq!(size_text(5 * 1024 * 1024 + 512 * 1024), "5.5 MB");
+        assert_eq!(size_text(3 << 30), "3.0 GB");
     }
 
     #[test]
