@@ -1570,7 +1570,11 @@ fn empty_note(p: &egui::Painter, list: Rect, text: &str) {
     );
     job.halign = Align::Center;
     let galley = p.layout_job(job);
-    p.galley(pos2(list.center().x, list.min.y + TOP), galley, pal::faint());
+    p.galley(
+        pos2(list.center().x, list.min.y + TOP),
+        galley,
+        pal::faint(),
+    );
 }
 
 fn title_bar(ui: &mut Ui, bar: Rect) {
