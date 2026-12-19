@@ -79,6 +79,11 @@ fn main() -> eframe::Result {
     }
     // Made-up devices, for pictures and for the CPU and memory probe: no network scan, nothing saved.
     let demo = args.iter().any(|a| a == "--demo");
+    // One window per user: a second start brings the first forward instead. Pictures and the
+    // demo are exempt so they can run beside a real one.
+    if !demo && shot.is_none() && win::another_is_running() {
+        return Ok(());
+    }
     let theme = if args.iter().any(|a| a == "--dark") {
         store::Theme::Dark
     } else {

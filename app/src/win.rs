@@ -31,6 +31,32 @@ pub fn use_console() {
     }
 }
 
+/// Takes the "only one NetScan" mark; when another NetScan already holds it, that one's window
+/// is brought forward (it may be hidden in the tray) and this returns true.
+pub fn another_is_running() -> bool {
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name = w("Local\\NetScan.SingleInstance");
+    // SAFETY: the name ends in a zero; the handle is kept open on purpose until the program
+    // ends, which is what holds the mark.
+    let taken = unsafe {
+        let handle = CreateMutexW(null(), 0, name.as_ptr());
+        !handle.is_null() && GetLastError() == ERROR_ALREADY_EXISTS
+    };
+    if taken {
+        let title = w("NetScan");
+        // SAFETY: the title ends in a zero; a window that is gone is refused.
+        unsafe {
+            let window = FindWindowW(null(), title.as_ptr());
+            if !window.is_null() {
+                ShowWindow(window, SW_SHOW);
+                ShowWindow(window, SW_RESTORE);
+                SetForegroundWindow(window);
+            }
+        }
+    }
+    taken
+}
+
 /// Windows must not look for libraries in the folder the program was started from.
 pub fn safe_libraries() {
     use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
