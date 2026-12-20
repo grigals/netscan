@@ -220,6 +220,10 @@ const TITLES: [(Page, &[&str]); 12] = [
     ),
 ];
 
+/// The size of a text field in a row, as in the other apps.
+const FIELD_WIDTH: f32 = 200.0;
+const FIELD_HEIGHT: f32 = 30.0;
+
 /// What a key does, and the key; a line without a key starts a group.
 const KEYS: [(&str, &str); 19] = [
     ("Devices", ""),
@@ -482,6 +486,7 @@ impl App {
 
     fn general(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         let mut d = false;
+        section(ui, "Startup");
         group(ui, |ui| {
             let live = self.s.live;
             if toggle_row(
@@ -495,6 +500,7 @@ impl App {
                 set.starts_with_windows = win::starts_with_windows();
             }
         });
+        section(ui, "Tray");
         group(ui, |ui| {
             d |= toggle_row(
                 ui,
@@ -502,6 +508,8 @@ impl App {
                 "Minimizing then hides the window there",
                 &mut self.cfg.tray,
             );
+        });
+        group(ui, |ui| {
             let tray = self.cfg.tray;
             let hint = if tray {
                 "Only the tray icon shows; click it to open NetScan"
@@ -587,7 +595,7 @@ impl App {
             d |= toggle_row(
                 ui,
                 "Check automatically",
-                "Once a day; nothing is downloaded until you ask",
+                "Once a day; nothing is downloaded until you choose",
                 &mut cfg.auto_update,
             )
         });
@@ -614,7 +622,8 @@ impl App {
                     };
                     icon_at(ui.painter(), r.center(), glyph, 14.0, c);
                     let field = TextEdit::singleline(&mut set.repo)
-                        .desired_width(190.0)
+                        .desired_width(FIELD_WIDTH)
+                        .min_size(vec2(FIELD_WIDTH, FIELD_HEIGHT))
                         .hint_text(update::REPO);
                     if ui.add(field).lost_focus() {
                         if let Some(repo) = clean {
@@ -641,7 +650,8 @@ impl App {
         }
         muted(
             ui,
-            "Every download is checked against its published checksum before it is installed.",
+            "Every download is checked against its published checksum before it is installed. \
+             Nothing installs unless you choose.",
         );
         d
     }
