@@ -5,7 +5,7 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// Where releases come from unless the settings say otherwise. They must be readable without
@@ -34,6 +34,18 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 /// Counts the changes of where updates come from.
 static SOURCE: AtomicU32 = AtomicU32::new(0);
 static RELAUNCH: AtomicBool = AtomicBool::new(false);
+/// Bytes of the installer that have arrived, and how many there will be.
+static ARRIVED: AtomicU64 = AtomicU64::new(0);
+static EXPECTED: AtomicU64 = AtomicU64::new(0);
+
+/// How far the download has come, from 0 to 1.
+pub fn progress() -> f32 {
+    let expected = EXPECTED.load(Ordering::Relaxed);
+    if expected == 0 {
+        return 0.0;
+    }
+    (ARRIVED.load(Ordering::Relaxed) as f64 / expected as f64).clamp(0.0, 1.0) as f32
+}
 
 /// Where updates come from, and which ones count.
 #[derive(Clone, PartialEq)]
@@ -327,6 +339,7 @@ fn releases(source: &Source) -> Result<Vec<Release>, String> {
 
 #[cfg(feature = "self-update")]
 fn download(asset: &Asset, file: &Path) -> Result<(), String> {
+    use std::io::{Read, Write};
     if asset.size > MAX_BYTES {
         return Err("the download is too large".into());
     }
@@ -337,7 +350,19 @@ fn download(asset: &Asset, file: &Path) -> Result<(), String> {
     let mut body = r.body_mut().with_config().limit(MAX_BYTES).reader();
     let part = file.with_extension("part");
     let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-    let n = std::io::copy(&mut body, &mut out).map_err(|e| e.to_string())?;
+    EXPECTED.store(asset.size, Ordering::Relaxed);
+    ARRIVED.store(0, Ordering::Relaxed);
+    let mut n = 0;
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        let got = body.read(&mut chunk).map_err(|e| e.to_string())?;
+        if got == 0 {
+            break;
+        }
+        out.write_all(&chunk[..got]).map_err(|e| e.to_string())?;
+        n += got as u64;
+        ARRIVED.store(n, Ordering::Relaxed);
+    }
     drop(out);
     if n != asset.size {
         return Err("the download was incomplete".into());

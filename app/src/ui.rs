@@ -1635,36 +1635,29 @@ fn title_bar(ui: &mut Ui, bar: Rect) {
 }
 
 fn update_note(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
-    let text = match update::status() {
-        Status::Idle => return,
-        Status::Ready(v, _) => {
-            ui.separator();
-            if ui
-                .link(format!("{v} is ready - restart to update"))
-                .clicked()
-            {
-                cmds.push(Cmd::InstallUpdate);
-            }
-            return;
-        }
-        Status::Available(v) => {
-            ui.separator();
-            if ui.link(format!("{v} is available - get it")).clicked() {
-                cmds.push(Cmd::DownloadUpdate);
-            }
-            return;
-        }
-        Status::Checking => "Checking for updates...".to_owned(),
-        Status::Downloading(v) => format!("Downloading {v}..."),
-        Status::UpToDate => "Up to date".to_owned(),
-        Status::Failed(e) => {
-            ui.separator();
-            ui.label("Update check failed").on_hover_text(e);
-            return;
-        }
-    };
+    let status = update::status();
+    if matches!(status, Status::Idle) {
+        return;
+    }
+    let view = settings::update_view(&status, true);
     ui.separator();
-    ui.label(text);
+    let icons = FontId::new(pal::size() - 1.0, FontFamily::Name("icons".into()));
+    ui.label(
+        RichText::new(view.glyph.to_string())
+            .font(icons)
+            .color(view.colour),
+    );
+    let label = ui.label(&view.title);
+    if matches!(status, Status::Failed(_)) {
+        label.on_hover_text(&view.more);
+    }
+    // Only an update that waits needs a button here; checking again is for the settings.
+    let waiting = matches!(status, Status::Available(_) | Status::Ready(..));
+    if let Some((_, text, cmd)) = view.action.filter(|_| waiting)
+        && ui.link(text).clicked()
+    {
+        cmds.push(cmd);
+    }
 }
 
 fn dialog<'a>(ctx: &egui::Context, title: &'a str) -> egui::Window<'a> {
