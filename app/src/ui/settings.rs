@@ -1249,15 +1249,10 @@ impl App {
         d |= self.glass(ui);
         section(ui, "Text");
         group(ui, |ui| {
-            row(
-                ui,
-                "Text size",
-                "Of the list. Ctrl and the mouse wheel change it too",
-                |ui| {
-                    let names = ["Smaller text (Ctrl+Minus)", "Larger text (Ctrl+Plus)"];
-                    d |= stepper(ui, &mut self.cfg.text_size, store::TEXT_SIZES, 0.5, names);
-                },
-            );
+            row(ui, "Text size", "Of the list", |ui| {
+                let names = ["Smaller text (Ctrl+Minus)", "Larger text (Ctrl+Plus)"];
+                d |= stepper(ui, &mut self.cfg.text_size, store::TEXT_SIZES, 0.5, names);
+            });
         });
         d
     }
