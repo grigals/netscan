@@ -1156,7 +1156,7 @@ mod tests {
         for width in [180.0, 300.0, 420.0, 800.0] {
             for control in [0.0, 44.0, 200.0, 290.0] {
                 let (room, above) = words_width(width, control);
-                let place = places(Pos2::ZERO, width, vec2(room, 52.0), above);
+                let place = places(Pos2::ZERO, width, vec2(room, 52.0), above, ROW_HEIGHT);
                 let drawn = Rect::from_min_max(
                     pos2(place.control.max.x - control, place.control.min.y),
                     place.control.max,
