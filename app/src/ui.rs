@@ -34,7 +34,7 @@ mod widgets;
 use device::Properties;
 use settings::{Page, Settings};
 use top::Show;
-use widgets::{HEADING, body, bold, star, tile};
+use widgets::{HEADING, R_MENU, R_WIDGET, R_WINDOW, body, bold, star, tile};
 
 /// The setting the columns are chosen with; their menu leads there.
 const COLUMNS_TITLE: &str = "Columns and their order";
@@ -229,9 +229,9 @@ fn look(ctx: &egui::Context) {
         st.spacing.scroll.fade.strength = 0.0;
         st.spacing.item_spacing = vec2(8.0, 6.0);
         st.spacing.button_padding = vec2(12.0, 5.0);
-        st.spacing.interact_size = vec2(36.0, 28.0);
+        st.spacing.interact_size = vec2(36.0, 30.0);
         st.spacing.menu_margin = egui::Margin::same(8);
-        st.spacing.window_margin = egui::Margin::same(16);
+        st.spacing.window_margin = egui::Margin::same(18);
         st.interaction.selectable_labels = false;
         st.animation_time = 0.0;
     });
@@ -291,8 +291,8 @@ fn paint(ctx: &egui::Context) {
         v.panel_fill = Color32::TRANSPARENT;
         v.window_fill = pal::solid();
         v.window_stroke = Stroke::new(1.0, pal::line());
-        v.window_corner_radius = 14.0.into();
-        v.menu_corner_radius = 10.0.into();
+        v.window_corner_radius = R_WINDOW.into();
+        v.menu_corner_radius = R_MENU.into();
         let shadow = |down, blur| egui::Shadow {
             offset: [0, down],
             blur,
@@ -320,7 +320,7 @@ fn paint(ctx: &egui::Context) {
             state.bg_fill = fill;
             state.weak_bg_fill = fill;
             state.bg_stroke = Stroke::new(1.0, edge);
-            state.corner_radius = 8.0.into();
+            state.corner_radius = R_WIDGET.into();
             state.expansion = 0.0;
         }
     });
@@ -956,11 +956,11 @@ impl App {
                         visible_rect.x_range(),
                         r.shrink2(vec2(0.0, 1.0)).y_range(),
                     );
-                    painter.rect_filled(slab, 10.0, fill);
+                    painter.rect_filled(slab, R_WIDGET, fill);
                     if picked || (cursor == Some(i) && focused) {
                         painter.rect_stroke(
                             slab,
-                            10.0,
+                            R_WIDGET,
                             Stroke::new(1.0, pal::accent_edge()),
                             StrokeKind::Inside,
                         );
@@ -1189,7 +1189,7 @@ impl App {
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, c.col.title()));
             let dragging = resp.dragged() || resp.drag_stopped();
             if resp.hovered() || dragging {
-                painter.rect_filled(r.shrink(3.0), 4.0, pal::row_hover());
+                painter.rect_filled(r.shrink(3.0), R_WIDGET, pal::row_hover());
             }
             if resp.clicked() {
                 sort = Some(c.col);
@@ -1292,7 +1292,7 @@ impl App {
         let ghost = Rect::from_center_size(pos2(at.x, head.center().y), vec2(width, z.head - 4.0));
         painter.rect(
             ghost,
-            6.0,
+            R_WIDGET,
             pal::alpha(pal::accent(), 40),
             Stroke::new(1.0, pal::accent()),
             StrokeKind::Inside,

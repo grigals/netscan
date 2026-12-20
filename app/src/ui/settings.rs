@@ -1669,7 +1669,7 @@ fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
         });
         if resp.hovered() || held {
             ui.painter()
-                .rect_filled(r.shrink2(vec2(0.0, 2.0)), 6.0, pal::hover());
+                .rect_filled(r.shrink2(vec2(0.0, 2.0)), R_WIDGET, pal::hover());
         }
         let p = ui.painter();
         icon_at(
