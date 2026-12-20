@@ -11,12 +11,15 @@ struct Look {
     accent: Color32,
     /// How solid the window is, in percent; `None` without glass behind it.
     tint: Option<u8>,
+    /// The base text size; every other size is a step from it.
+    size: f32,
 }
 
 static LOOK: RwLock<Look> = RwLock::new(Look {
     dark: false,
     accent: rgb(0x5b8cff),
     tint: None,
+    size: crate::store::TEXT_SIZE,
 });
 
 fn look() -> Look {
@@ -33,8 +36,14 @@ pub fn set(cfg: &Config, system_dark: bool, glass: bool) {
         dark,
         accent: hex(&cfg.accent),
         tint: glass.then_some(cfg.tint),
+        size: cfg.text_size,
     };
     *LOOK.write().unwrap_or_else(PoisonError::into_inner) = new;
+}
+
+/// The base text size.
+pub fn size() -> f32 {
+    look().size
 }
 
 pub fn is_dark() -> bool {

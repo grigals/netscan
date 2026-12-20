@@ -326,7 +326,7 @@ impl App {
     pub(super) fn status(&self, ui: &mut Ui, snap: &Snap, cmds: &mut Vec<Cmd>) {
         ui.horizontal_centered(|ui| {
             ui.style_mut().visuals.override_text_color = Some(pal::faint());
-            ui.style_mut().override_font_id = Some(FontId::proportional(12.5));
+            ui.style_mut().override_font_id = Some(body(-1.0));
             let mut t = format!("{} shown", self.rows.len());
             if !self.selected.is_empty() {
                 t += &format!(", {} selected", self.selected.len());
@@ -426,7 +426,7 @@ fn network(ui: &mut Ui, name_and_address: &str) -> Response {
         p,
         pos2(x, r.center().y - 8.0),
         name,
-        semibold(12.0),
+        bold(-2.0),
         pal::muted(),
         width,
     );
@@ -434,7 +434,7 @@ fn network(ui: &mut Ui, name_and_address: &str) -> Response {
         p,
         pos2(x, r.center().y + 8.0),
         address,
-        FontId::proportional(11.5),
+        body(-2.0),
         pal::faint(),
         width,
     );
