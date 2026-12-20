@@ -655,21 +655,22 @@ pub enum Tail {
 
 /// Narrower than this, a side list shows only icons.
 pub const ICONS_ONLY: f32 = 100.0;
+/// The height of a row in a side list, the heading row included.
+const NAV_ROW: f32 = 36.0;
+/// Where the icon of a side-list row is centred, and where its text begins.
+const NAV_ICON_X: f32 = 22.0;
+const NAV_TEXT_X: f32 = 40.0;
 
 /// The top of a side list: its name, and the button that makes it small or wide.
 pub fn side_head(ui: &mut Ui, text: &str) -> bool {
     let small = ui.available_width() < ICONS_ONLY;
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-    if !small {
-        ui.painter().text(
-            pos2(r.min.x + 10.0, r.center().y),
-            Align2::LEFT_CENTER,
-            text,
-            bold(-1.0),
-            pal::faint(),
-        );
-    }
-    let x = if small { r.center().x } else { r.max.x - 18.0 };
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), NAV_ROW), Sense::hover());
+    // The button sits where the icons of the entries below sit, so the column lines up.
+    let x = if small {
+        r.center().x
+    } else {
+        r.min.x + NAV_ICON_X
+    };
     let spot = Rect::from_center_size(pos2(x, r.center().y), Vec2::splat(34.0));
     let mut place = ui.new_child(UiBuilder::new().max_rect(spot));
     let tip = if small {
@@ -677,7 +678,17 @@ pub fn side_head(ui: &mut Ui, text: &str) -> bool {
     } else {
         "Show only icons (Ctrl+B)"
     };
-    icon_button(&mut place, true, ic::MENU, tip).clicked()
+    let clicked = icon_button(&mut place, true, ic::MENU, tip).clicked();
+    if !small {
+        ui.painter().text(
+            pos2(r.min.x + NAV_TEXT_X, r.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            bold(-1.0),
+            pal::text(),
+        );
+    }
+    clicked
 }
 
 /// An entry in a side list.
@@ -689,7 +700,7 @@ pub fn nav(
     on: bool,
     tint: Option<Color32>,
 ) -> bool {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), NAV_ROW), Sense::click());
     resp.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, on, text));
     let small = r.width() < ICONS_ONLY;
     let p = ui.painter();
@@ -712,7 +723,11 @@ pub fn nav(
         );
     }
     let usual = if on { pal::blue() } else { pal::muted() };
-    let x = if small { r.center().x } else { r.min.x + 22.0 };
+    let x = if small {
+        r.center().x
+    } else {
+        r.min.x + NAV_ICON_X
+    };
     icon_at(p, pos2(x, r.center().y), glyph, 15.0, tint.unwrap_or(usual));
     let clicked = resp.clicked();
     if small {
@@ -732,7 +747,7 @@ pub fn nav(
     };
     one_line(
         p,
-        pos2(r.min.x + 40.0, r.center().y),
+        pos2(r.min.x + NAV_TEXT_X, r.center().y),
         text,
         font,
         ink,
