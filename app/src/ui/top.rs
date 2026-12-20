@@ -191,7 +191,7 @@ impl App {
             let filled = snap
                 .scanning
                 .then(|| snap.done as f32 / snap.total.max(1) as f32);
-            if primary(ui, glyph, text, filled)
+            if working_button(ui, glyph, text, filled)
                 .on_hover_text(tip)
                 .clicked()
             {

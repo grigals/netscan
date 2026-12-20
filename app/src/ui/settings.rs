@@ -463,7 +463,7 @@ impl App {
         let mut d = false;
         group(ui, |ui| {
             let live = self.s.live;
-            if switch_row(
+            if toggle_row(
                 ui,
                 "Start with Windows",
                 "When you sign in",
@@ -475,7 +475,7 @@ impl App {
             }
         });
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Icon in the tray",
                 "Minimizing then hides the window there",
@@ -488,7 +488,7 @@ impl App {
                 "Needs the icon in the tray"
             };
             ui.add_enabled_ui(tray, |ui| {
-                d |= switch_row(ui, "Start in the tray", hint, &mut self.cfg.start_in_tray)
+                d |= toggle_row(ui, "Start in the tray", hint, &mut self.cfg.start_in_tray)
             });
         });
         d
@@ -505,7 +505,7 @@ impl App {
                 "settings.json in %APPDATA%\\NetScan",
                 |ui| {
                     if let Some(file) = file.filter(|f| f.exists())
-                        && open_button(ui, "Open")
+                        && button(ui, Some(ic::OPEN), "Open", Look::Secondary).clicked()
                     {
                         win::open(&file.to_string_lossy());
                     }
@@ -517,7 +517,7 @@ impl App {
                 "Settings, known devices and crash reports",
                 |ui| {
                     if let Some(dir) = store::dir().filter(|d| d.exists())
-                        && open_button(ui, "Open folder")
+                        && button(ui, Some(ic::OPEN), "Open folder", Look::Secondary).clicked()
                     {
                         win::open(&dir.to_string_lossy());
                     }
@@ -563,7 +563,7 @@ impl App {
         card(ui, |ui| update_card(ui, can_install, cmds));
         let cfg = &mut self.cfg;
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Check automatically",
                 "Once a day; nothing is downloaded until you ask",
@@ -571,7 +571,7 @@ impl App {
             )
         });
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Include test versions",
                 "Newer, but less tried",
@@ -634,7 +634,7 @@ impl App {
                 "Source and releases",
                 &format!("github.com/{}", update::REPO),
                 |ui| {
-                    if open_button(ui, "Open") {
+                    if button(ui, Some(ic::OPEN), "Open", Look::Secondary).clicked() {
                         win::open(&format!("https://github.com/{}", update::REPO));
                     }
                 },
@@ -669,7 +669,7 @@ impl App {
             };
             row(ui, "Third-party licences", hint, |ui| {
                 if let Some(file) = file
-                    && open_button(ui, "Open")
+                    && button(ui, Some(ic::OPEN), "Open", Look::Secondary).clicked()
                 {
                     win::open(&file.to_string_lossy());
                 }
@@ -678,7 +678,7 @@ impl App {
                 .filter(|f| !self.s.demo && !crate::crash::reports(f).is_empty());
             if let Some(folder) = crashes {
                 row(ui, "Crash reports", "They stay on this computer", |ui| {
-                    if open_button(ui, "Open folder") {
+                    if button(ui, Some(ic::OPEN), "Open folder", Look::Secondary).clicked() {
                         win::open(&folder.to_string_lossy());
                     }
                 });
@@ -689,7 +689,7 @@ impl App {
 
     /// Networks beyond this computer's own: found on request and remembered.
     fn other_networks(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
-        let mut d = switch_row(
+        let mut d = toggle_row(
             ui,
             "Look for other networks",
             "Ones your router is also on, and ones in the routing table",
@@ -714,7 +714,7 @@ impl App {
             (false, false) => "Scanning them comes in a later version",
         };
         row(ui, "Found networks", hint, |ui| {
-            if !looking && open_button(ui, "Look again") {
+            if !looking && button(ui, Some(ic::OPEN), "Look again", Look::Secondary).clicked() {
                 self.find_networks(ui.ctx(), set);
             }
         });
@@ -799,13 +799,13 @@ impl App {
         group(ui, |ui| d |= self.other_networks(ui, set));
         section(ui, "When");
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Scan when NetScan starts",
                 "",
                 &mut self.cfg.scan_on_start,
             );
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Keep scanning in the background",
                 "Needed for notifications and history",
@@ -839,23 +839,23 @@ impl App {
         let mut d = false;
         section(ui, "A device is new or comes back");
         group(ui, |ui| {
-            d |= switch_row(ui, "Tray message", "", &mut self.cfg.balloon_new);
-            d |= switch_row(ui, "Sound", "", &mut self.cfg.beep_new);
+            d |= toggle_row(ui, "Tray message", "", &mut self.cfg.balloon_new);
+            d |= toggle_row(ui, "Sound", "", &mut self.cfg.beep_new);
         });
         section(ui, "A device disconnects");
         group(ui, |ui| {
-            d |= switch_row(ui, "Tray message", "", &mut self.cfg.balloon_gone);
-            d |= switch_row(ui, "Sound", "", &mut self.cfg.beep_gone);
+            d |= toggle_row(ui, "Tray message", "", &mut self.cfg.balloon_gone);
+            d |= toggle_row(ui, "Sound", "", &mut self.cfg.beep_gone);
         });
         section(ui, "Which devices");
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Only monitored devices",
                 "When one disconnects or comes back",
                 &mut self.cfg.watch_only,
             );
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Only devices never seen before",
                 "When one joins; not when a known device comes back",
@@ -914,7 +914,7 @@ impl App {
         group(ui, |ui| {
             let covered = self.cfg.watch_only || !self.cfg.new_only;
             let mut on = covered && self.cfg.balloon_new && self.cfg.balloon_gone;
-            if switch_row(
+            if toggle_row(
                 ui,
                 "Alert me about monitored devices",
                 "A tray message when one disconnects or comes back",
@@ -1032,7 +1032,7 @@ impl App {
     fn activity_log(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         let mut d = false;
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Log activity",
                 "Devices coming online, going offline and changing address",
@@ -1042,7 +1042,7 @@ impl App {
         ui.add_enabled_ui(self.cfg.log_on, |ui| {
             section(ui, "Which devices");
             group(ui, |ui| {
-                d |= switch_row(
+                d |= toggle_row(
                     ui,
                     "All devices",
                     "Every device on the network",
@@ -1050,13 +1050,13 @@ impl App {
                 );
                 // All devices already covers the others.
                 if !self.cfg.log_all {
-                    d |= switch_row(
+                    d |= toggle_row(
                         ui,
                         "Monitored devices",
                         "The ones with a star",
                         &mut self.cfg.log_watched,
                     );
-                    d |= switch_row(
+                    d |= toggle_row(
                         ui,
                         "New devices",
                         "Until they are opened or marked as seen",
@@ -1130,7 +1130,7 @@ impl App {
             );
             row(ui, "Log files", &hint, |ui| {
                 if let Some(dir) = journal::folder().filter(|d| d.exists())
-                    && open_button(ui, "Open folder")
+                    && button(ui, Some(ic::OPEN), "Open folder", Look::Secondary).clicked()
                 {
                     win::open(&dir.to_string_lossy());
                 }
@@ -1184,7 +1184,7 @@ impl App {
         let mut d = false;
         section(ui, "Internet speed");
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Test internet speed",
                 "Download and upload to Cloudflare, and log the result",
@@ -1244,37 +1244,37 @@ impl App {
                     d |= stepper(ui, &mut self.cfg.text_size, store::TEXT_SIZES, 0.5, names);
                 },
             );
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Compact list",
                 "Low rows, so more devices fit on the screen (Ctrl+L)",
                 &mut self.cfg.compact,
             );
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Striped rows",
                 "Every other row is shaded, so a line is easier to follow",
                 &mut self.cfg.shade_rows,
             );
-            d |= switch_row(ui, "Grid lines", "", &mut self.cfg.grid_lines);
-            d |= switch_row(
+            d |= toggle_row(ui, "Grid lines", "", &mut self.cfg.grid_lines);
+            d |= toggle_row(
                 ui,
                 "Only active devices",
                 "Hides everything that is red",
                 &mut self.cfg.only_active,
             );
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Icons only in the side list",
                 "More room for your devices (Ctrl+B)",
                 &mut self.cfg.side_small,
             );
-            d |= switch_row(ui, "Status bar", "Below the list", &mut self.cfg.status_bar);
+            d |= toggle_row(ui, "Status bar", "Below the list", &mut self.cfg.status_bar);
         });
         section(ui, "Mini monitor");
         group(ui, |ui| {
             let mut on = self.cfg.mini;
-            if switch_row(
+            if toggle_row(
                 ui,
                 "Show the mini monitor",
                 "A small window with the live ping of monitored devices (Ctrl+M)",
@@ -1495,7 +1495,7 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 match action {
                     Some((glyph, text, cmd)) => {
-                        if primary(ui, glyph, text, None).clicked() {
+                        if button(ui, Some(glyph), text, Look::Primary).clicked() {
                             cmds.push(cmd);
                         }
                     }
@@ -1647,7 +1647,7 @@ fn page_column(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     );
 }
 
-/// Every column with a switch, in their order; dragged by the grip to move.
+/// Every column with a toggle, in their order; dragged by the grip to move.
 fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
     const HEIGHT: f32 = 38.0;
     let mut dirty = false;
@@ -1698,7 +1698,7 @@ fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
                 .layout(egui::Layout::right_to_left(Align::Center)),
         );
         let mut on = cols[k].shown;
-        if switch(&mut right, &mut on, title) {
+        if toggle(&mut right, &mut on, title) {
             dirty |= store::show_column(cols, k, on);
         }
         rows.push(r);

@@ -106,7 +106,7 @@ impl App {
                     } else {
                         (ic::PLAY, "Start")
                     };
-                    go |= primary(ui, glyph, text, None).clicked();
+                    go |= button(ui, Some(glyph), text, Look::Primary).clicked();
                     if w.tracer.is_some() && ui.button("Stop").clicked() {
                         w.tracer = None;
                     }
