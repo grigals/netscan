@@ -82,7 +82,7 @@ impl App {
                 let wide = COLUMNS.iter().map(|c| c.1 + GAP).sum::<f32>();
                 ui.set_width(wide + 32.0);
                 ui.horizontal(|ui| {
-                    heading_beta(ui, "Trace route", 18.0);
+                    heading_beta(ui, "Trace route", SUBHEAD);
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                         done = close_button(ui);
                     });
@@ -106,7 +106,7 @@ impl App {
                     } else {
                         (ic::PLAY, "Start")
                     };
-                    go |= primary(ui, glyph, text, None).clicked();
+                    go |= button(ui, Some(glyph), text, Look::Primary).clicked();
                     if w.tracer.is_some() && ui.button("Stop").clicked() {
                         w.tracer = None;
                     }
@@ -139,7 +139,7 @@ fn hops(ui: &mut Ui, t: &Tracer) {
                     ui,
                     width,
                     right,
-                    RichText::new(title).color(pal::muted()).size(12.0),
+                    RichText::new(title).color(pal::muted()).font(body(-2.0)),
                 );
             }
             ui.end_row();

@@ -191,7 +191,7 @@ impl App {
             let filled = snap
                 .scanning
                 .then(|| snap.done as f32 / snap.total.max(1) as f32);
-            if primary(ui, glyph, text, filled)
+            if working_button(ui, glyph, text, filled)
                 .on_hover_text(tip)
                 .clicked()
             {
@@ -326,7 +326,7 @@ impl App {
     pub(super) fn status(&self, ui: &mut Ui, snap: &Snap, cmds: &mut Vec<Cmd>) {
         ui.horizontal_centered(|ui| {
             ui.style_mut().visuals.override_text_color = Some(pal::faint());
-            ui.style_mut().override_font_id = Some(FontId::proportional(12.5));
+            ui.style_mut().override_font_id = Some(body(-1.0));
             let mut t = format!("{} shown", self.rows.len());
             if !self.selected.is_empty() {
                 t += &format!(", {} selected", self.selected.len());
@@ -402,10 +402,15 @@ fn network(ui: &mut Ui, name_and_address: &str) -> Response {
     });
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(r, 9.0, pal::hover());
+        p.rect_filled(r, R_WIDGET, pal::hover());
     }
     if resp.has_focus() {
-        p.rect_stroke(r, 9.0, Stroke::new(1.5, pal::accent()), StrokeKind::Inside);
+        p.rect_stroke(
+            r,
+            R_WIDGET,
+            Stroke::new(1.5, pal::accent()),
+            StrokeKind::Inside,
+        );
     }
     if r.width() < ICONS_ONLY {
         icon_at(p, r.center(), ic::NETWORK, 15.0, pal::faint());
@@ -426,7 +431,7 @@ fn network(ui: &mut Ui, name_and_address: &str) -> Response {
         p,
         pos2(x, r.center().y - 8.0),
         name,
-        semibold(12.0),
+        bold(-2.0),
         pal::muted(),
         width,
     );
@@ -434,7 +439,7 @@ fn network(ui: &mut Ui, name_and_address: &str) -> Response {
         p,
         pos2(x, r.center().y + 8.0),
         address,
-        FontId::proportional(11.5),
+        body(-2.0),
         pal::faint(),
         width,
     );

@@ -10,6 +10,7 @@ use crate::store::{Glass, NetworkSetup, Theme};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     General,
+    Appearance,
     List,
     Scanning,
     Notifications,
@@ -25,7 +26,7 @@ pub enum Page {
 /// Page, icon, name, what it is for, and whether it is still hardly tested. The order is the
 /// one all grigals apps share: General, Appearance, the app's own pages, Shortcuts, Backup and
 /// files, Updates, About.
-const PAGES: [(Page, char, &str, &str, bool); 11] = [
+const PAGES: [(Page, char, &str, &str, bool); 12] = [
     (
         Page::General,
         ic::SETTINGS,
@@ -34,10 +35,17 @@ const PAGES: [(Page, char, &str, &str, bool); 11] = [
         false,
     ),
     (
-        Page::List,
+        Page::Appearance,
         ic::BRUSH,
         "Appearance",
-        "Glass, colours and the list",
+        "Theme, colours, glass and text size",
+        false,
+    ),
+    (
+        Page::List,
+        ic::COMPACT,
+        "List",
+        "Rows, columns and the mini monitor",
         false,
     ),
     (
@@ -106,7 +114,7 @@ const PAGES: [(Page, char, &str, &str, bool); 11] = [
 ];
 
 /// The settings that can be looked for. The keys of the Shortcuts page come from `KEYS`.
-const TITLES: [(Page, &[&str]); 11] = [
+const TITLES: [(Page, &[&str]); 12] = [
     (
         Page::General,
         &[
@@ -116,7 +124,7 @@ const TITLES: [(Page, &[&str]); 11] = [
         ],
     ),
     (
-        Page::List,
+        Page::Appearance,
         &[
             "Theme",
             "Accent colour",
@@ -124,6 +132,11 @@ const TITLES: [(Page, &[&str]); 11] = [
             "Glass",
             "See-through",
             "Text size",
+        ],
+    ),
+    (
+        Page::List,
+        &[
             "Compact list",
             "Striped rows",
             "Grid lines",
@@ -423,15 +436,16 @@ impl App {
                             ui.add_space(18.0);
                             let (_, _, name, about, beta) = PAGES[set.page as usize];
                             if beta {
-                                heading_beta(ui, name, 22.0);
+                                heading_beta(ui, name, HEADING);
                             } else {
-                                heading(ui, name, 22.0);
+                                heading(ui, name, HEADING);
                             }
                             muted(ui, about);
                             ui.add_space(8.0);
                             dirty |= match set.page {
                                 Page::General => self.general(ui, &mut set),
-                                Page::List => self.list_look(ui, &mut set, cmds),
+                                Page::Appearance => self.appearance(ui, &mut set),
+                                Page::List => self.list_look(ui, cmds),
                                 Page::Scanning => self.scanning(ui, &mut set),
                                 Page::Notifications => self.notifications(ui, &mut set),
                                 Page::Watch => self.watch_list(ui, &mut set),
@@ -463,7 +477,7 @@ impl App {
         let mut d = false;
         group(ui, |ui| {
             let live = self.s.live;
-            if switch_row(
+            if toggle_row(
                 ui,
                 "Start with Windows",
                 "When you sign in",
@@ -475,7 +489,7 @@ impl App {
             }
         });
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Icon in the tray",
                 "Minimizing then hides the window there",
@@ -488,7 +502,7 @@ impl App {
                 "Needs the icon in the tray"
             };
             ui.add_enabled_ui(tray, |ui| {
-                d |= switch_row(ui, "Start in the tray", hint, &mut self.cfg.start_in_tray)
+                d |= toggle_row(ui, "Start in the tray", hint, &mut self.cfg.start_in_tray)
             });
         });
         d
@@ -505,7 +519,7 @@ impl App {
                 "settings.json in %APPDATA%\\NetScan",
                 |ui| {
                     if let Some(file) = file.filter(|f| f.exists())
-                        && open_button(ui, "Open")
+                        && button(ui, Some(ic::OPEN), "Open", Look::Secondary).clicked()
                     {
                         win::open(&file.to_string_lossy());
                     }
@@ -517,7 +531,7 @@ impl App {
                 "Settings, known devices and crash reports",
                 |ui| {
                     if let Some(dir) = store::dir().filter(|d| d.exists())
-                        && open_button(ui, "Open folder")
+                        && button(ui, Some(ic::OPEN), "Open folder", Look::Secondary).clicked()
                     {
                         win::open(&dir.to_string_lossy());
                     }
@@ -563,7 +577,7 @@ impl App {
         card(ui, |ui| update_card(ui, can_install, cmds));
         let cfg = &mut self.cfg;
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Check automatically",
                 "Once a day; nothing is downloaded until you ask",
@@ -571,7 +585,7 @@ impl App {
             )
         });
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Include test versions",
                 "Newer, but less tried",
@@ -634,7 +648,7 @@ impl App {
                 "Source and releases",
                 &format!("github.com/{}", update::REPO),
                 |ui| {
-                    if open_button(ui, "Open") {
+                    if button(ui, Some(ic::OPEN), "Open", Look::Secondary).clicked() {
                         win::open(&format!("https://github.com/{}", update::REPO));
                     }
                 },
@@ -669,7 +683,7 @@ impl App {
             };
             row(ui, "Third-party licences", hint, |ui| {
                 if let Some(file) = file
-                    && open_button(ui, "Open")
+                    && button(ui, Some(ic::OPEN), "Open", Look::Secondary).clicked()
                 {
                     win::open(&file.to_string_lossy());
                 }
@@ -678,7 +692,7 @@ impl App {
                 .filter(|f| !self.s.demo && !crate::crash::reports(f).is_empty());
             if let Some(folder) = crashes {
                 row(ui, "Crash reports", "They stay on this computer", |ui| {
-                    if open_button(ui, "Open folder") {
+                    if button(ui, Some(ic::OPEN), "Open folder", Look::Secondary).clicked() {
                         win::open(&folder.to_string_lossy());
                     }
                 });
@@ -689,7 +703,7 @@ impl App {
 
     /// Networks beyond this computer's own: found on request and remembered.
     fn other_networks(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
-        let mut d = switch_row(
+        let mut d = toggle_row(
             ui,
             "Look for other networks",
             "Ones your router is also on, and ones in the routing table",
@@ -714,7 +728,7 @@ impl App {
             (false, false) => "Scanning them comes in a later version",
         };
         row(ui, "Found networks", hint, |ui| {
-            if !looking && open_button(ui, "Look again") {
+            if !looking && button(ui, Some(ic::OPEN), "Look again", Look::Secondary).clicked() {
                 self.find_networks(ui.ctx(), set);
             }
         });
@@ -799,13 +813,13 @@ impl App {
         group(ui, |ui| d |= self.other_networks(ui, set));
         section(ui, "When");
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Scan when NetScan starts",
                 "",
                 &mut self.cfg.scan_on_start,
             );
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Keep scanning in the background",
                 "Needed for notifications and history",
@@ -839,23 +853,23 @@ impl App {
         let mut d = false;
         section(ui, "A device is new or comes back");
         group(ui, |ui| {
-            d |= switch_row(ui, "Tray message", "", &mut self.cfg.balloon_new);
-            d |= switch_row(ui, "Sound", "", &mut self.cfg.beep_new);
+            d |= toggle_row(ui, "Tray message", "", &mut self.cfg.balloon_new);
+            d |= toggle_row(ui, "Sound", "", &mut self.cfg.beep_new);
         });
         section(ui, "A device disconnects");
         group(ui, |ui| {
-            d |= switch_row(ui, "Tray message", "", &mut self.cfg.balloon_gone);
-            d |= switch_row(ui, "Sound", "", &mut self.cfg.beep_gone);
+            d |= toggle_row(ui, "Tray message", "", &mut self.cfg.balloon_gone);
+            d |= toggle_row(ui, "Sound", "", &mut self.cfg.beep_gone);
         });
         section(ui, "Which devices");
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Only monitored devices",
                 "When one disconnects or comes back",
                 &mut self.cfg.watch_only,
             );
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Only devices never seen before",
                 "When one joins; not when a known device comes back",
@@ -914,7 +928,7 @@ impl App {
         group(ui, |ui| {
             let covered = self.cfg.watch_only || !self.cfg.new_only;
             let mut on = covered && self.cfg.balloon_new && self.cfg.balloon_gone;
-            if switch_row(
+            if toggle_row(
                 ui,
                 "Alert me about monitored devices",
                 "A tray message when one disconnects or comes back",
@@ -1032,7 +1046,7 @@ impl App {
     fn activity_log(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         let mut d = false;
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Log activity",
                 "Devices coming online, going offline and changing address",
@@ -1042,7 +1056,7 @@ impl App {
         ui.add_enabled_ui(self.cfg.log_on, |ui| {
             section(ui, "Which devices");
             group(ui, |ui| {
-                d |= switch_row(
+                d |= toggle_row(
                     ui,
                     "All devices",
                     "Every device on the network",
@@ -1050,13 +1064,13 @@ impl App {
                 );
                 // All devices already covers the others.
                 if !self.cfg.log_all {
-                    d |= switch_row(
+                    d |= toggle_row(
                         ui,
                         "Monitored devices",
                         "The ones with a star",
                         &mut self.cfg.log_watched,
                     );
-                    d |= switch_row(
+                    d |= toggle_row(
                         ui,
                         "New devices",
                         "Until they are opened or marked as seen",
@@ -1130,7 +1144,7 @@ impl App {
             );
             row(ui, "Log files", &hint, |ui| {
                 if let Some(dir) = journal::folder().filter(|d| d.exists())
-                    && open_button(ui, "Open folder")
+                    && button(ui, Some(ic::OPEN), "Open folder", Look::Secondary).clicked()
                 {
                     win::open(&dir.to_string_lossy());
                 }
@@ -1184,7 +1198,7 @@ impl App {
         let mut d = false;
         section(ui, "Internet speed");
         group(ui, |ui| {
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Test internet speed",
                 "Download and upload to Cloudflare, and log the result",
@@ -1228,12 +1242,12 @@ impl App {
         d
     }
 
-    fn list_look(&mut self, ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) -> bool {
+    fn appearance(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         section(ui, "Colours");
         let mut d = self.colours(ui, set);
         section(ui, "Glass");
         d |= self.glass(ui);
-        section(ui, "List");
+        section(ui, "Text");
         group(ui, |ui| {
             row(
                 ui,
@@ -1244,37 +1258,44 @@ impl App {
                     d |= stepper(ui, &mut self.cfg.text_size, store::TEXT_SIZES, 0.5, names);
                 },
             );
-            d |= switch_row(
+        });
+        d
+    }
+
+    fn list_look(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) -> bool {
+        let mut d = false;
+        group(ui, |ui| {
+            d |= toggle_row(
                 ui,
                 "Compact list",
                 "Low rows, so more devices fit on the screen (Ctrl+L)",
                 &mut self.cfg.compact,
             );
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Striped rows",
                 "Every other row is shaded, so a line is easier to follow",
                 &mut self.cfg.shade_rows,
             );
-            d |= switch_row(ui, "Grid lines", "", &mut self.cfg.grid_lines);
-            d |= switch_row(
+            d |= toggle_row(ui, "Grid lines", "", &mut self.cfg.grid_lines);
+            d |= toggle_row(
                 ui,
                 "Only active devices",
                 "Hides everything that is red",
                 &mut self.cfg.only_active,
             );
-            d |= switch_row(
+            d |= toggle_row(
                 ui,
                 "Icons only in the side list",
                 "More room for your devices (Ctrl+B)",
                 &mut self.cfg.side_small,
             );
-            d |= switch_row(ui, "Status bar", "Below the list", &mut self.cfg.status_bar);
+            d |= toggle_row(ui, "Status bar", "Below the list", &mut self.cfg.status_bar);
         });
         section(ui, "Mini monitor");
         group(ui, |ui| {
             let mut on = self.cfg.mini;
-            if switch_row(
+            if toggle_row(
                 ui,
                 "Show the mini monitor",
                 "A small window with the live ping of monitored devices (Ctrl+M)",
@@ -1405,7 +1426,7 @@ fn shortcuts(ui: &mut Ui) -> bool {
         group(ui, |ui| {
             for (what, key) in &after[..end] {
                 row(ui, what, "", |ui| {
-                    ui.label(RichText::new(*key).font(semibold(13.0)).color(pal::muted()));
+                    ui.label(RichText::new(*key).font(bold(-1.0)).color(pal::muted()));
                 });
             }
         });
@@ -1423,7 +1444,7 @@ fn about_head(ui: &mut Ui) {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.add_space(4.0);
-            heading(ui, "NetScan", 20.0);
+            heading(ui, "NetScan", SUBHEAD);
             muted(
                 ui,
                 &format!(
@@ -1437,12 +1458,20 @@ fn about_head(ui: &mut Ui) {
 }
 
 /// How it stands with updates, and the one thing to do about it.
-fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
+/// What the update card and the note in the status bar say about the update.
+pub(super) struct UpdateView {
+    pub glyph: char,
+    pub colour: Color32,
+    pub title: String,
+    pub more: String,
+    pub action: Option<(char, &'static str, Cmd)>,
+}
+
+pub(super) fn update_view(status: &Status, can_install: bool) -> UpdateView {
     let here = format!("NetScan {}", env!("CARGO_PKG_VERSION"));
-    let status = update::status();
-    let (glyph, colour, title, more) = match &status {
+    let (glyph, colour, title, more) = match status {
         Status::Idle => (ic::SYNC, pal::accent(), "Not checked yet".to_owned(), here),
-        Status::Checking => (ic::SYNC, pal::accent(), "Checking...".to_owned(), here),
+        Status::Checking => (ic::SYNC, pal::accent(), "Checking\u{2026}".to_owned(), here),
         Status::UpToDate => (
             ic::ONLINE,
             pal::green(),
@@ -1458,14 +1487,14 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
         Status::Downloading(v) => (
             ic::DOWNLOAD,
             pal::accent(),
-            format!("Downloading {v}..."),
+            format!("Downloading {v}"),
             format!("You have {here}"),
         ),
         Status::Ready(v, _) => (
             ic::ONLINE,
             pal::green(),
             format!("{v} is ready"),
-            "Installed when you close NetScan".to_owned(),
+            "Or it installs when you close NetScan".to_owned(),
         ),
         Status::Failed(e) => (
             ic::WARN,
@@ -1474,15 +1503,35 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
             e.clone(),
         ),
     };
-    let action = match &status {
+    let action = match status {
         Status::Available(_) if can_install => {
             Some((ic::DOWNLOAD, "Download", Cmd::DownloadUpdate))
         }
         Status::Available(_) => Some((ic::OPEN, "Open the download page", Cmd::DownloadUpdate)),
-        Status::Ready(..) => Some((ic::SYNC, "Restart to update", Cmd::InstallUpdate)),
+        Status::Ready(..) => Some((ic::SYNC, "Install now", Cmd::InstallUpdate)),
         Status::Checking | Status::Downloading(_) => None,
+        Status::Failed(_) => Some((ic::SYNC, "Try again", Cmd::CheckUpdate)),
         _ => Some((ic::SYNC, "Check now", Cmd::CheckUpdate)),
     };
+    UpdateView {
+        glyph,
+        colour,
+        title,
+        more,
+        action,
+    }
+}
+
+fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
+    let status = update::status();
+    let UpdateView {
+        glyph,
+        colour,
+        title,
+        more,
+        action,
+    } = update_view(&status, can_install);
+    let downloading = matches!(status, Status::Downloading(_));
     const MEDAL: f32 = 42.0;
     let height = MEDAL + 8.0;
     ui.allocate_ui_with_layout(
@@ -1495,10 +1544,11 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 match action {
                     Some((glyph, text, cmd)) => {
-                        if primary(ui, glyph, text, None).clicked() {
+                        if button(ui, Some(glyph), text, Look::Primary).clicked() {
                             cmds.push(cmd);
                         }
                     }
+                    None if downloading => {}
                     None => {
                         ui.spinner();
                     }
@@ -1508,7 +1558,7 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
                     ui.painter(),
                     words - vec2(0.0, 9.0),
                     &title,
-                    semibold(14.0),
+                    bold(0.0),
                     pal::text(),
                     room,
                 );
@@ -1516,13 +1566,19 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
                     ui.painter(),
                     words + vec2(0.0, 10.0),
                     &more,
-                    FontId::proportional(12.0),
+                    body(-2.0),
                     pal::faint(),
                     room,
                 );
             });
         },
     );
+    if downloading {
+        ui.add_space(4.0);
+        progress(ui, update::progress());
+        // The bytes arrive without anyone asking the window to redraw.
+        ui.ctx().request_repaint_after(Duration::from_millis(100));
+    }
 }
 
 /// The box that looks for a setting; only its icon where the side list is small.
@@ -1573,7 +1629,7 @@ fn findings(ui: &mut Ui, main: Rect, set: &mut Settings) {
                 .show(ui, |ui| {
                     page_column(ui, |ui| {
                         ui.add_space(18.0);
-                        heading(ui, "Settings", 22.0);
+                        heading(ui, "Settings", HEADING);
                         muted(
                             ui,
                             if list.is_empty() {
@@ -1647,7 +1703,7 @@ fn page_column(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     );
 }
 
-/// Every column with a switch, in their order; dragged by the grip to move.
+/// Every column with a toggle, in their order; dragged by the grip to move.
 fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
     const HEIGHT: f32 = 38.0;
     let mut dirty = false;
@@ -1669,7 +1725,7 @@ fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
         });
         if resp.hovered() || held {
             ui.painter()
-                .rect_filled(r.shrink2(vec2(0.0, 2.0)), 6.0, pal::hover());
+                .rect_filled(r.shrink2(vec2(0.0, 2.0)), R_WIDGET, pal::hover());
         }
         let p = ui.painter();
         icon_at(
@@ -1688,7 +1744,7 @@ fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
             pos2(r.min.x + 32.0, r.center().y),
             Align2::LEFT_CENTER,
             title,
-            FontId::proportional(14.0),
+            body(0.0),
             colour,
         );
         let place = Rect::from_min_max(pos2(r.max.x - 60.0, r.min.y), r.max);
@@ -1698,7 +1754,7 @@ fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
                 .layout(egui::Layout::right_to_left(Align::Center)),
         );
         let mut on = cols[k].shown;
-        if switch(&mut right, &mut on, title) {
+        if toggle(&mut right, &mut on, title) {
             dirty |= store::show_column(cols, k, on);
         }
         rows.push(r);
@@ -1764,7 +1820,7 @@ mod tests {
         assert!(look_for("bar status") == [(Page::List, "Status bar")]);
         assert!(look_for("updates").iter().all(|f| f.0 == Page::Updates));
         assert!(look_for("no such setting").is_empty());
-        assert!(look_for("see-through") == [(Page::List, "See-through")]);
+        assert!(look_for("see-through") == [(Page::Appearance, "See-through")]);
     }
 
     #[test]
@@ -1786,6 +1842,7 @@ mod tests {
         let shared = [
             "General",
             "Appearance",
+            "List",
             "Shortcuts",
             "Backup and files",
             "Updates",
@@ -1796,6 +1853,7 @@ mod tests {
             (at("General"), at("Appearance"), at("About")),
             (0, 1, names.len() - 1)
         );
+        assert_eq!(at("Backup and files") + 1, at("Updates"));
     }
 
     #[test]

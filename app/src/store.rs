@@ -85,7 +85,7 @@ pub struct ColumnSetup {
 }
 
 /// Of the list, as it is at first and as it can be.
-pub const TEXT_SIZE: f32 = 13.5;
+pub const TEXT_SIZE: f32 = 14.0;
 pub const TEXT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=20.0;
 
 /// How large everything can be, in percent.

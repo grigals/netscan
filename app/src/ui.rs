@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-const FONT: f32 = 13.5;
 /// The smallest window.
 pub const LEAST: [f32; 2] = [760.0, 420.0];
 
@@ -35,7 +34,7 @@ mod widgets;
 use device::Properties;
 use settings::{Page, Settings};
 use top::Show;
-use widgets::{semibold, star, tile};
+use widgets::{HEADING, R_MENU, R_WIDGET, R_WINDOW, body, bold, star, tile};
 
 /// The setting the columns are chosen with; their menu leads there.
 const COLUMNS_TITLE: &str = "Columns and their order";
@@ -223,9 +222,6 @@ fn look(ctx: &egui::Context) {
     // These keys change the text of the list instead.
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     ctx.all_styles_mut(|st| {
-        for id in st.text_styles.values_mut() {
-            id.size = FONT;
-        }
         st.spacing.scroll = egui::style::ScrollStyle::thin();
         st.spacing.scroll.content_margin = egui::Margin::ZERO;
         st.spacing.scroll.bar_inner_margin = 0.0;
@@ -233,9 +229,9 @@ fn look(ctx: &egui::Context) {
         st.spacing.scroll.fade.strength = 0.0;
         st.spacing.item_spacing = vec2(8.0, 6.0);
         st.spacing.button_padding = vec2(12.0, 5.0);
-        st.spacing.interact_size = vec2(36.0, 28.0);
+        st.spacing.interact_size = vec2(36.0, 30.0);
         st.spacing.menu_margin = egui::Margin::same(8);
-        st.spacing.window_margin = egui::Margin::same(16);
+        st.spacing.window_margin = egui::Margin::same(18);
         st.interaction.selectable_labels = false;
         st.animation_time = 0.0;
     });
@@ -276,6 +272,16 @@ fn watch_settings(ctx: egui::Context, tell: mpsc::Sender<Config>) {
 /// Colours of egui's own parts, for the light or the dark look.
 fn paint(ctx: &egui::Context) {
     ctx.all_styles_mut(|st| {
+        use egui::TextStyle::{Body, Button, Heading, Monospace, Small};
+        for (style, font) in [
+            (Body, body(0.0)),
+            (Button, body(0.0)),
+            (Small, body(-2.0)),
+            (Heading, bold(HEADING)),
+            (Monospace, FontId::monospace(pal::size() - 0.5)),
+        ] {
+            st.text_styles.insert(style, font);
+        }
         st.visuals = if pal::is_dark() {
             egui::Visuals::dark()
         } else {
@@ -285,8 +291,8 @@ fn paint(ctx: &egui::Context) {
         v.panel_fill = Color32::TRANSPARENT;
         v.window_fill = pal::solid();
         v.window_stroke = Stroke::new(1.0, pal::line());
-        v.window_corner_radius = 14.0.into();
-        v.menu_corner_radius = 10.0.into();
+        v.window_corner_radius = R_WINDOW.into();
+        v.menu_corner_radius = R_MENU.into();
         let shadow = |down, blur| egui::Shadow {
             offset: [0, down],
             blur,
@@ -314,7 +320,7 @@ fn paint(ctx: &egui::Context) {
             state.bg_fill = fill;
             state.weak_bg_fill = fill;
             state.bg_stroke = Stroke::new(1.0, edge);
-            state.corner_radius = 8.0.into();
+            state.corner_radius = R_WIDGET.into();
             state.expansion = 0.0;
         }
     });
@@ -399,7 +405,8 @@ impl App {
             Some("notifications") => app.open_settings(Page::Notifications),
             Some("columns") => app.run(&cc.egui_ctx, Cmd::Columns),
             Some("find") => app.run(&cc.egui_ctx, Cmd::Find),
-            Some("look") => app.open_settings(Page::List),
+            Some("look") => app.open_settings(Page::Appearance),
+            Some("list") => app.open_settings(Page::List),
             Some("updates") => app.open_settings(Page::Updates),
             Some("shortcuts") => app.open_settings(Page::Keys),
             Some("files") => app.open_settings(Page::Files),
@@ -871,7 +878,7 @@ impl App {
 
     fn table(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         let z = Sizes::of(&self.cfg);
-        let font = FontId::proportional(z.font);
+        let font = body(z.step);
         if self.auto_size {
             self.auto_size = false;
             for k in 0..self.cfg.columns.len() {
@@ -950,11 +957,11 @@ impl App {
                         visible_rect.x_range(),
                         r.shrink2(vec2(0.0, 1.0)).y_range(),
                     );
-                    painter.rect_filled(slab, 10.0, fill);
+                    painter.rect_filled(slab, R_WIDGET, fill);
                     if picked || (cursor == Some(i) && focused) {
                         painter.rect_stroke(
                             slab,
-                            10.0,
+                            R_WIDGET,
                             Stroke::new(1.0, pal::accent_edge()),
                             StrokeKind::Inside,
                         );
@@ -1056,9 +1063,9 @@ impl App {
                             }
                             _ => pal::text(),
                         };
-                        let bold = semibold(z.font);
+                        let heavy = bold(z.step);
                         let font = if c.col == Col::Ip && row.dev.fresh {
-                            &bold
+                            &heavy
                         } else {
                             &font
                         };
@@ -1183,7 +1190,7 @@ impl App {
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, c.col.title()));
             let dragging = resp.dragged() || resp.drag_stopped();
             if resp.hovered() || dragging {
-                painter.rect_filled(r.shrink(3.0), 4.0, pal::row_hover());
+                painter.rect_filled(r.shrink(3.0), R_WIDGET, pal::row_hover());
             }
             if resp.clicked() {
                 sort = Some(c.col);
@@ -1193,9 +1200,9 @@ impl App {
             }
             let on = self.cfg.sort == c.col;
             let (f, color) = if on {
-                (semibold(z.font - 1.5), pal::text())
+                (bold(-2.0), pal::text())
             } else {
-                (FontId::proportional(z.font - 1.5), pal::muted())
+                (body(-2.0), pal::muted())
             };
             cell_text(&painter, r, 7.0, c.col.title(), &f, color);
             if self.cfg.sort == c.col {
@@ -1286,19 +1293,12 @@ impl App {
         let ghost = Rect::from_center_size(pos2(at.x, head.center().y), vec2(width, z.head - 4.0));
         painter.rect(
             ghost,
-            6.0,
+            R_WIDGET,
             pal::alpha(pal::accent(), 40),
             Stroke::new(1.0, pal::accent()),
             StrokeKind::Inside,
         );
-        cell_text(
-            &painter,
-            ghost,
-            8.0,
-            title,
-            &semibold(z.font - 1.5),
-            pal::text(),
-        );
+        cell_text(&painter, ghost, 8.0, title, &bold(-2.0), pal::text());
         if !dropped {
             return false;
         }
@@ -1534,7 +1534,8 @@ impl eframe::App for App {
 /// The sizes of the list, by text size and compactness.
 #[derive(Clone, Copy)]
 struct Sizes {
-    font: f32,
+    /// How far the list text is from the base size.
+    step: f32,
     row: f32,
     head: f32,
     tile: f32,
@@ -1563,28 +1564,29 @@ impl Sizes {
         .round();
         let star = font - 0.5;
         Sizes {
-            font,
+            step: font - cfg.text_size,
             row,
             head: (font + 20.5).round().min(row.max(26.0)),
             tile,
             star,
             first: 8.0 + tile + star + 22.0,
-            wide: font / FONT,
+            wide: font / store::TEXT_SIZE,
         }
     }
 }
+
+/// The height of a standard Windows 11 title bar.
+pub const TITLE_BAR_HEIGHT: f32 = 32.0;
 
 /// How round Windows 11 makes a window.
 const CORNER: f32 = 8.0;
 
 /// Where the title bar, the side list and the rest lie.
 fn layout(all: Rect, small: bool) -> [Rect; 3] {
-    /// The height of a standard Windows 11 title bar.
-    const BAR: f32 = 32.0;
     const SIDE: f32 = 216.0;
     const SMALL: f32 = 64.0;
     let (top, split) = (
-        all.min.y + BAR,
+        all.min.y + TITLE_BAR_HEIGHT,
         all.min.x + if small { SMALL } else { SIDE },
     );
     [
@@ -1605,7 +1607,7 @@ fn empty_note(p: &egui::Painter, list: Rect, text: &str) {
     const MAX_WIDTH: f32 = 460.0;
     let mut job = egui::text::LayoutJob::simple(
         text.to_owned(),
-        FontId::proportional(14.0),
+        body(0.0),
         pal::faint(),
         (list.width() - 2.0 * SIDE_GAP).clamp(1.0, MAX_WIDTH),
     );
@@ -1618,52 +1620,56 @@ fn empty_note(p: &egui::Painter, list: Rect, text: &str) {
     );
 }
 
+/// The title bar the other apps copy: the mark, the name, and the caption buttons.
 fn title_bar(ui: &mut Ui, bar: Rect) {
     widgets::caption_buttons(ui, bar.shrink2(vec2(4.0, 0.0)));
+    title_bar_mark(ui.painter(), bar);
+    title_bar_name(ui.painter(), bar, "NetScan");
+}
+
+/// The app's mark, 18 points wide, in the left corner of a title bar.
+fn title_bar_mark(p: &Painter, bar: Rect) {
     widgets::logo(
-        ui.painter(),
+        p,
         Rect::from_center_size(pos2(bar.min.x + 24.0, bar.center().y), Vec2::splat(18.0)),
     );
-    ui.painter().text(
+}
+
+/// The app's name, after the mark, in a title bar.
+fn title_bar_name(p: &Painter, bar: Rect, name: &str) {
+    p.text(
         pos2(bar.min.x + 41.0, bar.center().y),
         Align2::LEFT_CENTER,
-        "NetScan",
-        semibold(13.0),
+        name,
+        bold(-1.0),
         pal::text(),
     );
 }
 
 fn update_note(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
-    let text = match update::status() {
-        Status::Idle => return,
-        Status::Ready(v, _) => {
-            ui.separator();
-            if ui
-                .link(format!("{v} is ready - restart to update"))
-                .clicked()
-            {
-                cmds.push(Cmd::InstallUpdate);
-            }
-            return;
-        }
-        Status::Available(v) => {
-            ui.separator();
-            if ui.link(format!("{v} is available - get it")).clicked() {
-                cmds.push(Cmd::DownloadUpdate);
-            }
-            return;
-        }
-        Status::Checking => "Checking for updates...".to_owned(),
-        Status::Downloading(v) => format!("Downloading {v}..."),
-        Status::UpToDate => "Up to date".to_owned(),
-        Status::Failed(e) => {
-            ui.separator();
-            ui.label("Update check failed").on_hover_text(e);
-            return;
-        }
-    };
+    let status = update::status();
+    if matches!(status, Status::Idle) {
+        return;
+    }
+    let view = settings::update_view(&status, true);
     ui.separator();
-    ui.label(text);
+    let icons = FontId::new(pal::size() - 1.0, FontFamily::Name("icons".into()));
+    ui.label(
+        RichText::new(view.glyph.to_string())
+            .font(icons)
+            .color(view.colour),
+    );
+    let label = ui.label(&view.title);
+    if matches!(status, Status::Failed(_)) {
+        label.on_hover_text(&view.more);
+    }
+    // Only an update that waits needs a button here; checking again is for the settings.
+    let waiting = matches!(status, Status::Available(_) | Status::Ready(..));
+    if let Some((_, text, cmd)) = view.action.filter(|_| waiting)
+        && ui.link(text).clicked()
+    {
+        cmds.push(cmd);
+    }
 }
 
 fn dialog<'a>(ctx: &egui::Context, title: &'a str) -> egui::Window<'a> {
@@ -1874,7 +1880,11 @@ mod tests {
             };
             let (small, large) = (at(*store::TEXT_SIZES.start()), at(*store::TEXT_SIZES.end()));
             assert!(small.row < large.row && small.wide < large.wide);
-            assert!(small.row > small.font && small.tile < small.row && large.tile < large.row);
+            assert!(
+                small.row > *store::TEXT_SIZES.start()
+                    && small.tile < small.row
+                    && large.tile < large.row
+            );
         }
     }
 }

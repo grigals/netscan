@@ -76,7 +76,7 @@ impl Mini {
         let rim = Stroke::new(1.0, pal::rim());
         ui.painter().rect(
             rect,
-            12.0,
+            R_WINDOW,
             pal::alpha(pal::page(), SOLID),
             rim,
             StrokeKind::Inside,
@@ -99,7 +99,7 @@ impl Mini {
             pos2(rect.min.x + 36.0, middle),
             Align2::LEFT_CENTER,
             "Monitored devices",
-            semibold(12.5),
+            bold(-1.0),
             pal::muted(),
         );
         let corner = Rect::from_center_size(pos2(rect.max.x - 22.0, middle), Vec2::splat(34.0));
@@ -114,13 +114,7 @@ impl Mini {
         if list.is_empty() {
             let at = pos2(rect.center().x, rect.min.y + HEAD_HEIGHT + LINE / 2.0);
             let text = "Click the star next to a device to see it here";
-            p.text(
-                at,
-                Align2::CENTER_CENTER,
-                text,
-                FontId::proportional(12.0),
-                pal::faint(),
-            );
+            p.text(at, Align2::CENTER_CENTER, text, body(-2.0), pal::faint());
         }
         for (i, (d, v)) in list.iter().zip(&samples).enumerate() {
             let min = pos2(
@@ -141,7 +135,7 @@ impl Mini {
 fn line(p: &Painter, r: Rect, d: &Device, v: &[Option<u32>]) {
     const GRAPH: f32 = 76.0;
     const NOW: f32 = 54.0;
-    p.rect_filled(r, 9.0, pal::card());
+    p.rect_filled(r, R_WIDGET, pal::card());
     tile(
         p,
         Rect::from_center_size(pos2(r.min.x + 20.0, r.center().y), Vec2::splat(26.0)),
@@ -152,7 +146,7 @@ fn line(p: &Painter, r: Rect, d: &Device, v: &[Option<u32>]) {
         p,
         pos2(r.min.x + 42.0, r.center().y),
         &name_of(d),
-        FontId::proportional(13.0),
+        body(-1.0),
         pal::text(),
         room,
     );
@@ -172,7 +166,7 @@ fn line(p: &Painter, r: Rect, d: &Device, v: &[Option<u32>]) {
         pos2(r.max.x - 8.0, r.center().y),
         Align2::RIGHT_CENTER,
         text,
-        semibold(12.5),
+        bold(-1.0),
         ink,
     );
 }

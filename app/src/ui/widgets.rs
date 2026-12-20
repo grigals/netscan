@@ -129,7 +129,7 @@ pub fn backdrop(painter: &Painter, rect: Rect, round: f32) {
 pub fn panel(p: &Painter, r: Rect) {
     p.rect(
         r,
-        14.0,
+        R_WINDOW,
         pal::panel(),
         Stroke::new(1.0, pal::line()),
         StrokeKind::Inside,
@@ -206,7 +206,7 @@ pub fn caption_buttons(ui: &mut Ui, bar: Rect) {
         if hot {
             ui.painter().rect_filled(
                 r,
-                7.0,
+                R_WIDGET,
                 if red {
                     Color32::from_rgb(214, 50, 62)
                 } else {
@@ -256,11 +256,31 @@ pub fn resize_edges(ctx: &egui::Context, rect: Rect) {
     }
 }
 
+// ---------------------------------------------------------------- shapes
+
+/// The only corner radii: windows, menus, widgets, cards and pills.
+pub const R_WINDOW: f32 = 14.0;
+pub const R_MENU: f32 = 10.0;
+pub const R_WIDGET: f32 = 8.0;
+pub const R_CARD: f32 = 12.0;
+pub const R_PILL: f32 = 8.0;
+
 // ---------------------------------------------------------------- text and marks
 
-pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("semibold".into()))
+/// Text of the base size, `delta` points larger or smaller. Only -2, -1, 0, 2, 4 and 8 are used.
+pub fn body(delta: f32) -> FontId {
+    FontId::proportional(pal::size() + delta)
 }
+
+/// The same in semibold.
+pub fn bold(delta: f32) -> FontId {
+    FontId::new(pal::size() + delta, FontFamily::Name("semibold".into()))
+}
+
+/// The page titles; also the `Heading` text style.
+pub const HEADING: f32 = 8.0;
+/// Titles inside a page or a window.
+pub const SUBHEAD: f32 = 4.0;
 
 pub fn icon_at(p: &Painter, at: Pos2, glyph: char, size: f32, c: Color32) {
     p.text(
@@ -302,40 +322,39 @@ pub fn beta(p: &Painter, right: Pos2) {
     );
 }
 
-const PILL_FONT: f32 = 9.5;
 const PILL_PAD: Vec2 = vec2(12.0, 4.0);
 
 /// Room a `pill` with this text takes.
 pub fn pill_size(p: &Painter, text: &str) -> Vec2 {
-    p.layout_no_wrap(text.to_owned(), semibold(PILL_FONT), Color32::WHITE)
+    p.layout_no_wrap(text.to_owned(), bold(-2.0), Color32::WHITE)
         .size()
         + PILL_PAD
 }
 
 /// A small rounded label; `left` is the middle of its left end. Returns where it went.
 pub fn pill(p: &Painter, left: Pos2, text: &str, fg: Color32, bg: Color32) -> Rect {
-    let galley = p.layout_no_wrap(text.to_owned(), semibold(PILL_FONT), fg);
+    let galley = p.layout_no_wrap(text.to_owned(), bold(-2.0), fg);
     let size = galley.size() + PILL_PAD;
     let r = Rect::from_min_size(left - vec2(0.0, size.y / 2.0), size);
-    p.rect_filled(r, 7.0, bg);
+    p.rect_filled(r, R_PILL, bg);
     p.galley(r.center() - galley.size() / 2.0, galley, fg);
     r
 }
 
-pub fn heading(ui: &mut Ui, text: &str, size: f32) {
-    ui.label(RichText::new(text).font(semibold(size)));
+pub fn heading(ui: &mut Ui, text: &str, delta: f32) {
+    ui.label(RichText::new(text).font(bold(delta)));
 }
 
-pub fn heading_beta(ui: &mut Ui, text: &str, size: f32) {
+pub fn heading_beta(ui: &mut Ui, text: &str, delta: f32) {
     ui.horizontal(|ui| {
-        heading(ui, text, size);
+        heading(ui, text, delta);
         let (r, _) = ui.allocate_exact_size(vec2(40.0, 16.0), Sense::hover());
         beta(ui.painter(), r.right_center());
     });
 }
 
 pub fn muted(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(pal::faint()).size(12.0));
+    ui.label(RichText::new(text).color(pal::faint()).font(body(-2.0)));
 }
 
 // ---------------------------------------------------------------- controls
@@ -358,7 +377,7 @@ pub fn icon_button(ui: &mut Ui, on: bool, glyph: char, tip: &str) -> Response {
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, on, tip));
     let hot = on && (resp.hovered() || resp.has_focus());
     if hot {
-        ui.painter().rect_filled(r, 8.0, pal::hover());
+        ui.painter().rect_filled(r, R_WIDGET, pal::hover());
     }
     let ink = match (on, hot) {
         (false, _) => pal::faint().gamma_multiply(0.5),
@@ -377,7 +396,7 @@ pub fn star_button(ui: &mut Ui, on: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
     resp.widget_info(|| WidgetInfo::selected(egui::Role::CheckBox, true, on, "Monitor"));
     if resp.hovered() || resp.has_focus() {
-        ui.painter().rect_filled(r, 8.0, pal::hover());
+        ui.painter().rect_filled(r, R_WIDGET, pal::hover());
     }
     star(ui.painter(), r.center(), 16.0, on, resp.hovered());
     resp.on_hover_text(if on {
@@ -388,58 +407,99 @@ pub fn star_button(ui: &mut Ui, on: bool) -> bool {
     .clicked()
 }
 
-/// The one button that matters most; `filled` is how far its work has come, if it runs.
-pub fn primary(ui: &mut Ui, glyph: char, text: &str, filled: Option<f32>) -> Response {
-    let words = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), semibold(13.0), pal::on_accent());
+/// Which of the two buttons: the one that matters most, or any other.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Look {
+    Primary,
+    Secondary,
+}
+
+/// A button with an optional icon before its words.
+pub fn button(ui: &mut Ui, glyph: Option<char>, label: &str, look: Look) -> Response {
+    paint_button(ui, glyph, label, look, None)
+}
+
+/// The primary button of a job that runs; `filled` is how far it has come.
+pub fn working_button(ui: &mut Ui, glyph: char, label: &str, filled: Option<f32>) -> Response {
+    paint_button(ui, Some(glyph), label, Look::Primary, filled)
+}
+
+fn paint_button(
+    ui: &mut Ui,
+    glyph: Option<char>,
+    text: &str,
+    look: Look,
+    filled: Option<f32>,
+) -> Response {
+    let primary = look == Look::Primary;
+    let ink = if primary {
+        pal::on_accent()
+    } else {
+        pal::text()
+    };
+    let font = if primary { bold(-1.0) } else { body(-1.0) };
+    let words = ui.painter().layout_no_wrap(text.to_owned(), font, ink);
+    let (height, least) = if primary { (36.0, 88.0) } else { (32.0, 0.0) };
     let (r, resp) = ui.allocate_exact_size(
-        vec2((words.size().x + 50.0).max(88.0), 36.0),
+        vec2(
+            (words.size().x + if glyph.is_some() { 50.0 } else { 28.0 }).max(least),
+            height,
+        ),
         Sense::click(),
     );
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, text));
     let hot = resp.hovered() || resp.has_focus();
-    let fill = if hot {
-        pal::mix(pal::accent(), Color32::WHITE, 0.14)
-    } else {
-        pal::accent()
+    let (fill, edge) = match (primary, hot) {
+        (true, true) => (
+            pal::mix(pal::accent(), Color32::WHITE, 0.14),
+            Color32::from_white_alpha(46),
+        ),
+        (true, false) => (pal::accent(), Color32::from_white_alpha(46)),
+        (false, true) => (pal::hover(), pal::accent_edge()),
+        (false, false) => (pal::button(), pal::line()),
     };
     let p = ui.painter();
     if let Some(part) = filled {
-        p.rect_filled(r, 9.0, pal::mix(fill, Color32::BLACK, 0.3));
+        p.rect_filled(r, R_WIDGET, pal::mix(fill, Color32::BLACK, 0.3));
         let done = Rect::from_min_size(r.min, vec2(r.width() * part, r.height()));
         p.with_clip_rect(done.intersect(p.clip_rect()))
-            .rect_filled(r, 9.0, fill);
+            .rect_filled(r, R_WIDGET, fill);
     } else {
-        p.rect_filled(r, 9.0, fill);
+        p.rect_filled(r, R_WIDGET, fill);
     }
-    p.rect_stroke(
-        r,
-        9.0,
-        Stroke::new(1.0, Color32::from_white_alpha(46)),
-        StrokeKind::Inside,
-    );
+    p.rect_stroke(r, R_WIDGET, Stroke::new(1.0, edge), StrokeKind::Inside);
     if resp.has_focus() {
-        focus_ring(p, r, 9.0);
+        focus_ring(p, r, R_WIDGET);
     }
-    let x = r.center().x - (words.size().x + 22.0) / 2.0;
-    icon_at(
-        p,
-        pos2(x + 7.0, r.center().y),
-        glyph,
-        13.0,
-        pal::on_accent(),
-    );
+    let lead = if glyph.is_some() { 22.0 } else { 0.0 };
+    let x = r.center().x - (words.size().x + lead) / 2.0;
+    if let Some(glyph) = glyph {
+        icon_at(
+            p,
+            pos2(x + 7.0, r.center().y),
+            glyph,
+            13.0,
+            if primary { ink } else { pal::muted() },
+        );
+    }
     p.galley(
-        pos2(x + 22.0, r.center().y - words.size().y / 2.0),
+        pos2(x + lead, r.center().y - words.size().y / 2.0),
         words,
-        pal::on_accent(),
+        ink,
     );
     resp
 }
 
-/// An on/off switch; true when it was clicked.
-pub fn switch(ui: &mut Ui, on: &mut bool, name: &str) -> bool {
+/// How far a job has come, as a thin bar the width of the place.
+pub fn progress(ui: &mut Ui, k: f32) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    ui.painter().rect_filled(r, 3.0, pal::hover());
+    let done = Rect::from_min_size(r.min, vec2(r.width() * k.clamp(0.0, 1.0), r.height()));
+    ui.painter().rect_filled(done, 3.0, pal::accent());
+}
+
+/// An on/off toggle; true when it was clicked.
+pub fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(44.0, 24.0), Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -470,7 +530,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool, name: &str) -> bool {
 
 /// A row of choices where one is picked; true when another one was.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &str)]) -> bool {
-    let font = FontId::proportional(13.0);
+    let font = body(-1.0);
     let layout = |name: &str| {
         ui.painter()
             .layout_no_wrap(name.to_owned(), font.clone(), Color32::PLACEHOLDER)
@@ -478,7 +538,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &
     let words: Vec<_> = items.iter().map(|i| layout(i.1)).collect();
     let width = words.iter().map(|g| g.size().x + 26.0).sum::<f32>() + 6.0;
     let (r, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
-    ui.painter().rect_filled(r, 9.0, pal::trough());
+    ui.painter().rect_filled(r, R_WIDGET, pal::trough());
     let mut x = r.min.x + 3.0;
     let mut changed = false;
     for (g, (choice, name)) in words.into_iter().zip(items) {
@@ -493,12 +553,12 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &
         }
         let p = ui.painter();
         if on {
-            p.rect_filled(cell, 7.0, pal::accent());
+            p.rect_filled(cell, R_WIDGET, pal::accent());
         } else if resp.hovered() {
-            p.rect_filled(cell, 7.0, pal::hover());
+            p.rect_filled(cell, R_WIDGET, pal::hover());
         }
         if resp.has_focus() {
-            focus_ring(p, cell, 7.0);
+            focus_ring(p, cell, R_WIDGET);
         }
         p.galley(
             cell.center() - g.size() / 2.0,
@@ -533,7 +593,7 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, id: egui::Id) ->
         (Stroke::new(1.0, pal::line()), pal::faint())
     };
     ui.painter()
-        .rect(r, 10.0, pal::field(), edge, StrokeKind::Inside);
+        .rect(r, R_WIDGET, pal::field(), edge, StrokeKind::Inside);
     icon_at(
         ui.painter(),
         pos2(r.min.x + 19.0, r.center().y),
@@ -542,7 +602,7 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, id: egui::Id) ->
         ink,
     );
     // The text is only as tall as its line, so it sits in the middle.
-    let font = FontId::proportional(FONT);
+    let font = body(0.0);
     let half = ui
         .painter()
         .layout_no_wrap("Ag".to_owned(), font.clone(), ink)
@@ -593,7 +653,7 @@ pub fn side_head(ui: &mut Ui, text: &str) -> bool {
             pos2(r.min.x + 10.0, r.center().y),
             Align2::LEFT_CENTER,
             text,
-            semibold(12.5),
+            bold(-1.0),
             pal::faint(),
         );
     }
@@ -622,17 +682,22 @@ pub fn nav(
     let small = r.width() < ICONS_ONLY;
     let p = ui.painter();
     if on {
-        p.rect_filled(r, 9.0, pal::accent_soft());
+        p.rect_filled(r, R_WIDGET, pal::accent_soft());
         p.rect_filled(
             Rect::from_center_size(pos2(r.min.x + 1.5, r.center().y), vec2(3.0, 16.0)),
             2.0,
             pal::accent(),
         );
     } else if resp.hovered() {
-        p.rect_filled(r, 9.0, pal::hover());
+        p.rect_filled(r, R_WIDGET, pal::hover());
     }
     if resp.has_focus() {
-        p.rect_stroke(r, 9.0, Stroke::new(1.5, pal::accent()), StrokeKind::Inside);
+        p.rect_stroke(
+            r,
+            R_WIDGET,
+            Stroke::new(1.5, pal::accent()),
+            StrokeKind::Inside,
+        );
     }
     let usual = if on { pal::blue() } else { pal::muted() };
     let x = if small { r.center().x } else { r.min.x + 22.0 };
@@ -649,9 +714,9 @@ pub fn nav(
         return clicked;
     }
     let (font, ink) = if on {
-        (semibold(14.0), pal::text())
+        (bold(0.0), pal::text())
     } else {
-        (FontId::proportional(14.0), pal::muted())
+        (body(0.0), pal::muted())
     };
     one_line(
         p,
@@ -665,23 +730,11 @@ pub fn nav(
     match tail {
         Tail::Nothing => {}
         Tail::Count(n) => {
-            p.text(
-                end,
-                Align2::RIGHT_CENTER,
-                n,
-                FontId::proportional(12.0),
-                pal::faint(),
-            );
+            p.text(end, Align2::RIGHT_CENTER, n, body(-2.0), pal::faint());
         }
         Tail::Beta => beta(p, end + vec2(4.0, 0.0)),
         Tail::CountBeta(n) => {
-            let count = p.text(
-                end,
-                Align2::RIGHT_CENTER,
-                n,
-                FontId::proportional(12.0),
-                pal::faint(),
-            );
+            let count = p.text(end, Align2::RIGHT_CENTER, n, body(-2.0), pal::faint());
             beta(p, pos2(count.min.x - 6.0, end.y));
         }
         Tail::Dot => {
@@ -698,7 +751,7 @@ pub fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(pal::card())
         .stroke(Stroke::new(1.0, pal::line()))
-        .corner_radius(12.0)
+        .corner_radius(R_CARD)
         .inner_margin(Margin::symmetric(16, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -708,11 +761,7 @@ pub fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 
 pub fn section(ui: &mut Ui, title: &str) {
     ui.add_space(8.0);
-    ui.label(
-        RichText::new(title)
-            .font(semibold(13.0))
-            .color(pal::muted()),
-    );
+    ui.label(RichText::new(title).font(bold(-1.0)).color(pal::muted()));
 }
 
 pub fn divider(ui: &mut Ui) {
@@ -876,7 +925,7 @@ pub fn stepper(
         r.center(),
         Align2::CENTER_CENTER,
         *value,
-        FontId::proportional(13.0),
+        body(-1.0),
         pal::text(),
     );
     if icon_button(ui, *value > *range.start(), ic::MINUS, names[0]).clicked() {
@@ -884,36 +933,6 @@ pub fn stepper(
     }
     *value = value.clamp(*range.start(), *range.end());
     *value != was
-}
-
-/// A button with an icon before its words.
-pub fn open_button(ui: &mut Ui, text: &str) -> bool {
-    let words =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), FontId::proportional(13.0), pal::text());
-    let (r, resp) = ui.allocate_exact_size(vec2(words.size().x + 50.0, 32.0), Sense::click());
-    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, text));
-    let hot = resp.hovered() || resp.has_focus();
-    let (fill, edge) = if hot {
-        (pal::hover(), pal::accent_edge())
-    } else {
-        (pal::button(), pal::line())
-    };
-    ui.painter()
-        .rect(r, 8.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
-    icon_at(
-        ui.painter(),
-        pos2(r.min.x + 20.0, r.center().y),
-        ic::OPEN,
-        13.0,
-        pal::muted(),
-    );
-    ui.painter().galley(
-        pos2(r.min.x + 36.0, r.center().y - words.size().y / 2.0),
-        words,
-        pal::text(),
-    );
-    resp.clicked()
 }
 
 /// A mark in a soft circle of its colour.
@@ -930,9 +949,10 @@ pub fn slider_look(ui: &mut Ui) {
     ui.visuals_mut().selection.bg_fill = pal::accent();
 }
 
-pub fn switch_row(ui: &mut Ui, title: &str, hint: &str, on: &mut bool) -> bool {
+/// A setting with a toggle; true when it was clicked.
+pub fn toggle_row(ui: &mut Ui, title: &str, hint: &str, on: &mut bool) -> bool {
     let mut hit = false;
-    row(ui, title, hint, |ui| hit = switch(ui, on, title));
+    row(ui, title, hint, |ui| hit = toggle(ui, on, title));
     hit
 }
 
