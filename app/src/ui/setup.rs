@@ -69,7 +69,7 @@ impl Setup {
                     (_, true) => "Update NetScan",
                     _ => "Install NetScan",
                 };
-                heading(ui, text, 22.0);
+                heading(ui, text, HEADING);
                 muted(ui, &format!("Version {}", env!("CARGO_PKG_VERSION")));
             });
         });
@@ -217,7 +217,7 @@ fn message(ui: &mut Ui, glyph: char, colour: Color32, title: &str, more: &str) {
     ui.vertical_centered(|ui| {
         medal(ui, glyph, colour, 72.0);
         ui.add_space(6.0);
-        heading(ui, title, 17.0);
+        heading(ui, title, SUBHEAD);
         if !more.is_empty() {
             muted(ui, more);
         }

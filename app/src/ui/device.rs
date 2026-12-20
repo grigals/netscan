@@ -173,7 +173,7 @@ impl App {
                         ui.horizontal(|ui| {
                             let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
                             tile(ui.painter(), r, &dev);
-                            heading(ui, &name_of(&dev), 18.0);
+                            heading(ui, &name_of(&dev), SUBHEAD);
                             let state = if !dev.active {
                                 "Offline"
                             } else if dev.unstable() {
@@ -181,7 +181,11 @@ impl App {
                             } else {
                                 "Online"
                             };
-                            ui.label(RichText::new(state).color(state_colour(&dev)).size(12.5));
+                            ui.label(
+                                RichText::new(state)
+                                    .color(state_colour(&dev))
+                                    .font(body(-1.0)),
+                            );
                             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                                 done = close_button(ui);
                                 watch = star_button(ui, store::watches(&self.cfg.watch, &dev));
@@ -279,7 +283,7 @@ fn detail(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
         pos2(r.min.x, r.center().y),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(FONT),
+        body(0.0),
         pal::muted(),
     );
     let mut child = ui.new_child(
@@ -299,7 +303,7 @@ fn problem_card(ui: &mut Ui, p: &crate::problems::Problem) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
         icon_at(ui.painter(), r.center(), ic::PROBLEM, 15.0, pal::red());
-        heading_beta(ui, p.kind.title(), 13.0);
+        heading_beta(ui, p.kind.title(), -1.0);
     });
     ui.add(egui::Label::new(&p.text).wrap());
     ui.add_space(2.0);
@@ -316,7 +320,7 @@ pub fn ms(x: Option<u32>) -> String {
 fn ping_card(ui: &mut Ui, v: &[Option<u32>], active: bool) {
     let s = summary(v);
     ui.horizontal(|ui| {
-        heading(ui, "Live ping", 13.0);
+        heading(ui, "Live ping", -1.0);
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             muted(ui, "last 60 pings")
         });
@@ -343,14 +347,14 @@ fn ping_card(ui: &mut Ui, v: &[Option<u32>], active: bool) {
             pos2(x, r.min.y + 8.0),
             Align2::LEFT_CENTER,
             name,
-            FontId::proportional(11.0),
+            body(-2.0),
             pal::muted(),
         );
         ui.painter().text(
             pos2(x, r.min.y + 27.0),
             Align2::LEFT_CENTER,
             text,
-            semibold(16.0),
+            bold(2.0),
             *color,
         );
     }
@@ -381,7 +385,7 @@ fn graph(ui: &mut Ui, v: &[Option<u32>], active: bool) {
             pos2(plot.min.x - 8.0, y),
             Align2::RIGHT_CENTER,
             t,
-            FontId::proportional(10.5),
+            body(-2.0),
             pal::muted(),
         );
     }
@@ -395,7 +399,7 @@ fn graph(ui: &mut Ui, v: &[Option<u32>], active: bool) {
             plot.center(),
             Align2::CENTER_CENTER,
             t,
-            FontId::proportional(13.0),
+            body(-1.0),
             pal::muted(),
         );
         return;

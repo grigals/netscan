@@ -423,9 +423,9 @@ impl App {
                             ui.add_space(18.0);
                             let (_, _, name, about, beta) = PAGES[set.page as usize];
                             if beta {
-                                heading_beta(ui, name, 22.0);
+                                heading_beta(ui, name, HEADING);
                             } else {
-                                heading(ui, name, 22.0);
+                                heading(ui, name, HEADING);
                             }
                             muted(ui, about);
                             ui.add_space(8.0);
@@ -1405,7 +1405,7 @@ fn shortcuts(ui: &mut Ui) -> bool {
         group(ui, |ui| {
             for (what, key) in &after[..end] {
                 row(ui, what, "", |ui| {
-                    ui.label(RichText::new(*key).font(semibold(13.0)).color(pal::muted()));
+                    ui.label(RichText::new(*key).font(bold(-1.0)).color(pal::muted()));
                 });
             }
         });
@@ -1423,7 +1423,7 @@ fn about_head(ui: &mut Ui) {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.add_space(4.0);
-            heading(ui, "NetScan", 20.0);
+            heading(ui, "NetScan", SUBHEAD);
             muted(
                 ui,
                 &format!(
@@ -1508,7 +1508,7 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
                     ui.painter(),
                     words - vec2(0.0, 9.0),
                     &title,
-                    semibold(14.0),
+                    bold(0.0),
                     pal::text(),
                     room,
                 );
@@ -1516,7 +1516,7 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
                     ui.painter(),
                     words + vec2(0.0, 10.0),
                     &more,
-                    FontId::proportional(12.0),
+                    body(-2.0),
                     pal::faint(),
                     room,
                 );
@@ -1573,7 +1573,7 @@ fn findings(ui: &mut Ui, main: Rect, set: &mut Settings) {
                 .show(ui, |ui| {
                     page_column(ui, |ui| {
                         ui.add_space(18.0);
-                        heading(ui, "Settings", 22.0);
+                        heading(ui, "Settings", HEADING);
                         muted(
                             ui,
                             if list.is_empty() {
@@ -1688,7 +1688,7 @@ fn column_list(ui: &mut Ui, cols: &mut Vec<store::ColumnSetup>) -> bool {
             pos2(r.min.x + 32.0, r.center().y),
             Align2::LEFT_CENTER,
             title,
-            FontId::proportional(14.0),
+            body(0.0),
             colour,
         );
         let place = Rect::from_min_max(pos2(r.max.x - 60.0, r.min.y), r.max);

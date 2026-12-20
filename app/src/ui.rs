@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-const FONT: f32 = 13.5;
 /// The smallest window.
 pub const LEAST: [f32; 2] = [760.0, 420.0];
 
@@ -35,7 +34,7 @@ mod widgets;
 use device::Properties;
 use settings::{Page, Settings};
 use top::Show;
-use widgets::{semibold, star, tile};
+use widgets::{HEADING, body, bold, star, tile};
 
 /// The setting the columns are chosen with; their menu leads there.
 const COLUMNS_TITLE: &str = "Columns and their order";
@@ -223,9 +222,6 @@ fn look(ctx: &egui::Context) {
     // These keys change the text of the list instead.
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     ctx.all_styles_mut(|st| {
-        for id in st.text_styles.values_mut() {
-            id.size = FONT;
-        }
         st.spacing.scroll = egui::style::ScrollStyle::thin();
         st.spacing.scroll.content_margin = egui::Margin::ZERO;
         st.spacing.scroll.bar_inner_margin = 0.0;
@@ -276,6 +272,16 @@ fn watch_settings(ctx: egui::Context, tell: mpsc::Sender<Config>) {
 /// Colours of egui's own parts, for the light or the dark look.
 fn paint(ctx: &egui::Context) {
     ctx.all_styles_mut(|st| {
+        use egui::TextStyle::{Body, Button, Heading, Monospace, Small};
+        for (style, font) in [
+            (Body, body(0.0)),
+            (Button, body(0.0)),
+            (Small, body(-2.0)),
+            (Heading, bold(HEADING)),
+            (Monospace, FontId::monospace(pal::size() - 0.5)),
+        ] {
+            st.text_styles.insert(style, font);
+        }
         st.visuals = if pal::is_dark() {
             egui::Visuals::dark()
         } else {
@@ -871,7 +877,7 @@ impl App {
 
     fn table(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         let z = Sizes::of(&self.cfg);
-        let font = FontId::proportional(z.font);
+        let font = body(z.step);
         if self.auto_size {
             self.auto_size = false;
             for k in 0..self.cfg.columns.len() {
@@ -1056,9 +1062,9 @@ impl App {
                             }
                             _ => pal::text(),
                         };
-                        let bold = semibold(z.font);
+                        let heavy = bold(z.step);
                         let font = if c.col == Col::Ip && row.dev.fresh {
-                            &bold
+                            &heavy
                         } else {
                             &font
                         };
@@ -1193,9 +1199,9 @@ impl App {
             }
             let on = self.cfg.sort == c.col;
             let (f, color) = if on {
-                (semibold(z.font - 1.5), pal::text())
+                (bold(-2.0), pal::text())
             } else {
-                (FontId::proportional(z.font - 1.5), pal::muted())
+                (body(-2.0), pal::muted())
             };
             cell_text(&painter, r, 7.0, c.col.title(), &f, color);
             if self.cfg.sort == c.col {
@@ -1291,14 +1297,7 @@ impl App {
             Stroke::new(1.0, pal::accent()),
             StrokeKind::Inside,
         );
-        cell_text(
-            &painter,
-            ghost,
-            8.0,
-            title,
-            &semibold(z.font - 1.5),
-            pal::text(),
-        );
+        cell_text(&painter, ghost, 8.0, title, &bold(-2.0), pal::text());
         if !dropped {
             return false;
         }
@@ -1534,7 +1533,8 @@ impl eframe::App for App {
 /// The sizes of the list, by text size and compactness.
 #[derive(Clone, Copy)]
 struct Sizes {
-    font: f32,
+    /// How far the list text is from the base size.
+    step: f32,
     row: f32,
     head: f32,
     tile: f32,
@@ -1563,13 +1563,13 @@ impl Sizes {
         .round();
         let star = font - 0.5;
         Sizes {
-            font,
+            step: font - cfg.text_size,
             row,
             head: (font + 20.5).round().min(row.max(26.0)),
             tile,
             star,
             first: 8.0 + tile + star + 22.0,
-            wide: font / FONT,
+            wide: font / store::TEXT_SIZE,
         }
     }
 }
@@ -1605,7 +1605,7 @@ fn empty_note(p: &egui::Painter, list: Rect, text: &str) {
     const MAX_WIDTH: f32 = 460.0;
     let mut job = egui::text::LayoutJob::simple(
         text.to_owned(),
-        FontId::proportional(14.0),
+        body(0.0),
         pal::faint(),
         (list.width() - 2.0 * SIDE_GAP).clamp(1.0, MAX_WIDTH),
     );
@@ -1628,7 +1628,7 @@ fn title_bar(ui: &mut Ui, bar: Rect) {
         pos2(bar.min.x + 41.0, bar.center().y),
         Align2::LEFT_CENTER,
         "NetScan",
-        semibold(13.0),
+        bold(-1.0),
         pal::text(),
     );
 }
@@ -1874,7 +1874,11 @@ mod tests {
             };
             let (small, large) = (at(*store::TEXT_SIZES.start()), at(*store::TEXT_SIZES.end()));
             assert!(small.row < large.row && small.wide < large.wide);
-            assert!(small.row > small.font && small.tile < small.row && large.tile < large.row);
+            assert!(
+                small.row > *store::TEXT_SIZES.start()
+                    && small.tile < small.row
+                    && large.tile < large.row
+            );
         }
     }
 }
