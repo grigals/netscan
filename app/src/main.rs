@@ -12,6 +12,7 @@ mod networks;
 mod problems;
 mod route;
 mod speedtest;
+mod ssh;
 mod store;
 mod ui;
 mod update;

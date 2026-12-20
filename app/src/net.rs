@@ -558,15 +558,33 @@ pub const RISKY_PORTS: [(u16, &str); 12] = [
 const PORT_MS: u64 = 400;
 const PORT_STACK: usize = 64 * 1024;
 
+/// Where SSH servers listen: the usual port first, then the common stand-in.
+pub const SSH_PORTS: [u16; 2] = [22, 2222];
+/// Time an SSH server gets to say hello once connected; some look up the caller's name first.
+const BANNER_MS: u64 = 1500;
+/// Every SSH server opens with this (RFC 4253, section 4.2).
+const SSH_HELLO: &[u8] = b"SSH-";
+
 /// Which of the risky ports at `ip` take a connection, in the order of `RISKY_PORTS`.
 pub fn open_ports(ip: u32) -> Vec<u16> {
+    let ports = RISKY_PORTS.map(|(port, _)| port);
+    passing(ip, &ports, takes_connection)
+}
+
+/// The first port in `SSH_PORTS` where an SSH server answers, if any.
+pub fn ssh_port(ip: u32) -> Option<u16> {
+    passing(ip, &SSH_PORTS, speaks_ssh).first().copied()
+}
+
+/// The ports at `ip` that pass `test`, tried all at once, in the order given.
+fn passing(ip: u32, ports: &[u16], test: fn(u32, u16) -> bool) -> Vec<u16> {
     std::thread::scope(|scope| {
-        let tries: Vec<_> = RISKY_PORTS
+        let tries: Vec<_> = ports
             .iter()
-            .map(|&(port, _)| {
+            .map(|&port| {
                 let t = std::thread::Builder::new()
                     .stack_size(PORT_STACK)
-                    .spawn_scoped(scope, move || takes_connection(ip, port));
+                    .spawn_scoped(scope, move || test(ip, port));
                 (port, t)
             })
             .collect();
@@ -576,7 +594,7 @@ pub fn open_ports(ip: u32) -> Vec<u16> {
                 let open = match t {
                     Ok(h) => h.join().unwrap_or(false),
                     // No thread to spare: ask here instead.
-                    Err(_) => takes_connection(ip, port),
+                    Err(_) => test(ip, port),
                 };
                 open.then_some(port)
             })
@@ -584,9 +602,32 @@ pub fn open_ports(ip: u32) -> Vec<u16> {
     })
 }
 
-fn takes_connection(ip: u32, port: u16) -> bool {
+fn connect(ip: u32, port: u16) -> Option<TcpStream> {
     let to = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::from(ip), port));
-    TcpStream::connect_timeout(&to, Duration::from_millis(PORT_MS)).is_ok()
+    TcpStream::connect_timeout(&to, Duration::from_millis(PORT_MS)).ok()
+}
+
+fn takes_connection(ip: u32, port: u16) -> bool {
+    connect(ip, port).is_some()
+}
+
+/// Is it an SSH server, not just any service on that port? It speaks first, so only
+/// its greeting is read; nothing is sent.
+fn speaks_ssh(ip: u32, port: u16) -> bool {
+    let Some(mut s) = connect(ip, port) else {
+        return false;
+    };
+    if s.set_read_timeout(Some(Duration::from_millis(BANNER_MS)))
+        .is_err()
+    {
+        return false;
+    }
+    let mut got = [0u8; SSH_HELLO.len()];
+    s.read_exact(&mut got).is_ok() && is_ssh_hello(&got)
+}
+
+fn is_ssh_hello(start: &[u8]) -> bool {
+    start.starts_with(SSH_HELLO)
 }
 
 /// The service a risky port belongs to.
@@ -975,6 +1016,25 @@ mod tests {
             assert_eq!(port_service(port), name);
         }
         assert_eq!(port_service(1), "unknown");
+    }
+
+    #[test]
+    fn only_an_ssh_greeting_counts_as_ssh() {
+        assert!(is_ssh_hello(b"SSH-"));
+        assert!(is_ssh_hello(b"SSH-2.0-OpenSSH_9.6"));
+        assert!(!is_ssh_hello(b"HTTP"));
+        assert!(!is_ssh_hello(b"SSH"));
+        assert!(!is_ssh_hello(b""));
+    }
+
+    #[test]
+    fn no_ssh_port_is_also_a_risky_one() {
+        // SSH is how devices should be reached; it must not raise an issue.
+        assert!(
+            SSH_PORTS
+                .iter()
+                .all(|p| !RISKY_PORTS.iter().any(|(r, _)| r == p))
+        );
     }
 
     #[test]
