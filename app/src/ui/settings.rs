@@ -10,6 +10,7 @@ use crate::store::{Glass, NetworkSetup, Theme};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     General,
+    Appearance,
     List,
     Scanning,
     Notifications,
@@ -25,7 +26,7 @@ pub enum Page {
 /// Page, icon, name, what it is for, and whether it is still hardly tested. The order is the
 /// one all grigals apps share: General, Appearance, the app's own pages, Shortcuts, Backup and
 /// files, Updates, About.
-const PAGES: [(Page, char, &str, &str, bool); 11] = [
+const PAGES: [(Page, char, &str, &str, bool); 12] = [
     (
         Page::General,
         ic::SETTINGS,
@@ -34,10 +35,17 @@ const PAGES: [(Page, char, &str, &str, bool); 11] = [
         false,
     ),
     (
-        Page::List,
+        Page::Appearance,
         ic::BRUSH,
         "Appearance",
-        "Glass, colours and the list",
+        "Theme, colours, glass and text size",
+        false,
+    ),
+    (
+        Page::List,
+        ic::COMPACT,
+        "List",
+        "Rows, columns and the mini monitor",
         false,
     ),
     (
@@ -106,7 +114,7 @@ const PAGES: [(Page, char, &str, &str, bool); 11] = [
 ];
 
 /// The settings that can be looked for. The keys of the Shortcuts page come from `KEYS`.
-const TITLES: [(Page, &[&str]); 11] = [
+const TITLES: [(Page, &[&str]); 12] = [
     (
         Page::General,
         &[
@@ -116,7 +124,7 @@ const TITLES: [(Page, &[&str]); 11] = [
         ],
     ),
     (
-        Page::List,
+        Page::Appearance,
         &[
             "Theme",
             "Accent colour",
@@ -124,6 +132,11 @@ const TITLES: [(Page, &[&str]); 11] = [
             "Glass",
             "See-through",
             "Text size",
+        ],
+    ),
+    (
+        Page::List,
+        &[
             "Compact list",
             "Striped rows",
             "Grid lines",
@@ -431,7 +444,8 @@ impl App {
                             ui.add_space(8.0);
                             dirty |= match set.page {
                                 Page::General => self.general(ui, &mut set),
-                                Page::List => self.list_look(ui, &mut set, cmds),
+                                Page::Appearance => self.appearance(ui, &mut set),
+                                Page::List => self.list_look(ui, cmds),
                                 Page::Scanning => self.scanning(ui, &mut set),
                                 Page::Notifications => self.notifications(ui, &mut set),
                                 Page::Watch => self.watch_list(ui, &mut set),
@@ -1228,12 +1242,12 @@ impl App {
         d
     }
 
-    fn list_look(&mut self, ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) -> bool {
+    fn appearance(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         section(ui, "Colours");
         let mut d = self.colours(ui, set);
         section(ui, "Glass");
         d |= self.glass(ui);
-        section(ui, "List");
+        section(ui, "Text");
         group(ui, |ui| {
             row(
                 ui,
@@ -1244,6 +1258,13 @@ impl App {
                     d |= stepper(ui, &mut self.cfg.text_size, store::TEXT_SIZES, 0.5, names);
                 },
             );
+        });
+        d
+    }
+
+    fn list_look(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) -> bool {
+        let mut d = false;
+        group(ui, |ui| {
             d |= toggle_row(
                 ui,
                 "Compact list",
@@ -1764,7 +1785,7 @@ mod tests {
         assert!(look_for("bar status") == [(Page::List, "Status bar")]);
         assert!(look_for("updates").iter().all(|f| f.0 == Page::Updates));
         assert!(look_for("no such setting").is_empty());
-        assert!(look_for("see-through") == [(Page::List, "See-through")]);
+        assert!(look_for("see-through") == [(Page::Appearance, "See-through")]);
     }
 
     #[test]
@@ -1786,6 +1807,7 @@ mod tests {
         let shared = [
             "General",
             "Appearance",
+            "List",
             "Shortcuts",
             "Backup and files",
             "Updates",
@@ -1796,6 +1818,7 @@ mod tests {
             (at("General"), at("Appearance"), at("About")),
             (0, 1, names.len() - 1)
         );
+        assert_eq!(at("Backup and files") + 1, at("Updates"));
     }
 
     #[test]
