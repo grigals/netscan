@@ -80,7 +80,7 @@ impl Setup {
         ui.spacing_mut().item_spacing.y = 8.0;
         if self.remove {
             group(ui, |ui| {
-                switch_row(
+                toggle_row(
                     ui,
                     "Delete my settings and devices too",
                     "Off: they are kept for next time",
@@ -91,9 +91,9 @@ impl Setup {
         }
         group(ui, |ui| {
             if !self.update {
-                switch_row(ui, "Shortcut on the desktop", "", &mut self.options.desktop);
+                toggle_row(ui, "Shortcut on the desktop", "", &mut self.options.desktop);
             }
-            switch_row(ui, "Open NetScan when done", "", &mut self.options.launch);
+            toggle_row(ui, "Open NetScan when done", "", &mut self.options.launch);
         });
         muted(ui, "Installs for you only; no administrator needed.");
         if self.update {
@@ -141,7 +141,7 @@ impl Setup {
         match &*stage {
             Stage::Working => false,
             Stage::Done(exe) => {
-                let done = primary(ui, ic::ONLINE, "Finish", None).clicked() || enter;
+                let done = button(ui, Some(ic::ONLINE), "Finish", Look::Primary).clicked() || enter;
                 if done {
                     match (exe, &self.places) {
                         (Some(exe), _) if self.options.launch => install::launch(exe),
@@ -160,7 +160,7 @@ impl Setup {
                     (_, _, true) => (ic::SYNC, "Update"),
                     _ => (ic::DOWNLOAD, "Install"),
                 };
-                let start = primary(ui, glyph, text, None).clicked() || enter;
+                let start = button(ui, Some(glyph), text, Look::Primary).clicked() || enter;
                 let cancel = ui
                     .add(Button::new("Cancel").min_size(vec2(88.0, 36.0)))
                     .clicked();

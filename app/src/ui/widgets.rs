@@ -407,21 +407,56 @@ pub fn star_button(ui: &mut Ui, on: bool) -> bool {
     .clicked()
 }
 
-/// The one button that matters most; `filled` is how far its work has come, if it runs.
-pub fn primary(ui: &mut Ui, glyph: char, text: &str, filled: Option<f32>) -> Response {
-    let words = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), bold(-1.0), pal::on_accent());
+/// Which of the two buttons: the one that matters most, or any other.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Look {
+    Primary,
+    Secondary,
+}
+
+/// A button with an optional icon before its words.
+pub fn button(ui: &mut Ui, glyph: Option<char>, label: &str, look: Look) -> Response {
+    paint_button(ui, glyph, label, look, None)
+}
+
+/// The primary button of a job that runs; `filled` is how far it has come.
+pub fn working_button(ui: &mut Ui, glyph: char, label: &str, filled: Option<f32>) -> Response {
+    paint_button(ui, Some(glyph), label, Look::Primary, filled)
+}
+
+fn paint_button(
+    ui: &mut Ui,
+    glyph: Option<char>,
+    text: &str,
+    look: Look,
+    filled: Option<f32>,
+) -> Response {
+    let primary = look == Look::Primary;
+    let ink = if primary {
+        pal::on_accent()
+    } else {
+        pal::text()
+    };
+    let font = if primary { bold(-1.0) } else { body(-1.0) };
+    let words = ui.painter().layout_no_wrap(text.to_owned(), font, ink);
+    let (height, least) = if primary { (36.0, 88.0) } else { (32.0, 0.0) };
     let (r, resp) = ui.allocate_exact_size(
-        vec2((words.size().x + 50.0).max(88.0), 36.0),
+        vec2(
+            (words.size().x + if glyph.is_some() { 50.0 } else { 28.0 }).max(least),
+            height,
+        ),
         Sense::click(),
     );
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, text));
     let hot = resp.hovered() || resp.has_focus();
-    let fill = if hot {
-        pal::mix(pal::accent(), Color32::WHITE, 0.14)
-    } else {
-        pal::accent()
+    let (fill, edge) = match (primary, hot) {
+        (true, true) => (
+            pal::mix(pal::accent(), Color32::WHITE, 0.14),
+            Color32::from_white_alpha(46),
+        ),
+        (true, false) => (pal::accent(), Color32::from_white_alpha(46)),
+        (false, true) => (pal::hover(), pal::accent_edge()),
+        (false, false) => (pal::button(), pal::line()),
     };
     let p = ui.painter();
     if let Some(part) = filled {
@@ -432,33 +467,31 @@ pub fn primary(ui: &mut Ui, glyph: char, text: &str, filled: Option<f32>) -> Res
     } else {
         p.rect_filled(r, R_WIDGET, fill);
     }
-    p.rect_stroke(
-        r,
-        R_WIDGET,
-        Stroke::new(1.0, Color32::from_white_alpha(46)),
-        StrokeKind::Inside,
-    );
+    p.rect_stroke(r, R_WIDGET, Stroke::new(1.0, edge), StrokeKind::Inside);
     if resp.has_focus() {
         focus_ring(p, r, R_WIDGET);
     }
-    let x = r.center().x - (words.size().x + 22.0) / 2.0;
-    icon_at(
-        p,
-        pos2(x + 7.0, r.center().y),
-        glyph,
-        13.0,
-        pal::on_accent(),
-    );
+    let lead = if glyph.is_some() { 22.0 } else { 0.0 };
+    let x = r.center().x - (words.size().x + lead) / 2.0;
+    if let Some(glyph) = glyph {
+        icon_at(
+            p,
+            pos2(x + 7.0, r.center().y),
+            glyph,
+            13.0,
+            if primary { ink } else { pal::muted() },
+        );
+    }
     p.galley(
-        pos2(x + 22.0, r.center().y - words.size().y / 2.0),
+        pos2(x + lead, r.center().y - words.size().y / 2.0),
         words,
-        pal::on_accent(),
+        ink,
     );
     resp
 }
 
-/// An on/off switch; true when it was clicked.
-pub fn switch(ui: &mut Ui, on: &mut bool, name: &str) -> bool {
+/// An on/off toggle; true when it was clicked.
+pub fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(44.0, 24.0), Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -894,41 +927,6 @@ pub fn stepper(
     *value != was
 }
 
-/// A button with an icon before its words.
-pub fn open_button(ui: &mut Ui, text: &str) -> bool {
-    let words = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), body(-1.0), pal::text());
-    let (r, resp) = ui.allocate_exact_size(vec2(words.size().x + 50.0, 32.0), Sense::click());
-    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, text));
-    let hot = resp.hovered() || resp.has_focus();
-    let (fill, edge) = if hot {
-        (pal::hover(), pal::accent_edge())
-    } else {
-        (pal::button(), pal::line())
-    };
-    ui.painter().rect(
-        r,
-        R_WIDGET,
-        fill,
-        Stroke::new(1.0, edge),
-        StrokeKind::Inside,
-    );
-    icon_at(
-        ui.painter(),
-        pos2(r.min.x + 20.0, r.center().y),
-        ic::OPEN,
-        13.0,
-        pal::muted(),
-    );
-    ui.painter().galley(
-        pos2(r.min.x + 36.0, r.center().y - words.size().y / 2.0),
-        words,
-        pal::text(),
-    );
-    resp.clicked()
-}
-
 /// A mark in a soft circle of its colour.
 pub fn medal(ui: &mut Ui, glyph: char, c: Color32, size: f32) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
@@ -943,9 +941,10 @@ pub fn slider_look(ui: &mut Ui) {
     ui.visuals_mut().selection.bg_fill = pal::accent();
 }
 
-pub fn switch_row(ui: &mut Ui, title: &str, hint: &str, on: &mut bool) -> bool {
+/// A setting with a toggle; true when it was clicked.
+pub fn toggle_row(ui: &mut Ui, title: &str, hint: &str, on: &mut bool) -> bool {
     let mut hit = false;
-    row(ui, title, hint, |ui| hit = switch(ui, on, title));
+    row(ui, title, hint, |ui| hit = toggle(ui, on, title));
     hit
 }
 
