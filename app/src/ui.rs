@@ -28,6 +28,7 @@ mod route;
 mod settings;
 #[cfg(feature = "installer")]
 pub mod setup;
+mod ssh;
 mod top;
 mod widgets;
 
@@ -63,6 +64,7 @@ enum Cmd {
     Properties,
     Route,
     Browser,
+    Ssh,
     Wake,
     Forget,
     Options,
@@ -109,6 +111,7 @@ pub struct App {
     auto_size: bool,
     properties: Option<Properties>,
     route: Option<route::RouteWindow>,
+    ssh: Option<ssh::SshAsk>,
     settings: Option<Settings>,
     show: Show,
     /// How many devices each filter has.
@@ -376,6 +379,7 @@ impl App {
             auto_size: false,
             properties: None,
             route: None,
+            ssh: None,
             settings: None,
             show: Show::All,
             counts: [0; Show::EVERY.len()],
@@ -434,6 +438,10 @@ impl App {
                 }
             }
             Some("route") => app.open_route(&cc.egui_ctx, net::parse_ip("203.0.113.9")),
+            Some("ssh") => {
+                let list = app.s.state().devices.clone();
+                app.ask_ssh_first(&list);
+            }
             _ => {}
         }
         app
@@ -603,6 +611,7 @@ impl App {
                     win::open(&format!("http://{}/", net::ip_str(d.ip)));
                 }
             }
+            Cmd::Ssh => self.ask_ssh(),
             Cmd::Wake => self.wake(),
             Cmd::Forget => {
                 let gone = std::mem::take(&mut self.selected);
@@ -787,11 +796,17 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context, cmds: &mut Vec<Cmd>) {
-        let dialog = self.properties.is_some() || self.settings.is_some() || self.route.is_some();
+        let dialog = self.properties.is_some()
+            || self.settings.is_some()
+            || self.route.is_some()
+            || self.ssh.is_some();
         let hit = |m: Modifiers, k: Key| {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
         };
-        if hit(Modifiers::NONE, Key::Escape) && self.route.take().is_none() {
+        if hit(Modifiers::NONE, Key::Escape)
+            && self.ssh.take().is_none()
+            && self.route.take().is_none()
+        {
             // What lies on top goes first.
             if self.properties.is_none() {
                 self.close_settings();
@@ -1100,6 +1115,7 @@ impl App {
                             fresh: picked().any(|r| r.dev.fresh),
                             any_new: self.counts[Show::New as usize] > 0,
                             issue: row.dev.problem.as_ref().map(|p| p.kind),
+                            ssh: row.dev.active && row.dev.ssh.is_some(),
                         };
                         row_menu(ui, &about, cmds)
                     });
@@ -1386,6 +1402,7 @@ impl App {
     fn dialogs(&mut self, ctx: &egui::Context) {
         self.properties_dialog(ctx);
         self.route_dialog(ctx);
+        self.ssh_dialog(ctx);
     }
 
     /// Takes the picture for `--screenshot` once the list has settled.
@@ -1709,6 +1726,8 @@ struct RowMenu {
     any_new: bool,
     /// The issue of the right-clicked device, if it has one.
     issue: Option<crate::problems::Kind>,
+    /// An SSH server answered on the right-clicked device.
+    ssh: bool,
 }
 
 fn row_menu(ui: &mut Ui, about: &RowMenu, cmds: &mut Vec<Cmd>) {
@@ -1719,6 +1738,7 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, cmds: &mut Vec<Cmd>) {
         fresh,
         any_new,
         issue,
+        ssh,
     } = *about;
     ui.set_min_width(220.0);
     let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
@@ -1735,6 +1755,7 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, cmds: &mut Vec<Cmd>) {
     let route = item(ui, true, "Trace Route (MTR)...", "", Cmd::Route);
     widgets::beta(ui.painter(), route.right_center() - vec2(6.0, 0.0));
     item(ui, active, "Open In Web Browser", "", Cmd::Browser);
+    item(ui, ssh, "Connect With SSH...", "", Cmd::Ssh);
     let wake = item(ui, true, "Wake Up (Wake-on-LAN)", "", Cmd::Wake);
     widgets::beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));
     ui.separator();

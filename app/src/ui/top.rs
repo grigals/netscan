@@ -263,6 +263,11 @@ impl App {
         item(ui, any, "Copy selected", "Ctrl+C", Cmd::Copy);
         item(ui, rows, "Select all", "Ctrl+A", Cmd::SelectAll);
         item(ui, any, "Deselect all", "Ctrl+D", Cmd::SelectNone);
+        let ssh = self
+            .rows
+            .iter()
+            .any(|r| r.dev.active && r.dev.ssh.is_some() && self.selected.contains(&r.dev.key()));
+        item(ui, ssh, "Connect with SSH...", "", Cmd::Ssh);
         let wake = item(ui, any, "Wake up selected", "", Cmd::Wake);
         beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));
         item(ui, any, "Forget disconnected", "", Cmd::Forget);
