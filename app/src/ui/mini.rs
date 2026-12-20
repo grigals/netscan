@@ -76,7 +76,7 @@ impl Mini {
         let rim = Stroke::new(1.0, pal::rim());
         ui.painter().rect(
             rect,
-            12.0,
+            R_WINDOW,
             pal::alpha(pal::page(), SOLID),
             rim,
             StrokeKind::Inside,
@@ -135,7 +135,7 @@ impl Mini {
 fn line(p: &Painter, r: Rect, d: &Device, v: &[Option<u32>]) {
     const GRAPH: f32 = 76.0;
     const NOW: f32 = 54.0;
-    p.rect_filled(r, 9.0, pal::card());
+    p.rect_filled(r, R_WIDGET, pal::card());
     tile(
         p,
         Rect::from_center_size(pos2(r.min.x + 20.0, r.center().y), Vec2::splat(26.0)),

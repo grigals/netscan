@@ -402,10 +402,15 @@ fn network(ui: &mut Ui, name_and_address: &str) -> Response {
     });
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(r, 9.0, pal::hover());
+        p.rect_filled(r, R_WIDGET, pal::hover());
     }
     if resp.has_focus() {
-        p.rect_stroke(r, 9.0, Stroke::new(1.5, pal::accent()), StrokeKind::Inside);
+        p.rect_stroke(
+            r,
+            R_WIDGET,
+            Stroke::new(1.5, pal::accent()),
+            StrokeKind::Inside,
+        );
     }
     if r.width() < ICONS_ONLY {
         icon_at(p, r.center(), ic::NETWORK, 15.0, pal::faint());

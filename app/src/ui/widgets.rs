@@ -129,7 +129,7 @@ pub fn backdrop(painter: &Painter, rect: Rect, round: f32) {
 pub fn panel(p: &Painter, r: Rect) {
     p.rect(
         r,
-        14.0,
+        R_WINDOW,
         pal::panel(),
         Stroke::new(1.0, pal::line()),
         StrokeKind::Inside,
@@ -206,7 +206,7 @@ pub fn caption_buttons(ui: &mut Ui, bar: Rect) {
         if hot {
             ui.painter().rect_filled(
                 r,
-                7.0,
+                R_WIDGET,
                 if red {
                     Color32::from_rgb(214, 50, 62)
                 } else {
@@ -255,6 +255,15 @@ pub fn resize_edges(ctx: &egui::Context, rect: Rect) {
         ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
     }
 }
+
+// ---------------------------------------------------------------- shapes
+
+/// The only corner radii: windows, menus, widgets, cards and pills.
+pub const R_WINDOW: f32 = 14.0;
+pub const R_MENU: f32 = 10.0;
+pub const R_WIDGET: f32 = 8.0;
+pub const R_CARD: f32 = 12.0;
+pub const R_PILL: f32 = 8.0;
 
 // ---------------------------------------------------------------- text and marks
 
@@ -327,7 +336,7 @@ pub fn pill(p: &Painter, left: Pos2, text: &str, fg: Color32, bg: Color32) -> Re
     let galley = p.layout_no_wrap(text.to_owned(), bold(-2.0), fg);
     let size = galley.size() + PILL_PAD;
     let r = Rect::from_min_size(left - vec2(0.0, size.y / 2.0), size);
-    p.rect_filled(r, 7.0, bg);
+    p.rect_filled(r, R_PILL, bg);
     p.galley(r.center() - galley.size() / 2.0, galley, fg);
     r
 }
@@ -368,7 +377,7 @@ pub fn icon_button(ui: &mut Ui, on: bool, glyph: char, tip: &str) -> Response {
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, on, tip));
     let hot = on && (resp.hovered() || resp.has_focus());
     if hot {
-        ui.painter().rect_filled(r, 8.0, pal::hover());
+        ui.painter().rect_filled(r, R_WIDGET, pal::hover());
     }
     let ink = match (on, hot) {
         (false, _) => pal::faint().gamma_multiply(0.5),
@@ -387,7 +396,7 @@ pub fn star_button(ui: &mut Ui, on: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
     resp.widget_info(|| WidgetInfo::selected(egui::Role::CheckBox, true, on, "Monitor"));
     if resp.hovered() || resp.has_focus() {
-        ui.painter().rect_filled(r, 8.0, pal::hover());
+        ui.painter().rect_filled(r, R_WIDGET, pal::hover());
     }
     star(ui.painter(), r.center(), 16.0, on, resp.hovered());
     resp.on_hover_text(if on {
@@ -416,21 +425,21 @@ pub fn primary(ui: &mut Ui, glyph: char, text: &str, filled: Option<f32>) -> Res
     };
     let p = ui.painter();
     if let Some(part) = filled {
-        p.rect_filled(r, 9.0, pal::mix(fill, Color32::BLACK, 0.3));
+        p.rect_filled(r, R_WIDGET, pal::mix(fill, Color32::BLACK, 0.3));
         let done = Rect::from_min_size(r.min, vec2(r.width() * part, r.height()));
         p.with_clip_rect(done.intersect(p.clip_rect()))
-            .rect_filled(r, 9.0, fill);
+            .rect_filled(r, R_WIDGET, fill);
     } else {
-        p.rect_filled(r, 9.0, fill);
+        p.rect_filled(r, R_WIDGET, fill);
     }
     p.rect_stroke(
         r,
-        9.0,
+        R_WIDGET,
         Stroke::new(1.0, Color32::from_white_alpha(46)),
         StrokeKind::Inside,
     );
     if resp.has_focus() {
-        focus_ring(p, r, 9.0);
+        focus_ring(p, r, R_WIDGET);
     }
     let x = r.center().x - (words.size().x + 22.0) / 2.0;
     icon_at(
@@ -488,7 +497,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &
     let words: Vec<_> = items.iter().map(|i| layout(i.1)).collect();
     let width = words.iter().map(|g| g.size().x + 26.0).sum::<f32>() + 6.0;
     let (r, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
-    ui.painter().rect_filled(r, 9.0, pal::trough());
+    ui.painter().rect_filled(r, R_WIDGET, pal::trough());
     let mut x = r.min.x + 3.0;
     let mut changed = false;
     for (g, (choice, name)) in words.into_iter().zip(items) {
@@ -503,12 +512,12 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &
         }
         let p = ui.painter();
         if on {
-            p.rect_filled(cell, 7.0, pal::accent());
+            p.rect_filled(cell, R_WIDGET, pal::accent());
         } else if resp.hovered() {
-            p.rect_filled(cell, 7.0, pal::hover());
+            p.rect_filled(cell, R_WIDGET, pal::hover());
         }
         if resp.has_focus() {
-            focus_ring(p, cell, 7.0);
+            focus_ring(p, cell, R_WIDGET);
         }
         p.galley(
             cell.center() - g.size() / 2.0,
@@ -543,7 +552,7 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, id: egui::Id) ->
         (Stroke::new(1.0, pal::line()), pal::faint())
     };
     ui.painter()
-        .rect(r, 10.0, pal::field(), edge, StrokeKind::Inside);
+        .rect(r, R_WIDGET, pal::field(), edge, StrokeKind::Inside);
     icon_at(
         ui.painter(),
         pos2(r.min.x + 19.0, r.center().y),
@@ -632,17 +641,22 @@ pub fn nav(
     let small = r.width() < ICONS_ONLY;
     let p = ui.painter();
     if on {
-        p.rect_filled(r, 9.0, pal::accent_soft());
+        p.rect_filled(r, R_WIDGET, pal::accent_soft());
         p.rect_filled(
             Rect::from_center_size(pos2(r.min.x + 1.5, r.center().y), vec2(3.0, 16.0)),
             2.0,
             pal::accent(),
         );
     } else if resp.hovered() {
-        p.rect_filled(r, 9.0, pal::hover());
+        p.rect_filled(r, R_WIDGET, pal::hover());
     }
     if resp.has_focus() {
-        p.rect_stroke(r, 9.0, Stroke::new(1.5, pal::accent()), StrokeKind::Inside);
+        p.rect_stroke(
+            r,
+            R_WIDGET,
+            Stroke::new(1.5, pal::accent()),
+            StrokeKind::Inside,
+        );
     }
     let usual = if on { pal::blue() } else { pal::muted() };
     let x = if small { r.center().x } else { r.min.x + 22.0 };
@@ -696,7 +710,7 @@ pub fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(pal::card())
         .stroke(Stroke::new(1.0, pal::line()))
-        .corner_radius(12.0)
+        .corner_radius(R_CARD)
         .inner_margin(Margin::symmetric(16, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -893,8 +907,13 @@ pub fn open_button(ui: &mut Ui, text: &str) -> bool {
     } else {
         (pal::button(), pal::line())
     };
-    ui.painter()
-        .rect(r, 8.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+    ui.painter().rect(
+        r,
+        R_WIDGET,
+        fill,
+        Stroke::new(1.0, edge),
+        StrokeKind::Inside,
+    );
     icon_at(
         ui.painter(),
         pos2(r.min.x + 20.0, r.center().y),
