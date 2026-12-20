@@ -1575,8 +1575,14 @@ impl Sizes {
     }
 }
 
-/// The height of a standard Windows 11 title bar.
-pub const TITLE_BAR_HEIGHT: f32 = 32.0;
+/// The height of the title bar, as in the other apps (PowerToys proportions).
+pub const TITLE_BAR_HEIGHT: f32 = 40.0;
+
+/// The mark in the title bar and its distance from the left edge.
+const TITLE_MARK: f32 = 20.0;
+const TITLE_MARK_INSET: f32 = 12.0;
+/// The gap between the mark and the name.
+const TITLE_GAP: f32 = 8.0;
 
 /// How round Windows 11 makes a window.
 const CORNER: f32 = 8.0;
@@ -1622,23 +1628,32 @@ fn empty_note(p: &egui::Painter, list: Rect, text: &str) {
 
 /// The title bar the other apps copy: the mark, the name, and the caption buttons.
 fn title_bar(ui: &mut Ui, bar: Rect) {
-    widgets::caption_buttons(ui, bar.shrink2(vec2(4.0, 0.0)));
+    widgets::caption_buttons(ui, bar, CORNER);
     title_bar_mark(ui.painter(), bar);
     title_bar_name(ui.painter(), bar, "NetScan");
 }
 
-/// The app's mark, 18 points wide, in the left corner of a title bar.
+/// The app's mark, 20 points wide, in the left corner of a title bar.
 fn title_bar_mark(p: &Painter, bar: Rect) {
     widgets::logo(
         p,
-        Rect::from_center_size(pos2(bar.min.x + 24.0, bar.center().y), Vec2::splat(18.0)),
+        Rect::from_center_size(
+            pos2(
+                bar.min.x + TITLE_MARK_INSET + TITLE_MARK / 2.0,
+                bar.center().y,
+            ),
+            Vec2::splat(TITLE_MARK),
+        ),
     );
 }
 
 /// The app's name, after the mark, in a title bar.
 fn title_bar_name(p: &Painter, bar: Rect, name: &str) {
     p.text(
-        pos2(bar.min.x + 41.0, bar.center().y),
+        pos2(
+            bar.min.x + TITLE_MARK_INSET + TITLE_MARK + TITLE_GAP,
+            bar.center().y,
+        ),
         Align2::LEFT_CENTER,
         name,
         bold(-1.0),

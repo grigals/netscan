@@ -170,8 +170,12 @@ fn logo_filter() -> egui::TextureOptions {
     }
 }
 
+/// The width of one title button; its height is that of the bar.
+const CAPTION_WIDTH: f32 = 46.0;
+
 /// The title buttons at the right end of `bar`; the rest of it moves the window.
-pub fn caption_buttons(ui: &mut Ui, bar: Rect) {
+/// `corner` rounds the top right of the close button to follow the window.
+pub fn caption_buttons(ui: &mut Ui, bar: Rect, corner: f32) {
     let ctx = ui.ctx().clone();
     let maxed = ctx.input(|i| i.viewport().maximized == Some(true));
     let drag = ui.interact(
@@ -197,16 +201,24 @@ pub fn caption_buttons(ui: &mut Ui, bar: Rect) {
     ];
     let mut x = bar.max.x;
     for (glyph, name, command) in buttons {
-        x -= 46.0;
-        let r = Rect::from_min_size(pos2(x, bar.min.y), vec2(46.0, bar.height())).shrink(2.0);
+        x -= CAPTION_WIDTH;
+        let r = Rect::from_min_size(pos2(x, bar.min.y), vec2(CAPTION_WIDTH, bar.height()));
         let resp = ui.interact(r, ui.scope_id().with(name), Sense::click());
         resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, name));
         let hot = resp.hovered() || resp.has_focus();
         let red = hot && glyph == ic::CLOSE;
         if hot {
+            let round = if glyph == ic::CLOSE && !maxed {
+                egui::CornerRadius {
+                    ne: corner as u8,
+                    ..egui::CornerRadius::ZERO
+                }
+            } else {
+                egui::CornerRadius::ZERO
+            };
             ui.painter().rect_filled(
                 r,
-                R_WIDGET,
+                round,
                 if red {
                     Color32::from_rgb(214, 50, 62)
                 } else {
