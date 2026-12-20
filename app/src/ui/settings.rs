@@ -209,7 +209,14 @@ const TITLES: [(Page, &[&str]); 12] = [
     ),
     (
         Page::About,
-        &["Source and releases", "Licence", "Third-party licences"],
+        &[
+            "Source and releases",
+            "Licence",
+            "Third-party licences",
+            "Report a problem",
+            "Details for a report",
+            "Crash reports",
+        ],
     ),
 ];
 
@@ -642,18 +649,6 @@ impl App {
     fn about_page(&self, ui: &mut Ui) -> bool {
         ui.spacing_mut().item_spacing.y = 8.0;
         card(ui, about_head);
-        group(ui, |ui| {
-            row(
-                ui,
-                "Source and releases",
-                &format!("github.com/{}", update::REPO),
-                |ui| {
-                    if button(ui, Some(ic::OPEN), "Open", Look::Secondary).clicked() {
-                        win::open(&format!("https://github.com/{}", update::REPO));
-                    }
-                },
-            );
-        });
         let (known, here) = {
             let state = self.s.state();
             (
@@ -661,21 +656,46 @@ impl App {
                 state.devices.iter().filter(|d| d.active).count(),
             )
         };
+        let repo = format!("https://github.com/{}", update::REPO);
         group(ui, |ui| {
+            row(
+                ui,
+                "Source and releases",
+                &format!("github.com/{}", update::REPO),
+                |ui| {
+                    if button(ui, Some(ic::OPEN), "Open", Look::Secondary).clicked() {
+                        win::open(&repo);
+                    }
+                },
+            );
             row(
                 ui,
                 "Devices",
                 &format!("{known} known, {here} online"),
                 |_| {},
-            )
+            );
         });
         group(ui, |ui| {
-            row(ui, "Licence", "MIT", |_| {});
-            row(ui, "Maker names", "From the public IEEE list", |_| {});
-            let file = std::env::current_exe()
-                .ok()
-                .map(|e| e.with_file_name("THIRD-PARTY-LICENSES.txt"))
-                .filter(|f| f.exists());
+            let beside = |name: &str| {
+                std::env::current_exe()
+                    .ok()
+                    .map(|e| e.with_file_name(name))
+                    .filter(|f| f.exists())
+            };
+            row(
+                ui,
+                "Licence",
+                "MIT; maker names from the public IEEE list",
+                |ui| {
+                    if button(ui, Some(ic::OPEN), "Open", Look::Secondary).clicked() {
+                        match beside("LICENSE") {
+                            Some(file) => win::open(&file.to_string_lossy()),
+                            None => win::open(&format!("{repo}/blob/main/LICENSE")),
+                        }
+                    }
+                },
+            );
+            let file = beside("THIRD-PARTY-LICENSES.txt");
             let hint = if file.is_some() {
                 ""
             } else {
@@ -688,15 +708,34 @@ impl App {
                     win::open(&file.to_string_lossy());
                 }
             });
-            let crashes = crate::crash::folder()
-                .filter(|f| !self.s.demo && !crate::crash::reports(f).is_empty());
-            if let Some(folder) = crashes {
-                row(ui, "Crash reports", "They stay on this computer", |ui| {
-                    if button(ui, Some(ic::OPEN), "Open folder", Look::Secondary).clicked() {
-                        win::open(&folder.to_string_lossy());
+        });
+        group(ui, |ui| {
+            row(ui, "Report a problem", "On GitHub", |ui| {
+                if button(ui, Some(ic::OPEN), "Open", Look::Secondary).clicked() {
+                    win::open(&format!("{repo}/issues/new"));
+                }
+            });
+            row(
+                ui,
+                "Details for a report",
+                "Nothing names your files, drives or folders",
+                |ui| {
+                    if button(ui, Some(ic::COPY), "Copy", Look::Secondary).clicked() {
+                        ui.ctx().copy_text(report_details(known));
                     }
-                });
-            }
+                },
+            );
+            row(ui, "Crash reports", &crate::crash::limits(), |ui| {
+                let folder = crate::crash::folder().filter(|_| !self.s.demo);
+                let open = button(ui, Some(ic::OPEN), "Open folder", Look::Secondary);
+                if open.clicked()
+                    && let Some(folder) = folder
+                {
+                    // The folder only exists once something has crashed.
+                    let _ = std::fs::create_dir_all(&folder);
+                    win::open(&folder.to_string_lossy());
+                }
+            });
         });
         false
     }
@@ -1428,16 +1467,17 @@ fn shortcuts(ui: &mut Ui) -> bool {
     false
 }
 
+/// The size of the mark in the header of the About page.
+const ABOUT_MARK: f32 = 48.0;
+
 fn about_head(ui: &mut Ui) {
-    ui.add_space(6.0);
     ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(ABOUT_MARK), Sense::hover());
         logo(ui.painter(), r);
         ui.add_space(8.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add_space(4.0);
-            heading(ui, "NetScan", SUBHEAD);
+            heading(ui, "NetScan", HEADING);
             muted(
                 ui,
                 &format!(
@@ -1447,7 +1487,17 @@ fn about_head(ui: &mut Ui) {
             );
         });
     });
-    ui.add_space(6.0);
+}
+
+/// What to paste into a problem report: the version and the size of the network, nothing that
+/// names a file, drive or folder.
+fn report_details(known: usize) -> String {
+    format!(
+        "NetScan {}\n{} {}\n{known} devices known\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )
 }
 
 /// How it stands with updates, and the one thing to do about it.
