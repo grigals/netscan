@@ -1418,11 +1418,9 @@ fn shortcuts(ui: &mut Ui) -> bool {
             .position(|(_, key)| key.is_empty())
             .unwrap_or(after.len());
         section(ui, name);
-        group(ui, |ui| {
+        tight_group(ui, |ui| {
             for (what, key) in &after[..end] {
-                row(ui, what, "", |ui| {
-                    ui.label(RichText::new(*key).font(bold(-1.0)).color(pal::muted()));
-                });
+                row_least(ui, what, "", KEY_ROW, |ui| keycaps(ui, key));
             }
         });
         rest = &after[end..];

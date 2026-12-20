@@ -805,6 +805,70 @@ pub fn group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// Settings that belong together and are short, like a list of keys: the rows stand closer.
+pub fn tight_group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        add(ui);
+    });
+}
+
+/// The height of a row that holds only keys.
+pub const KEY_ROW: f32 = 28.0;
+const KEY_HEIGHT: f32 = 22.0;
+const KEY_PAD: f32 = 14.0;
+const KEY_GAP: f32 = 6.0;
+const R_KEY: f32 = 6.0;
+
+/// A key combination as it is written in the settings, in the keys it holds: `Ctrl+Shift+V`
+/// is three keys, and the choices (`F5 / F8`, `Enter, F2 or Alt+Enter`) are separate
+/// combinations.
+pub fn key_combos(text: &str) -> Vec<Vec<&str>> {
+    text.split(" / ")
+        .flat_map(|part| part.split(", "))
+        .flat_map(|part| part.split(" or "))
+        .map(|combo| combo.split('+').map(str::trim).collect())
+        .filter(|keys: &Vec<&str>| keys.iter().all(|k| !k.is_empty()))
+        .collect()
+}
+
+/// The keys of a shortcut as caps with a weak `+` between the caps of one combination and a
+/// weak `/` between the choices. Fills from the right, as a row's control does.
+pub fn keycaps(ui: &mut Ui, text: &str) {
+    let combos = key_combos(text);
+    let weak = |ui: &mut Ui, sign: &str| {
+        ui.add_space(KEY_GAP - ui.spacing().item_spacing.x);
+        ui.label(RichText::new(sign).font(body(-2.0)).color(pal::faint()));
+        ui.add_space(KEY_GAP - ui.spacing().item_spacing.x);
+    };
+    ui.spacing_mut().item_spacing.x = 0.0;
+    for (i, combo) in combos.iter().enumerate().rev() {
+        for (j, key) in combo.iter().enumerate().rev() {
+            let galley = ui
+                .painter()
+                .layout_no_wrap((*key).to_owned(), body(-2.0), pal::text());
+            let (r, resp) =
+                ui.allocate_exact_size(vec2(galley.size().x + KEY_PAD, KEY_HEIGHT), Sense::hover());
+            resp.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, *key));
+            let p = ui.painter();
+            p.rect(
+                r,
+                R_KEY,
+                pal::button(),
+                Stroke::new(1.0, pal::line()),
+                StrokeKind::Inside,
+            );
+            p.galley(r.center() - galley.size() / 2.0, galley, pal::text());
+            if j > 0 {
+                weak(ui, "+");
+            }
+        }
+        if i > 0 {
+            weak(ui, "/");
+        }
+    }
+}
+
 /// Where a setting that was looked for is noted, with the time it was found.
 fn found_id() -> egui::Id {
     egui::Id::unique("found setting")
@@ -863,11 +927,11 @@ fn words_width(width: f32, control: f32) -> (f32, bool) {
     }
 }
 
-fn places(at: Pos2, width: f32, words: Vec2, above: bool) -> Places {
+fn places(at: Pos2, width: f32, words: Vec2, above: bool, least: f32) -> Places {
     let height = if above {
-        words.y + 6.0 + ROW_HEIGHT
+        words.y + 6.0 + least
     } else {
-        words.y.max(ROW_HEIGHT)
+        words.y.max(least)
     };
     let full = Rect::from_min_size(at, vec2(width, height));
     let top = if above {
@@ -876,7 +940,7 @@ fn places(at: Pos2, width: f32, words: Vec2, above: bool) -> Places {
         full.center().y - words.y / 2.0
     };
     let control = if above {
-        Rect::from_min_max(pos2(at.x, full.max.y - ROW_HEIGHT), full.max)
+        Rect::from_min_max(pos2(at.x, full.max.y - least), full.max)
     } else {
         full
     };
@@ -889,6 +953,11 @@ fn places(at: Pos2, width: f32, words: Vec2, above: bool) -> Places {
 
 /// One setting of a group: what it is on the left, its control on the right.
 pub fn row(ui: &mut Ui, title: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
+    row_least(ui, title, hint, ROW_HEIGHT, control);
+}
+
+/// A row that may be lower than the usual, for controls that are small, like keys.
+pub fn row_least(ui: &mut Ui, title: &str, hint: &str, least: f32, control: impl FnOnce(&mut Ui)) {
     if ui.min_rect().height() > 0.5 {
         divider(ui);
     }
@@ -907,7 +976,13 @@ pub fn row(ui: &mut Ui, title: &str, hint: &str, control: impl FnOnce(&mut Ui)) 
         room,
         head.size().y + more.as_ref().map_or(0.0, |g| g.size().y),
     );
-    let place = places(ui.available_rect_before_wrap().min, width, words, above);
+    let place = places(
+        ui.available_rect_before_wrap().min,
+        width,
+        words,
+        above,
+        least,
+    );
     let (r, _) = ui.allocate_exact_size(vec2(width, place.height), Sense::hover());
     let below = place.words.min + vec2(0.0, head.size().y);
     ui.painter().galley(place.words.min, head, pal::text());
@@ -1065,6 +1140,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_shortcut_is_split_into_choices_and_keys() {
+        assert_eq!(key_combos("Ctrl+Shift+V"), vec![vec!["Ctrl", "Shift", "V"]]);
+        assert_eq!(key_combos("F5 / F8"), vec![vec!["F5"], vec!["F8"]]);
+        assert_eq!(
+            key_combos("Enter, F2 or Alt+Enter"),
+            vec![vec!["Enter"], vec!["F2"], vec!["Alt", "Enter"]]
+        );
+    }
+
+    #[test]
     fn a_device_is_shown_as_what_its_name_says() {
         let s = crate::engine::start_demo();
         let devices = s.state().devices.clone();
@@ -1098,7 +1183,7 @@ mod tests {
         for width in [180.0, 300.0, 420.0, 800.0] {
             for control in [0.0, 44.0, 200.0, 290.0] {
                 let (room, above) = words_width(width, control);
-                let place = places(Pos2::ZERO, width, vec2(room, 52.0), above);
+                let place = places(Pos2::ZERO, width, vec2(room, 52.0), above, ROW_HEIGHT);
                 let drawn = Rect::from_min_max(
                     pos2(place.control.max.x - control, place.control.min.y),
                     place.control.max,
