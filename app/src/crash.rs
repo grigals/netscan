@@ -3,9 +3,15 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-const KEEP: usize = 10;
+const KEEP: usize = 5;
 const MAX_BYTES: usize = 64 * 1024;
-const MAX_AGE: Duration = Duration::from_secs(30 * 86_400);
+const MAX_DAYS: u64 = 30;
+const MAX_AGE: Duration = Duration::from_secs(MAX_DAYS * 86_400);
+
+/// What the About page says about how long reports are kept.
+pub fn limits() -> String {
+    format!("They stay on this PC; at most {KEEP}, for {MAX_DAYS} days")
+}
 
 pub fn folder() -> Option<PathBuf> {
     Some(crate::store::dir()?.join("crashes"))

@@ -170,8 +170,12 @@ fn logo_filter() -> egui::TextureOptions {
     }
 }
 
+/// The width of one title button; its height is that of the bar.
+const CAPTION_WIDTH: f32 = 46.0;
+
 /// The title buttons at the right end of `bar`; the rest of it moves the window.
-pub fn caption_buttons(ui: &mut Ui, bar: Rect) {
+/// `corner` rounds the top right of the close button to follow the window.
+pub fn caption_buttons(ui: &mut Ui, bar: Rect, corner: f32) {
     let ctx = ui.ctx().clone();
     let maxed = ctx.input(|i| i.viewport().maximized == Some(true));
     let drag = ui.interact(
@@ -197,16 +201,24 @@ pub fn caption_buttons(ui: &mut Ui, bar: Rect) {
     ];
     let mut x = bar.max.x;
     for (glyph, name, command) in buttons {
-        x -= 46.0;
-        let r = Rect::from_min_size(pos2(x, bar.min.y), vec2(46.0, bar.height())).shrink(2.0);
+        x -= CAPTION_WIDTH;
+        let r = Rect::from_min_size(pos2(x, bar.min.y), vec2(CAPTION_WIDTH, bar.height()));
         let resp = ui.interact(r, ui.scope_id().with(name), Sense::click());
         resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, name));
         let hot = resp.hovered() || resp.has_focus();
         let red = hot && glyph == ic::CLOSE;
         if hot {
+            let round = if glyph == ic::CLOSE && !maxed {
+                egui::CornerRadius {
+                    ne: corner as u8,
+                    ..egui::CornerRadius::ZERO
+                }
+            } else {
+                egui::CornerRadius::ZERO
+            };
             ui.painter().rect_filled(
                 r,
-                R_WIDGET,
+                round,
                 if red {
                     Color32::from_rgb(214, 50, 62)
                 } else {
@@ -643,21 +655,22 @@ pub enum Tail {
 
 /// Narrower than this, a side list shows only icons.
 pub const ICONS_ONLY: f32 = 100.0;
+/// The height of a row in a side list, the heading row included.
+const NAV_ROW: f32 = 36.0;
+/// Where the icon of a side-list row is centred, and where its text begins.
+const NAV_ICON_X: f32 = 22.0;
+const NAV_TEXT_X: f32 = 40.0;
 
 /// The top of a side list: its name, and the button that makes it small or wide.
 pub fn side_head(ui: &mut Ui, text: &str) -> bool {
     let small = ui.available_width() < ICONS_ONLY;
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-    if !small {
-        ui.painter().text(
-            pos2(r.min.x + 10.0, r.center().y),
-            Align2::LEFT_CENTER,
-            text,
-            bold(-1.0),
-            pal::faint(),
-        );
-    }
-    let x = if small { r.center().x } else { r.max.x - 18.0 };
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), NAV_ROW), Sense::hover());
+    // The button sits where the icons of the entries below sit, so the column lines up.
+    let x = if small {
+        r.center().x
+    } else {
+        r.min.x + NAV_ICON_X
+    };
     let spot = Rect::from_center_size(pos2(x, r.center().y), Vec2::splat(34.0));
     let mut place = ui.new_child(UiBuilder::new().max_rect(spot));
     let tip = if small {
@@ -665,7 +678,17 @@ pub fn side_head(ui: &mut Ui, text: &str) -> bool {
     } else {
         "Show only icons (Ctrl+B)"
     };
-    icon_button(&mut place, true, ic::MENU, tip).clicked()
+    let clicked = icon_button(&mut place, true, ic::MENU, tip).clicked();
+    if !small {
+        ui.painter().text(
+            pos2(r.min.x + NAV_TEXT_X, r.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            bold(-1.0),
+            pal::text(),
+        );
+    }
+    clicked
 }
 
 /// An entry in a side list.
@@ -677,7 +700,7 @@ pub fn nav(
     on: bool,
     tint: Option<Color32>,
 ) -> bool {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), NAV_ROW), Sense::click());
     resp.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, on, text));
     let small = r.width() < ICONS_ONLY;
     let p = ui.painter();
@@ -700,7 +723,11 @@ pub fn nav(
         );
     }
     let usual = if on { pal::blue() } else { pal::muted() };
-    let x = if small { r.center().x } else { r.min.x + 22.0 };
+    let x = if small {
+        r.center().x
+    } else {
+        r.min.x + NAV_ICON_X
+    };
     icon_at(p, pos2(x, r.center().y), glyph, 15.0, tint.unwrap_or(usual));
     let clicked = resp.clicked();
     if small {
@@ -720,7 +747,7 @@ pub fn nav(
     };
     one_line(
         p,
-        pos2(r.min.x + 40.0, r.center().y),
+        pos2(r.min.x + NAV_TEXT_X, r.center().y),
         text,
         font,
         ink,
@@ -776,6 +803,70 @@ pub fn group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         ui.spacing_mut().item_spacing.y = 8.0;
         add(ui);
     });
+}
+
+/// Settings that belong together and are short, like a list of keys: the rows stand closer.
+pub fn tight_group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        add(ui);
+    });
+}
+
+/// The height of a row that holds only keys.
+pub const KEY_ROW: f32 = 28.0;
+const KEY_HEIGHT: f32 = 22.0;
+const KEY_PAD: f32 = 14.0;
+const KEY_GAP: f32 = 6.0;
+const R_KEY: f32 = 6.0;
+
+/// A key combination as it is written in the settings, in the keys it holds: `Ctrl+Shift+V`
+/// is three keys, and the choices (`F5 / F8`, `Enter, F2 or Alt+Enter`) are separate
+/// combinations.
+pub fn key_combos(text: &str) -> Vec<Vec<&str>> {
+    text.split(" / ")
+        .flat_map(|part| part.split(", "))
+        .flat_map(|part| part.split(" or "))
+        .map(|combo| combo.split('+').map(str::trim).collect())
+        .filter(|keys: &Vec<&str>| keys.iter().all(|k| !k.is_empty()))
+        .collect()
+}
+
+/// The keys of a shortcut as caps with a weak `+` between the caps of one combination and a
+/// weak `/` between the choices. Fills from the right, as a row's control does.
+pub fn keycaps(ui: &mut Ui, text: &str) {
+    let combos = key_combos(text);
+    let weak = |ui: &mut Ui, sign: &str| {
+        ui.add_space(KEY_GAP - ui.spacing().item_spacing.x);
+        ui.label(RichText::new(sign).font(body(-2.0)).color(pal::faint()));
+        ui.add_space(KEY_GAP - ui.spacing().item_spacing.x);
+    };
+    ui.spacing_mut().item_spacing.x = 0.0;
+    for (i, combo) in combos.iter().enumerate().rev() {
+        for (j, key) in combo.iter().enumerate().rev() {
+            let galley = ui
+                .painter()
+                .layout_no_wrap((*key).to_owned(), body(-2.0), pal::text());
+            let (r, resp) =
+                ui.allocate_exact_size(vec2(galley.size().x + KEY_PAD, KEY_HEIGHT), Sense::hover());
+            resp.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, *key));
+            let p = ui.painter();
+            p.rect(
+                r,
+                R_KEY,
+                pal::button(),
+                Stroke::new(1.0, pal::line()),
+                StrokeKind::Inside,
+            );
+            p.galley(r.center() - galley.size() / 2.0, galley, pal::text());
+            if j > 0 {
+                weak(ui, "+");
+            }
+        }
+        if i > 0 {
+            weak(ui, "/");
+        }
+    }
 }
 
 /// Where a setting that was looked for is noted, with the time it was found.
@@ -836,11 +927,11 @@ fn words_width(width: f32, control: f32) -> (f32, bool) {
     }
 }
 
-fn places(at: Pos2, width: f32, words: Vec2, above: bool) -> Places {
+fn places(at: Pos2, width: f32, words: Vec2, above: bool, least: f32) -> Places {
     let height = if above {
-        words.y + 6.0 + ROW_HEIGHT
+        words.y + 6.0 + least
     } else {
-        words.y.max(ROW_HEIGHT)
+        words.y.max(least)
     };
     let full = Rect::from_min_size(at, vec2(width, height));
     let top = if above {
@@ -849,7 +940,7 @@ fn places(at: Pos2, width: f32, words: Vec2, above: bool) -> Places {
         full.center().y - words.y / 2.0
     };
     let control = if above {
-        Rect::from_min_max(pos2(at.x, full.max.y - ROW_HEIGHT), full.max)
+        Rect::from_min_max(pos2(at.x, full.max.y - least), full.max)
     } else {
         full
     };
@@ -862,6 +953,11 @@ fn places(at: Pos2, width: f32, words: Vec2, above: bool) -> Places {
 
 /// One setting of a group: what it is on the left, its control on the right.
 pub fn row(ui: &mut Ui, title: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
+    row_least(ui, title, hint, ROW_HEIGHT, control);
+}
+
+/// A row that may be lower than the usual, for controls that are small, like keys.
+pub fn row_least(ui: &mut Ui, title: &str, hint: &str, least: f32, control: impl FnOnce(&mut Ui)) {
     if ui.min_rect().height() > 0.5 {
         divider(ui);
     }
@@ -880,7 +976,13 @@ pub fn row(ui: &mut Ui, title: &str, hint: &str, control: impl FnOnce(&mut Ui)) 
         room,
         head.size().y + more.as_ref().map_or(0.0, |g| g.size().y),
     );
-    let place = places(ui.available_rect_before_wrap().min, width, words, above);
+    let place = places(
+        ui.available_rect_before_wrap().min,
+        width,
+        words,
+        above,
+        least,
+    );
     let (r, _) = ui.allocate_exact_size(vec2(width, place.height), Sense::hover());
     let below = place.words.min + vec2(0.0, head.size().y);
     ui.painter().galley(place.words.min, head, pal::text());
@@ -1038,6 +1140,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_shortcut_is_split_into_choices_and_keys() {
+        assert_eq!(key_combos("Ctrl+Shift+V"), vec![vec!["Ctrl", "Shift", "V"]]);
+        assert_eq!(key_combos("F5 / F8"), vec![vec!["F5"], vec!["F8"]]);
+        assert_eq!(
+            key_combos("Enter, F2 or Alt+Enter"),
+            vec![vec!["Enter"], vec!["F2"], vec!["Alt", "Enter"]]
+        );
+    }
+
+    #[test]
     fn a_device_is_shown_as_what_its_name_says() {
         let s = crate::engine::start_demo();
         let devices = s.state().devices.clone();
@@ -1071,7 +1183,7 @@ mod tests {
         for width in [180.0, 300.0, 420.0, 800.0] {
             for control in [0.0, 44.0, 200.0, 290.0] {
                 let (room, above) = words_width(width, control);
-                let place = places(Pos2::ZERO, width, vec2(room, 52.0), above);
+                let place = places(Pos2::ZERO, width, vec2(room, 52.0), above, ROW_HEIGHT);
                 let drawn = Rect::from_min_max(
                     pos2(place.control.max.x - control, place.control.min.y),
                     place.control.max,
