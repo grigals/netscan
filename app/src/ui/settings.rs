@@ -1458,12 +1458,20 @@ fn about_head(ui: &mut Ui) {
 }
 
 /// How it stands with updates, and the one thing to do about it.
-fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
+/// What the update card and the note in the status bar say about the update.
+pub(super) struct UpdateView {
+    pub glyph: char,
+    pub colour: Color32,
+    pub title: String,
+    pub more: String,
+    pub action: Option<(char, &'static str, Cmd)>,
+}
+
+pub(super) fn update_view(status: &Status, can_install: bool) -> UpdateView {
     let here = format!("NetScan {}", env!("CARGO_PKG_VERSION"));
-    let status = update::status();
-    let (glyph, colour, title, more) = match &status {
+    let (glyph, colour, title, more) = match status {
         Status::Idle => (ic::SYNC, pal::accent(), "Not checked yet".to_owned(), here),
-        Status::Checking => (ic::SYNC, pal::accent(), "Checking...".to_owned(), here),
+        Status::Checking => (ic::SYNC, pal::accent(), "Checking\u{2026}".to_owned(), here),
         Status::UpToDate => (
             ic::ONLINE,
             pal::green(),
@@ -1479,14 +1487,14 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
         Status::Downloading(v) => (
             ic::DOWNLOAD,
             pal::accent(),
-            format!("Downloading {v}..."),
+            format!("Downloading {v}"),
             format!("You have {here}"),
         ),
         Status::Ready(v, _) => (
             ic::ONLINE,
             pal::green(),
             format!("{v} is ready"),
-            "Installed when you close NetScan".to_owned(),
+            "Or it installs when you close NetScan".to_owned(),
         ),
         Status::Failed(e) => (
             ic::WARN,
@@ -1495,15 +1503,35 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
             e.clone(),
         ),
     };
-    let action = match &status {
+    let action = match status {
         Status::Available(_) if can_install => {
             Some((ic::DOWNLOAD, "Download", Cmd::DownloadUpdate))
         }
         Status::Available(_) => Some((ic::OPEN, "Open the download page", Cmd::DownloadUpdate)),
-        Status::Ready(..) => Some((ic::SYNC, "Restart to update", Cmd::InstallUpdate)),
+        Status::Ready(..) => Some((ic::SYNC, "Install now", Cmd::InstallUpdate)),
         Status::Checking | Status::Downloading(_) => None,
+        Status::Failed(_) => Some((ic::SYNC, "Try again", Cmd::CheckUpdate)),
         _ => Some((ic::SYNC, "Check now", Cmd::CheckUpdate)),
     };
+    UpdateView {
+        glyph,
+        colour,
+        title,
+        more,
+        action,
+    }
+}
+
+fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
+    let status = update::status();
+    let UpdateView {
+        glyph,
+        colour,
+        title,
+        more,
+        action,
+    } = update_view(&status, can_install);
+    let downloading = matches!(status, Status::Downloading(_));
     const MEDAL: f32 = 42.0;
     let height = MEDAL + 8.0;
     ui.allocate_ui_with_layout(
@@ -1520,6 +1548,7 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
                             cmds.push(cmd);
                         }
                     }
+                    None if downloading => {}
                     None => {
                         ui.spinner();
                     }
@@ -1544,6 +1573,12 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
             });
         },
     );
+    if downloading {
+        ui.add_space(4.0);
+        progress(ui, update::progress());
+        // The bytes arrive without anyone asking the window to redraw.
+        ui.ctx().request_repaint_after(Duration::from_millis(100));
+    }
 }
 
 /// The box that looks for a setting; only its icon where the side list is small.

@@ -490,6 +490,14 @@ fn paint_button(
     resp
 }
 
+/// How far a job has come, as a thin bar the width of the place.
+pub fn progress(ui: &mut Ui, k: f32) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    ui.painter().rect_filled(r, 3.0, pal::hover());
+    let done = Rect::from_min_size(r.min, vec2(r.width() * k.clamp(0.0, 1.0), r.height()));
+    ui.painter().rect_filled(done, 3.0, pal::accent());
+}
+
 /// An on/off toggle; true when it was clicked.
 pub fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(44.0, 24.0), Sense::click());
