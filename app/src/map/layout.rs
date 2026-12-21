@@ -22,7 +22,18 @@ pub fn card_size(lines: usize) -> [f32; 2] {
     [CARD_W, (lines.max(1) as f32 * LINE_H + CARD_PAD).max(MIN_H)]
 }
 
+/// How the cards are arranged.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Mode {
+    /// Rings around the middle.
+    #[default]
+    Radial,
+    /// From the top down: the router, what hangs from it, and so on, in rows.
+    Tree,
+}
+
 pub struct Options {
+    pub mode: Mode,
     /// The router, or the switch that is in focus: it goes in the middle, and only what hangs below it is drawn.
     pub root: NodeId,
     /// Devices that are not on the network now stay on the map.
@@ -59,6 +70,8 @@ pub struct Layout {
     pub links: Vec<Link>,
     /// Left, top, right and bottom of everything.
     pub bounds: [f32; 4],
+    /// Drawn from the top down, so links leave from below a card and enter from above.
+    pub tree: bool,
 }
 
 impl Layout {
@@ -204,6 +217,130 @@ fn ring_for(gap_angle: f32, apart: f32) -> f32 {
     apart / (2.0 * half.sin())
 }
 
+/// Room kept between two cards side by side, and between two rows.
+const SIDE_GAP: f32 = 22.0;
+const ROW_GAP: f32 = 44.0;
+/// Rows of the devices under one switch are closer than the rows of the tree.
+const GRID_GAP: f32 = 14.0;
+/// Most devices of a switch side by side before a new row starts.
+const MOST_COLUMNS: usize = 6;
+
+/// Places things on a grid of columns and rows.
+struct Rows<'a> {
+    tree: &'a Tree<'a>,
+    cell_w: f32,
+    row_h: f32,
+    grid_h: f32,
+    at: HashMap<&'a NodeId, [f32; 2]>,
+}
+
+impl<'a> Rows<'a> {
+    /// The devices of a switch that has only devices under it go in a block of rows.
+    fn block(&self, e: &Entry) -> Option<usize> {
+        let kids = self.tree.children(e);
+        let flat = kids.len() > 1 && kids.iter().all(|k| self.tree.children(k).is_empty());
+        flat.then(|| ((kids.len() as f32 * 1.6).sqrt().ceil() as usize).clamp(2, MOST_COLUMNS))
+            .map(|cols| cols.min(kids.len()))
+    }
+
+    /// How wide what hangs from a card is.
+    fn span(&self, e: &Entry, depth: u32) -> f32 {
+        let kids = self.tree.children(e);
+        if kids.is_empty() || depth > MOST_DEPTH {
+            return self.cell_w;
+        }
+        let w = match self.block(e) {
+            Some(cols) => cols as f32 * self.cell_w,
+            None => kids.iter().map(|k| self.span(k, depth + 1)).sum(),
+        };
+        w.max(self.cell_w)
+    }
+
+    fn put(&mut self, e: &'a Entry, left: f32, depth: u32) {
+        let width = self.span(e, depth);
+        self.at
+            .insert(&e.id, [left + width / 2.0, depth as f32 * self.row_h]);
+        let kids = self.tree.children(e);
+        if depth > MOST_DEPTH {
+            return;
+        }
+        if let Some(cols) = self.block(e) {
+            let start = left + (width - cols as f32 * self.cell_w) / 2.0;
+            for (i, k) in kids.iter().enumerate() {
+                let x = start + ((i % cols) as f32 + 0.5) * self.cell_w;
+                let y = (depth + 1) as f32 * self.row_h + (i / cols) as f32 * self.grid_h;
+                self.at.insert(&k.id, [x, y]);
+            }
+            return;
+        }
+        let mut cursor = left;
+        for k in kids {
+            let w = self.span(k, depth + 1);
+            self.put(k, cursor, depth + 1);
+            cursor += w;
+        }
+    }
+}
+
+/// The tree from the top: the root in the middle of the first row, each row what hangs below.
+fn from_the_top<'a>(
+    root: &'a Entry,
+    tree: &'a Tree<'a>,
+    size: &impl Fn(&Entry) -> [f32; 2],
+) -> Layout {
+    let mut slots = Vec::new();
+    tree.walk(root, 0.0, TAU, 0, &mut slots, &mut HashSet::new());
+    let (w, h) = slots
+        .iter()
+        .map(|s| size(s.entry))
+        .fold((0.0f32, 0.0f32), |m, s| (m.0.max(s[0]), m.1.max(s[1])));
+    let mut rows = Rows {
+        tree,
+        cell_w: w + SIDE_GAP,
+        row_h: h + ROW_GAP,
+        grid_h: h + GRID_GAP,
+        at: HashMap::new(),
+    };
+    rows.put(root, 0.0, 0);
+    let mut cards = Vec::new();
+    let mut links = Vec::new();
+    for s in &slots {
+        let pos = s
+            .entry
+            .pos
+            .or_else(|| rows.at.get(&s.entry.id).copied())
+            .unwrap_or_default();
+        if let Some(parent) = s.entry.parent.as_ref().filter(|_| s.depth > 0) {
+            links.push(Link {
+                from: parent.clone(),
+                to: s.entry.id.clone(),
+                faint: false,
+            });
+        }
+        cards.push(Placed {
+            id: s.entry.id.clone(),
+            pos,
+            size: size(s.entry),
+            depth: s.depth,
+            unsorted: false,
+            hidden: s.hidden,
+        });
+    }
+    let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for c in &cards {
+        bounds[0] = bounds[0].min(c.pos[0] - c.size[0] / 2.0);
+        bounds[1] = bounds[1].min(c.pos[1] - c.size[1] / 2.0);
+        bounds[2] = bounds[2].max(c.pos[0] + c.size[0] / 2.0);
+        bounds[3] = bounds[3].max(c.pos[1] + c.size[1] / 2.0);
+    }
+    Layout {
+        cards,
+        links,
+        bounds,
+        tree: true,
+    }
+}
+
 pub fn layout(merged: &Merged, opts: &Options, size: impl Fn(&Entry) -> [f32; 2]) -> Layout {
     let Some(root) = merged.entries.iter().find(|e| e.id == opts.root) else {
         return Layout::default();
@@ -211,6 +348,9 @@ pub fn layout(merged: &Merged, opts: &Options, size: impl Fn(&Entry) -> [f32; 2]
     let mut tree = Tree::new(merged, opts.show_unseen);
     tree.weigh(root, &mut HashSet::new(), 0);
     tree.count_below(root, &mut HashSet::new());
+    if opts.mode == Mode::Tree {
+        return from_the_top(root, &tree, &size);
+    }
     let mut slots = Vec::new();
     let start = -PI / 2.0;
     tree.walk(root, start, start + TAU, 0, &mut slots, &mut HashSet::new());
@@ -314,6 +454,7 @@ pub fn layout(merged: &Merged, opts: &Options, size: impl Fn(&Entry) -> [f32; 2]
         cards,
         links,
         bounds,
+        tree: false,
     }
 }
 
@@ -358,6 +499,7 @@ mod tests {
 
     fn opts(root: &NodeId) -> Options {
         Options {
+            mode: Mode::Radial,
             root: root.clone(),
             show_unseen: true,
             show_unsorted: true,
@@ -389,6 +531,72 @@ mod tests {
     fn overlap(a: &Placed, b: &Placed) -> bool {
         (a.pos[0] - b.pos[0]).abs() < (a.size[0] + b.size[0]) / 2.0
             && (a.pos[1] - b.pos[1]).abs() < (a.size[1] + b.size[1]) / 2.0
+    }
+
+    fn tree_opts() -> Options {
+        Options {
+            mode: Mode::Tree,
+            show_unsorted: false,
+            ..opts(&NodeId::router())
+        }
+    }
+
+    #[test]
+    fn in_the_hierarchy_each_row_is_below_the_one_it_hangs_from() {
+        let (site, seen, _) = busy();
+        let l = layout(&merge(&site, &seen), &tree_opts(), size);
+        assert!(l.tree);
+        assert_eq!(l.card(&NodeId::router()).unwrap().pos[1], 0.0);
+        for k in &l.links {
+            let (from, to) = (l.card(&k.from).unwrap(), l.card(&k.to).unwrap());
+            assert!(
+                to.pos[1] > from.pos[1],
+                "{:?} is not below {:?}",
+                k.to,
+                k.from
+            );
+        }
+    }
+
+    #[test]
+    fn in_the_hierarchy_no_two_cards_touch_and_a_parent_is_over_its_children() {
+        let (site, seen, a) = busy();
+        let l = layout(&merge(&site, &seen), &tree_opts(), size);
+        for (i, x) in l.cards.iter().enumerate() {
+            for y in &l.cards[i + 1..] {
+                assert!(!overlap(x, y), "{:?} and {:?}", x.id, y.id);
+            }
+        }
+        let kids: Vec<f32> = l
+            .links
+            .iter()
+            .filter(|k| k.from == a)
+            .map(|k| l.card(&k.to).unwrap().pos[0])
+            .collect();
+        let at = l.card(&a).unwrap().pos[0];
+        assert!(kids.iter().cloned().fold(f32::MAX, f32::min) <= at);
+        assert!(kids.iter().cloned().fold(f32::MIN, f32::max) >= at);
+    }
+
+    #[test]
+    fn many_devices_under_one_switch_wrap_into_rows() {
+        let mut site = Site::default();
+        let r = NodeId::router();
+        let hub = add_hub(&mut site, "Big", &r);
+        for n in 1..=30 {
+            put(&mut site, n, &hub);
+        }
+        let seen: Vec<Seen> = (1..=30).map(found).collect();
+        let l = layout(&merge(&site, &seen), &tree_opts(), size);
+        let width = l.bounds[2] - l.bounds[0];
+        let rows = l
+            .cards
+            .iter()
+            .map(|c| c.pos[1] as i32)
+            .collect::<HashSet<_>>()
+            .len();
+        assert!(width < 8.0 * (CARD_W + SIDE_GAP), "{width}");
+        assert!(rows > 3);
     }
 
     #[test]

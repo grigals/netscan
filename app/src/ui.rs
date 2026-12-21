@@ -429,6 +429,10 @@ impl App {
             Some("about") => app.run(&cc.egui_ctx, Cmd::About),
             Some("mini") => app.run(&cc.egui_ctx, Cmd::Mini),
             Some("map") => app.open_map(),
+            Some("maptree") => {
+                app.open_map();
+                app.map_hierarchy();
+            }
             Some("issues" | "problems") => app.show = Show::Problems,
             Some("issue" | "problem") => {
                 let d = app

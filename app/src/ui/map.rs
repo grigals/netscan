@@ -32,6 +32,8 @@ pub struct MapWindow {
     search: String,
     /// A device whose own information card was asked for (double click).
     details: Option<NodeId>,
+    /// Drawn from the top down instead of in rings.
+    tree: bool,
     /// The list of ignored devices at the bottom is open.
     ignored_open: bool,
     /// The card that was right-clicked, for its menu.
@@ -266,6 +268,7 @@ impl MapWindow {
             selected: None,
             search: String::new(),
             details: None,
+            tree: false,
             ignored_open: false,
             menu: None,
             multi: Vec::new(),
@@ -348,6 +351,13 @@ fn seen_from(devices: &[Device]) -> Vec<Seen> {
 }
 
 impl App {
+    /// For pictures: the map from the top down.
+    pub(super) fn map_hierarchy(&mut self) {
+        if let Some(w) = &mut self.map {
+            w.tree = true;
+        }
+    }
+
     pub(super) fn map_open(&self) -> bool {
         self.map.is_some()
     }
@@ -555,6 +565,11 @@ impl App {
         let placed = layout::layout(
             &merged,
             &layout::Options {
+                mode: if w.tree {
+                    layout::Mode::Tree
+                } else {
+                    layout::Mode::Radial
+                },
                 root: root.clone(),
                 show_unseen: self.cfg.map_show_unseen,
                 show_unsorted: false,
@@ -587,6 +602,9 @@ impl App {
                         .on_hover_text("Zoom to see everything")
                         .clicked()
                     {
+                        w.fit = true;
+                    }
+                    if segmented(ui, &mut w.tree, &[(false, "Rings"), (true, "Hierarchy")]) {
                         w.fit = true;
                     }
                     if ui
@@ -1604,7 +1622,16 @@ fn canvas(
         let (Some(a), Some(b)) = (place.get(&l.from), place.get(&l.to)) else {
             continue;
         };
-        let pts = [view.at(pos_of(a, &w.grab)), view.at(pos_of(b, &w.grab))];
+        let (pa, pb) = (pos_of(a, &w.grab), pos_of(b, &w.grab));
+        // From the top down a link leaves below a card, bends, and enters above the next.
+        let pts: Vec<Pos2> = if placed.tree {
+            let from = view.at([pa[0], pa[1] + a.size[1] / 2.0]);
+            let to = view.at([pb[0], pb[1] - b.size[1] / 2.0]);
+            let bend = (from.y + to.y) / 2.0;
+            vec![from, pos2(from.x, bend), pos2(to.x, bend), to]
+        } else {
+            vec![view.at(pa), view.at(pb)]
+        };
         let (mobile, wifi) = entries
             .get(&l.to)
             .map_or((false, false), |e| (e.mobile, e.wifi));
@@ -1618,7 +1645,11 @@ fn canvas(
                 6.0 * unit,
                 4.0 * unit,
             ));
-            let mid = pts[0].lerp(pts[1], 0.5);
+            let mid = if placed.tree {
+                pos2((pts[1].x + pts[2].x) / 2.0, pts[1].y)
+            } else {
+                pts[0].lerp(pts[1], 0.5)
+            };
             p.circle_filled(mid, 8.0 * unit, pal::solid());
             p.circle_stroke(
                 mid,
@@ -1635,7 +1666,7 @@ fn canvas(
                 4.0 * unit,
             ));
         } else {
-            p.line_segment(pts, Stroke::new(1.2, pal::faint()));
+            p.add(egui::Shape::line(pts, Stroke::new(1.2, pal::faint())));
         }
     }
     let mut clicked = None;
