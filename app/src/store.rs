@@ -193,6 +193,8 @@ pub struct Config {
     pub map_show_unseen: bool,
     /// File name (without .json) of the site shown last.
     pub map_last_site: String,
+    /// How the map was laid out last: `star`, `down` or `across`.
+    pub map_view: String,
     pub grid_lines: bool,
     pub shade_rows: bool,
     pub only_active: bool,
@@ -267,6 +269,7 @@ impl Default for Config {
             map_group_vlans: false,
             map_show_unseen: true,
             map_last_site: String::new(),
+            map_view: "star".to_owned(),
             grid_lines: false,
             shade_rows: false,
             only_active: false,

@@ -75,6 +75,10 @@ pub fn tidy_settings(c: &mut Config) {
     if !valid_stem(&c.map_last_site) {
         c.map_last_site.clear();
     }
+    // Anything else than the three known views means the usual one.
+    if !matches!(c.map_view.as_str(), "down" | "across") {
+        c.map_view = "star".to_owned();
+    }
 }
 
 // ------------------------------------------------------------------- ids
@@ -2464,6 +2468,7 @@ mod tests {
             map_ping_misses: 99,
             map_collapse_over: 1,
             map_last_site: "../../Windows".into(),
+            map_view: "sideways".into(),
             ..Config::default()
         };
         tidy_settings(&mut c);
@@ -2477,6 +2482,7 @@ mod tests {
             (1, 3600, 10, 3)
         );
         assert!(c.map_last_site.is_empty());
+        assert_eq!(c.map_view, "star");
         let usual = Config::default();
         assert_eq!(usual.map_ping_secs, PING_SECS_USUAL);
         assert!(!usual.map_group_vlans && usual.map_color_vlans);
