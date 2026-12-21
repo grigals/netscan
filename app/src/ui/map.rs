@@ -604,7 +604,11 @@ impl App {
                     {
                         w.fit = true;
                     }
-                    if segmented(ui, &mut w.tree, &[(false, "Rings"), (true, "Hierarchy")]) {
+                    if segmented(
+                        ui,
+                        &mut w.tree,
+                        &[(false, "Star-Hybrid"), (true, "Hierarchy")],
+                    ) {
                         w.fit = true;
                     }
                     if ui
@@ -1035,6 +1039,12 @@ fn selection_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec
                 w.selected = None;
             }
         }
+        if !is_router
+            && e.parent.as_ref() != Some(&NodeId::router())
+            && ui.button("Assign to router").clicked()
+        {
+            acts.push(Act::Edit(place_edit(e, Some(NodeId::router()))));
+        }
         if e.kind == Kind::Device {
             for (label, kind) in [
                 ("Make access point", Kind::Ap),
@@ -1256,6 +1266,12 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow, acts: &mut Vec<Act>) {
                 (false, false) => 34.0,
                 (false, true) => 176.0,
             };
+            let parents: Vec<(NodeId, String)> = merged
+                .entries
+                .iter()
+                .filter(|h| h.kind.is_parent())
+                .map(|h| (h.id.clone(), h.name.clone()))
+                .collect();
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .max_height((ui.available_height() - reserve).max(80.0))
@@ -1291,7 +1307,7 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow, acts: &mut Vec<Act>) {
                         if r.double_clicked() {
                             w.details = Some(e.id.clone());
                         }
-                        r.context_menu(|ui| card_menu(ui, e, acts, &mut w.details));
+                        r.context_menu(|ui| card_menu(ui, e, &parents, acts, &mut w.details));
                         if r.clicked() {
                             if ui.input(|i| i.modifiers.command) {
                                 // Ctrl+click picks one more, or takes one back.
@@ -1728,7 +1744,10 @@ fn canvas(
         }
     }
     resp.context_menu(|ui| match w.menu.as_ref().and_then(|id| entries.get(id)) {
-        Some(e) => card_menu(ui, e, acts, &mut w.details),
+        Some(e) => {
+            let parents = parents_of(merged, e);
+            card_menu(ui, e, &parents, acts, &mut w.details);
+        }
         None => {
             if ui.button("Auto Arrange").clicked() {
                 acts.push(Act::Reset(map::Reset::Layout));
@@ -1743,7 +1762,23 @@ fn canvas(
 }
 
 /// What the right button offers on a card (and on a device in the list).
-fn card_menu(ui: &mut Ui, e: &Entry, acts: &mut Vec<Act>, details: &mut Option<NodeId>) {
+/// What a card can hang from: the router and every switch or access point, but not itself.
+fn parents_of(merged: &Merged, e: &Entry) -> Vec<(NodeId, String)> {
+    merged
+        .entries
+        .iter()
+        .filter(|h| h.kind.is_parent() && h.id != e.id)
+        .map(|h| (h.id.clone(), h.name.clone()))
+        .collect()
+}
+
+fn card_menu(
+    ui: &mut Ui,
+    e: &Entry,
+    parents: &[(NodeId, String)],
+    acts: &mut Vec<Act>,
+    details: &mut Option<NodeId>,
+) {
     if e.kind == Kind::Router {
         muted(ui, "The router stays in the middle");
         return;
@@ -1754,6 +1789,17 @@ fn card_menu(ui: &mut Ui, e: &Entry, acts: &mut Vec<Act>, details: &mut Option<N
         *details = Some(e.id.clone());
         done = true;
     }
+    ui.menu_button("Put under", |ui| {
+        for (id, name) in parents {
+            if e.parent.as_ref() == Some(id) {
+                continue;
+            }
+            if ui.button(name).clicked() {
+                acts.push(Act::Edit(place_edit(e, Some(id.clone()))));
+                ui.close();
+            }
+        }
+    });
     if e.parent.is_some() && ui.button("Move to Uncategorised").clicked() {
         acts.push(Act::Edit(place_edit(e, None)));
         done = true;
