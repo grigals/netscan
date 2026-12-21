@@ -3,7 +3,9 @@
 use super::widgets::*;
 use super::*;
 use crate::map::layout::{self, Layout};
-use crate::map::{self, Edit, Editor, Entry, Kind, Loaded, Merged, NodeId, Seen, Site, SiteFile};
+use crate::map::{
+    self, Edit, Editor, Entry, Kind, Loaded, Merged, NodeId, Seen, Site, SiteFile, Vlan,
+};
 use std::collections::HashMap;
 
 /// Room kept around everything when the map is fitted to the window.
@@ -27,6 +29,8 @@ pub struct MapWindow {
     selected: Option<NodeId>,
     /// Only this switch and what hangs below it are drawn.
     focus: Option<NodeId>,
+    /// Cards carry the colour of their VLAN (the setting, read each frame).
+    colour_vlans: bool,
     ask: Option<Ask>,
     /// A card on the canvas that is being dragged.
     grab: Option<Grab>,
@@ -46,6 +50,10 @@ enum AskKind {
     NewHub(Kind),
     Rename(NodeId),
     Address(NodeId),
+    /// "10 Guests": the number and the name.
+    NewVlan,
+    /// The name of a VLAN; it can also be deleted here.
+    EditVlan(u16),
 }
 
 /// A line of text asked for under the toolbar.
@@ -230,6 +238,7 @@ impl MapWindow {
             fit: true,
             selected: None,
             focus: None,
+            colour_vlans: true,
             ask: None,
             grab: None,
             tray_drag: None,
@@ -390,6 +399,7 @@ impl App {
         {
             w.focus = None;
         }
+        w.colour_vlans = self.cfg.map_color_vlans;
         let root = w.focus.clone().unwrap_or_else(NodeId::router);
         let placed = layout::layout(
             &merged,
@@ -441,6 +451,7 @@ impl App {
                 });
                 toolbar(ui, &mut w, &mut acts);
                 breadcrumb(ui, &mut w, &merged);
+                vlan_row(ui, &mut w);
                 ui.horizontal_wrapped(|ui| {
                     muted(ui, "Card shows");
                     for (key, label) in map::CARD_FIELDS {
@@ -553,8 +564,14 @@ fn ask_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>)
             "Address of the switch",
             "such as 192.168.1.2; empty for none",
         ),
+        AskKind::NewVlan => ("New VLAN", "number and name, such as 10 Guests"),
+        AskKind::EditVlan(_) => ("Name of the VLAN", "such as Guests"),
     };
-    let (mut ok, mut cancel) = (false, false);
+    let (mut ok, mut cancel, mut delete) = (false, false, false);
+    let editing = match ask.kind {
+        AskKind::EditVlan(id) => Some(id),
+        _ => None,
+    };
     ui.horizontal(|ui| {
         muted(ui, label);
         let field = ui.add(
@@ -568,14 +585,21 @@ fn ask_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>)
         }
         ok = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         ok |= button(ui, None, "OK", Look::Primary).clicked();
+        if editing.is_some() {
+            delete = ui.button("Delete VLAN").clicked();
+        }
         cancel = button(ui, None, "Cancel", Look::Secondary).clicked()
             || ui.input(|i| i.key_pressed(Key::Escape));
     });
-    if !(ok || cancel) {
+    if !(ok || cancel || delete) {
         return;
     }
     let Some(ask) = w.ask.take() else { return };
     if cancel {
+        return;
+    }
+    if let (true, Some(id)) = (delete, editing) {
+        acts.push(Act::Edit(Edit::DeleteVlan { id }));
         return;
     }
     let text = ask.text.trim().to_owned();
@@ -608,6 +632,29 @@ fn ask_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>)
                     name: Some(text),
                 })
             });
+        }
+        AskKind::NewVlan => {
+            let (number, name) = text.split_once(' ').unwrap_or((&text, ""));
+            match number.parse::<u16>() {
+                Ok(id) => {
+                    let colour = (w.editor.site.vlans.len() % VLAN_COLOURS.len()) as u8;
+                    acts.push(Act::Edit(Edit::AddVlan(Vlan {
+                        id,
+                        name: name.trim().to_owned(),
+                        colour,
+                        subnet: None,
+                        extra: Default::default(),
+                    })));
+                }
+                Err(_) => w.notice = "Start with the VLAN number, 1 to 4094.".to_owned(),
+            }
+        }
+        AskKind::EditVlan(id) => {
+            if let Some(old) = w.editor.site.vlans.iter().find(|v| v.id == id) {
+                let mut v = old.clone();
+                v.name = text;
+                acts.push(Act::Edit(Edit::ChangeVlan(v)));
+            }
         }
         AskKind::Address(id) => acts.push(Act::Edit(Edit::SetAddress {
             id,
@@ -710,6 +757,9 @@ fn selection_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec
                 w.selected = None;
             }
         }
+        if !is_router {
+            vlan_pick(ui, w, e, acts);
+        }
         if e.kind == Kind::Device {
             let mut mobile = e.mobile;
             if ui
@@ -729,6 +779,56 @@ fn selection_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec
             }
         }
     });
+}
+
+/// The VLAN of the picked card, and the one its address suggests.
+fn vlan_pick(ui: &mut Ui, w: &MapWindow, e: &Entry, acts: &mut Vec<Act>) {
+    let site = &w.editor.site;
+    let set = |vlan: Option<u16>| {
+        let mut list = Vec::new();
+        if !e.saved {
+            list.push(Act::Edit(place_edit(e, None)));
+        }
+        list.push(Act::Edit(Edit::SetVlan {
+            id: e.id.clone(),
+            vlan,
+        }));
+        list
+    };
+    let current = e
+        .vlan
+        .and_then(|id| site.vlans.iter().find(|v| v.id == id))
+        .map_or_else(
+            || e.vlan.map_or("none".to_owned(), |id| format!("VLAN {id}")),
+            vlan_text,
+        );
+    egui::ComboBox::from_id_salt("map-vlan")
+        .selected_text(format!("VLAN: {current}"))
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(e.vlan.is_none(), "None").clicked() {
+                acts.extend(set(None));
+            }
+            for v in &site.vlans {
+                if ui
+                    .selectable_label(e.vlan == Some(v.id), vlan_text(v))
+                    .clicked()
+                {
+                    acts.extend(set(Some(v.id)));
+                }
+            }
+        });
+    // What the subnet says; only a suggestion, never applied by itself.
+    if let (None, Some(ip)) = (e.vlan, e.ip) {
+        if let Some(id) = site.suggested_vlan(ip) {
+            if ui
+                .button(format!("Use VLAN {id}"))
+                .on_hover_text("The subnet of this address belongs to it")
+                .clicked()
+            {
+                acts.extend(set(Some(id)));
+            }
+        }
+    }
 }
 
 /// The devices with no place yet.
@@ -805,6 +905,58 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
             });
         },
     );
+}
+
+/// The colours a VLAN can have, in the order they are given out.
+const VLAN_COLOURS: [&str; 8] = [
+    "#4f8cff", "#e8833a", "#2fb38a", "#c05fd0", "#d9b13b", "#e5586b", "#4ec3d6", "#8a7ae0",
+];
+
+fn vlan_colour(index: u8) -> Color32 {
+    pal::hex(VLAN_COLOURS[index as usize % VLAN_COLOURS.len()])
+}
+
+/// How a VLAN is named: its number, and its name if it has one.
+fn vlan_text(v: &Vlan) -> String {
+    if v.name.is_empty() {
+        format!("VLAN {}", v.id)
+    } else {
+        format!("{} \u{b7} {}", v.id, v.name)
+    }
+}
+
+/// The VLANs of the map, each a chip to rename or delete, and one to add.
+fn vlan_row(ui: &mut Ui, w: &mut MapWindow) {
+    ui.horizontal_wrapped(|ui| {
+        muted(ui, "VLANs");
+        let mut open = None;
+        for v in &w.editor.site.vlans {
+            let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+            ui.painter()
+                .circle_filled(dot.center(), 5.0, vlan_colour(v.colour));
+            if ui
+                .link(vlan_text(v))
+                .on_hover_text("Rename or delete")
+                .clicked()
+            {
+                open = Some(Ask {
+                    kind: AskKind::EditVlan(v.id),
+                    text: v.name.clone(),
+                    focus: true,
+                });
+            }
+        }
+        if ui.button("Add VLAN").clicked() {
+            open = Some(Ask {
+                kind: AskKind::NewVlan,
+                text: String::new(),
+                focus: true,
+            });
+        }
+        if open.is_some() {
+            w.ask = open;
+        }
+    });
 }
 
 /// Where the map is on the screen.
@@ -993,7 +1145,14 @@ fn canvas(
         if resp.clicked() && resp.interact_pointer_pos().is_some_and(|q| r.contains(q)) {
             clicked = Some(c.id.clone());
         }
+        let stripe = e.vlan.filter(|_| w.colour_vlans).map(|id| {
+            site.vlans
+                .iter()
+                .find(|v| v.id == id)
+                .map_or(pal::faint(), |v| vlan_colour(v.colour))
+        });
         let mark = Mark {
+            stripe,
             selected: w.selected.as_ref() == Some(&c.id),
             target: over.as_ref() == Some(&c.id),
         };
@@ -1007,6 +1166,8 @@ fn canvas(
 /// How a card is marked.
 #[derive(Clone, Copy)]
 struct Mark {
+    /// The colour of its VLAN, as a stripe on its left edge.
+    stripe: Option<Color32>,
     selected: bool,
     /// A dragged card would land on it.
     target: bool,
@@ -1051,6 +1212,10 @@ fn paint_card(
         p.extend(egui::Shape::dashed_line(&o, edge, 4.0 * z, 3.0 * z));
     } else {
         p.rect_stroke(r, 7.0 * z, edge, StrokeKind::Inside);
+    }
+    if let Some(colour) = mark.stripe {
+        let bar = Rect::from_min_max(r.left_top(), pos2(r.left() + 4.0 * z, r.bottom()));
+        p.rect_filled(bar, 2.0 * z, colour);
     }
     if z < LABELS {
         return;

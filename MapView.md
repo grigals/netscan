@@ -389,6 +389,13 @@ The window now edits the map, and saves it after every edit (the file is created
 
 "Focus here" in the selection bar draws only that switch and what hangs below it, with the switch in the middle (the layout takes it as `root`). A breadcrumb "Whole network › Office › Rack" goes back up with a click. The focus is not saved; a switch that is deleted ends it. The uncategorised ring is drawn only around the router.
 
+## Step 6 status (`feature/map/vlan`)
+
+- A "VLANs" row lists the map's VLANs (colour dot, number, name); click one to rename or delete it; "Add VLAN" takes `10 Guests`.
+- The selection bar has a "VLAN" box for the picked card, and a "Use VLAN n" button when the address belongs to a VLAN's subnet. The suggestion is never applied by itself.
+- A card with a VLAN has its colour as a stripe on the left (setting `map_color_vlans`, on by default); a VLAN number with no entry in the list gets a grey stripe.
+- Not yet: grouping by VLAN (`map_group_vlans`), trunk VLANs per link, and the "not carried on trunk" check.
+
 ## Suggested build order
 
 Each step is its own branch from `dev` (see global worktree rules) and its own PR. Fields for later steps already exist in the model from step 1 (defaulted, ignored by the UI until their step).
