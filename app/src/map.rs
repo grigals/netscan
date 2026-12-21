@@ -1492,6 +1492,7 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
 }
 
 pub mod layout;
+pub mod live;
 
 // ----------------------------------------------------------- sites, files
 

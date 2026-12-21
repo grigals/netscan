@@ -3,6 +3,7 @@
 use super::widgets::*;
 use super::*;
 use crate::map::layout::{self, Layout};
+use crate::map::live::{Pinger, State};
 use crate::map::{
     self, Edit, Editor, Entry, Kind, Loaded, Merged, NodeId, Seen, Site, SiteFile, Vlan,
 };
@@ -31,6 +32,8 @@ pub struct MapWindow {
     focus: Option<NodeId>,
     /// Cards carry the colour of their VLAN (the setting, read each frame).
     colour_vlans: bool,
+    /// The live ping; off every time the window is opened, and off again when it closes.
+    live: Option<Pinger>,
     ask: Option<Ask>,
     /// A card on the canvas that is being dragged.
     grab: Option<Grab>,
@@ -239,6 +242,7 @@ impl MapWindow {
             selected: None,
             focus: None,
             colour_vlans: true,
+            live: None,
             ask: None,
             grab: None,
             tray_drag: None,
@@ -381,7 +385,7 @@ impl App {
             .iter()
             .map(|d| (NodeId::from_mac(&d.mac), Facts::of(d)))
             .collect();
-        let lines: HashMap<NodeId, Vec<Line>> = merged
+        let mut lines: HashMap<NodeId, Vec<Line>> = merged
             .entries
             .iter()
             .map(|e| {
@@ -392,7 +396,30 @@ impl App {
                 )
             })
             .collect();
+        if let Some(live) = &w.live {
+            // "3/4 up" in place of "4 devices".
+            for e in merged.entries.iter().filter(|e| e.kind.is_parent()) {
+                let kids: Vec<State> = merged
+                    .children(&e.id)
+                    .iter()
+                    .filter_map(|k| k.ip)
+                    .map(|ip| live.state(ip))
+                    .collect();
+                let up = kids.iter().filter(|s| matches!(s, State::Up(_))).count();
+                if let Some(line) = lines
+                    .get_mut(&e.id)
+                    .and_then(|l| {
+                        l.iter_mut()
+                            .find(|l| l.text.ends_with("device") || l.text.ends_with("devices"))
+                    })
+                    .filter(|_| !kids.is_empty())
+                {
+                    line.text = format!("{up}/{} up", kids.len());
+                }
+            }
+        }
         // A switch that is gone cannot be the focus.
+
         if w.focus
             .as_ref()
             .is_some_and(|f| !merged.entries.iter().any(|e| e.id == *f))
@@ -430,6 +457,7 @@ impl App {
             .inner_margin(egui::Margin::same(14));
         let mut done = false;
         let mut acts: Vec<Act> = Vec::new();
+        let mut toggle_live = false;
         let mut fields = self.cfg.map_card_fields.clone();
         egui::Window::new(map::NAME)
             .title_bar(false)
@@ -449,7 +477,7 @@ impl App {
                         }
                     });
                 });
-                toolbar(ui, &mut w, &mut acts);
+                toolbar(ui, &mut w, &mut acts, &mut toggle_live);
                 breadcrumb(ui, &mut w, &merged);
                 vlan_row(ui, &mut w);
                 ui.horizontal_wrapped(|ui| {
@@ -481,6 +509,21 @@ impl App {
                     "Drag a device onto a switch to sort it. Drag a card to move it. Ctrl+Z undoes.",
                 );
             });
+        if toggle_live {
+            w.live = match w.live.take() {
+                Some(_) => None,
+                None => {
+                    let every = Duration::from_secs(u64::from(self.cfg.map_ping_secs));
+                    let (s, wake) = (self.s.clone(), ctx.clone());
+                    Some(Pinger::start(
+                        every,
+                        self.cfg.map_ping_misses,
+                        move || s.state().adapter.clone(),
+                        move || wake.request_repaint(),
+                    ))
+                }
+            };
+        }
         self.apply_acts(&mut w, acts);
         if fields != self.cfg.map_card_fields {
             self.cfg.map_card_fields = fields;
@@ -492,7 +535,7 @@ impl App {
     }
 }
 
-fn toolbar(ui: &mut Ui, w: &mut MapWindow, acts: &mut Vec<Act>) {
+fn toolbar(ui: &mut Ui, w: &mut MapWindow, acts: &mut Vec<Act>, toggle_live: &mut bool) {
     ui.horizontal(|ui| {
         for (label, kind) in [("Add switch", Kind::Switch), ("Add access point", Kind::Ap)] {
             if button(ui, None, label, Look::Secondary).clicked() {
@@ -515,7 +558,37 @@ fn toolbar(ui: &mut Ui, w: &mut MapWindow, acts: &mut Vec<Act>) {
         {
             acts.push(Act::Redo);
         }
+        ui.add_space(12.0);
+        if live_switch(ui, w.live.is_some()).clicked() {
+            *toggle_live = true;
+        }
+        ui.label(RichText::new("Live ping").font(body(-1.0)));
     });
+}
+
+/// The switch for the live ping: a pill that slides.
+fn live_switch(ui: &mut Ui, on: bool) -> Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Live ping"));
+    let t = ui.ctx().animate_bool(resp.id, on);
+    let track = pal::mix(pal::switch_off(), pal::green(), t);
+    let p = ui.painter();
+    p.rect_filled(r, 11.0, track);
+    let x = r.left() + 11.0 + t * (r.width() - 22.0);
+    p.circle_filled(pos2(x, r.center().y), 8.0, Color32::WHITE);
+    if resp.has_focus() {
+        p.rect_stroke(
+            r.expand(2.0),
+            13.0,
+            Stroke::new(2.0, pal::accent()),
+            StrokeKind::Outside,
+        );
+    }
+    resp.on_hover_text(if on {
+        "Asking the devices on the screen now; click to stop"
+    } else {
+        "Ask the devices on the screen again and again"
+    })
 }
 
 /// Where the focus is, from the whole network down; each step can be clicked to go back up.
@@ -959,7 +1032,31 @@ fn vlan_row(ui: &mut Ui, w: &mut MapWindow) {
     });
 }
 
+/// Filled is up, a ring with a cross is down, a hollow ring is not known. The shape says it as much as the colour.
+fn status_mark(p: &Painter, at: Pos2, z: f32, state: State) {
+    let r = 4.0 * z;
+    match state {
+        State::Up(_) => {
+            p.circle_filled(at, r, pal::green());
+        }
+        State::Down => {
+            let ink = Stroke::new(1.5, pal::red());
+            p.circle_stroke(at, r, ink);
+            let d = r * 0.5;
+            p.line_segment([at - vec2(d, d), at + vec2(d, d)], ink);
+            p.line_segment([at - vec2(d, -d), at + vec2(d, -d)], ink);
+        }
+        State::Unknown => {
+            p.circle_stroke(at, r, Stroke::new(1.0, pal::faint()));
+        }
+    }
+}
+
 /// Where the map is on the screen.
+fn view_rect(view: &View, c: &layout::Placed) -> Rect {
+    Rect::from_center_size(view.at(c.pos), vec2(c.size[0], c.size[1]) * view.z)
+}
+
 #[derive(Clone, Copy)]
 struct View {
     origin: Pos2,
@@ -1043,6 +1140,18 @@ fn canvas(
             && !site.is_below(target, moved)
     };
     let latest = ui.input(|i| i.pointer.latest_pos());
+    // Only what is on the screen is asked.
+    if let Some(live) = &w.live {
+        let mut ips: Vec<u32> = placed
+            .cards
+            .iter()
+            .filter(|c| view_rect(&view, c).intersects(rect))
+            .filter_map(|c| entries.get(&c.id).and_then(|e| e.ip))
+            .collect();
+        ips.sort_unstable();
+        ips.dedup();
+        live.set_targets(ips);
+    }
 
     // A device let go from the list.
     if let Some((id, q)) = w.drop.take() {
@@ -1151,7 +1260,22 @@ fn canvas(
                 .find(|v| v.id == id)
                 .map_or(pal::faint(), |v| vlan_colour(v.colour))
         });
+        let status = w.live.as_ref().and_then(|l| e.ip.map(|ip| l.state(ip)));
+        let suspect = w.live.as_ref().is_some_and(|l| {
+            let kids: Vec<State> = merged
+                .children(&e.id)
+                .iter()
+                .filter_map(|k| k.ip)
+                .map(|ip| l.state(ip))
+                .collect();
+            e.kind.is_hub()
+                && e.ip.is_none()
+                && !kids.is_empty()
+                && kids.iter().all(|s| *s == State::Down)
+        });
         let mark = Mark {
+            status,
+            suspect,
             stripe,
             selected: w.selected.as_ref() == Some(&c.id),
             target: over.as_ref() == Some(&c.id),
@@ -1168,6 +1292,10 @@ fn canvas(
 struct Mark {
     /// The colour of its VLAN, as a stripe on its left edge.
     stripe: Option<Color32>,
+    /// The answer of the live ping, when it is on.
+    status: Option<State>,
+    /// A switch without an address whose devices all stopped answering: it may be off.
+    suspect: bool,
     selected: bool,
     /// A dragged card would land on it.
     target: bool,
@@ -1216,6 +1344,13 @@ fn paint_card(
     if let Some(colour) = mark.stripe {
         let bar = Rect::from_min_max(r.left_top(), pos2(r.left() + 4.0 * z, r.bottom()));
         p.rect_filled(bar, 2.0 * z, colour);
+    }
+    if mark.suspect {
+        let at = pos2(r.right() - 8.0 * z, r.top() + 9.0 * z);
+        p.circle_stroke(at, 4.0 * z, Stroke::new(1.5, pal::amber()));
+    }
+    if let Some(state) = mark.status {
+        status_mark(p, pos2(r.right() - 8.0 * z, r.top() + 9.0 * z), z, state);
     }
     if z < LABELS {
         return;

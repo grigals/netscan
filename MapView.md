@@ -396,6 +396,13 @@ The window now edits the map, and saves it after every edit (the file is created
 - A card with a VLAN has its colour as a stripe on the left (setting `map_color_vlans`, on by default); a VLAN number with no entry in the list gets a grey stripe.
 - Not yet: grouping by VLAN (`map_group_vlans`), trunk VLANs per link, and the "not carried on trunk" check.
 
+## Step 7 status (`feature/map/pulse`)
+
+- `app/src/map/live.rs`: `Pinger` on its own thread, real echo requests through `net::echo` (no `ping.exe`), 16 addresses at a time. A device is Down only after `map_ping_misses` misses in a row (`Track::record`, tested).
+- Toolbar switch **Live ping**, off every time the window opens and when it closes. Only the cards on the screen are asked. The thread wakes the window only when a state changes (not for a new time).
+- Marks: filled dot = up, ring with a cross = down, hollow ring = not known (shape, not just colour). A switch shows `3/4 up` in place of `4 devices`; an unmanaged switch whose devices all stopped answering gets an amber ring ("may be off").
+- Not done: `map_ping_background_secs`, the per-node ping mode (`PingMode`), ping times on the card line (the "Ping time" field shows what the scan last measured), writing results to the activity log.
+
 ## Suggested build order
 
 Each step is its own branch from `dev` (see global worktree rules) and its own PR. Fields for later steps already exist in the model from step 1 (defaulted, ignored by the UI until their step).
