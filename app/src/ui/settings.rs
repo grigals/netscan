@@ -480,7 +480,7 @@ impl App {
                                 Page::Watch => self.watch_list(ui, &mut set),
                                 Page::Commands => self.commands(ui, &mut set),
                                 Page::Log => self.activity_log(ui, &mut set),
-                                Page::Map => self.map_page(ui),
+                                Page::Map => self.map_settings(ui),
                                 Page::Keys => shortcuts(ui),
                                 Page::Files => self.files(ui, &mut set),
                                 Page::Updates => self.updates(ui, &mut set, cmds),
@@ -1111,7 +1111,7 @@ impl App {
         left && self.take_commands(set)
     }
 
-    fn map_page(&mut self, ui: &mut Ui) -> bool {
+    fn map_settings(&mut self, ui: &mut Ui) -> bool {
         let mut d = false;
         muted(
             ui,
