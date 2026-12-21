@@ -1332,6 +1332,8 @@ pub struct Seen {
     pub friendly: String,
     /// Never seen before it joined, and not looked at since.
     pub fresh: bool,
+    /// On the network now. A device that is off is still known, so it can be sorted.
+    pub online: bool,
 }
 
 /// One thing to show: the saved node with what the scan knows about it.
@@ -1464,7 +1466,7 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
             n.label_cache.as_deref(),
             n.kind,
         );
-        let away = n.id.kind() == IdKind::Mac && seen.is_none();
+        let away = n.id.kind() == IdKind::Mac && !seen.is_some_and(|s| s.online);
         entries.push(Entry {
             id: n.id.clone(),
             kind: n.kind,
@@ -1500,9 +1502,9 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
             hostname: s.name.clone(),
             managed: false,
             ip: s.ip,
-            seen: true,
+            seen: s.online,
             saved: false,
-            fresh: s.fresh,
+            fresh: s.fresh && s.online,
             parent: None,
             mobile: false,
             wifi: false,
@@ -1715,6 +1717,7 @@ mod tests {
             name: name.into(),
             friendly: String::new(),
             fresh: true,
+            online: true,
         }
     }
 
@@ -2575,6 +2578,17 @@ mod tests {
         );
         assert!(Site::parse(&std::fs::read_to_string(&path).unwrap()).is_some());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_device_that_is_off_is_still_listed_to_be_sorted() {
+        let site = Site::default();
+        let mut gone = found(&NodeId::mac("02:00:00:00:00:09").unwrap(), "attic");
+        gone.online = false;
+        let merged = merge(&site, &[gone]);
+        let list = merged.unsorted();
+        assert_eq!(list.len(), 1);
+        assert!(!list[0].seen);
     }
 
     #[test]
