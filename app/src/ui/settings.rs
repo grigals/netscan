@@ -209,7 +209,6 @@ const TITLES: [(Page, &[&str]); 13] = [
             "Show devices that are away",
             "Ask every",
             "Down after",
-            "Hide a switch's devices over",
         ],
     ),
     (Page::Keys, &[]),

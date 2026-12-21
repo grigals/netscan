@@ -327,10 +327,10 @@ impl App {
             self.cfg.map_last_site = stem;
             self.push();
         }
-        if let Some(file) = &w.file {
-            if file.save(&w.editor.site).is_err() {
-                w.notice = "The map could not be saved.".to_owned();
-            }
+        if let Some(file) = &w.file
+            && file.save(&w.editor.site).is_err()
+        {
+            w.notice = "The map could not be saved.".to_owned();
         }
     }
 
@@ -361,10 +361,10 @@ impl App {
                 }
                 Act::Reset(level) => {
                     // The file as it was stays, in one place the next reset replaces.
-                    if level != map::Reset::Layout {
-                        if let Some(file) = &w.file {
-                            file.keep_before_reset();
-                        }
+                    if level != map::Reset::Layout
+                        && let Some(file) = &w.file
+                    {
+                        file.keep_before_reset();
                     }
                     w.selected = None;
                     w.focus = None;
@@ -949,16 +949,14 @@ fn vlan_pick(ui: &mut Ui, w: &MapWindow, e: &Entry, acts: &mut Vec<Act>) {
             }
         });
     // What the subnet says; only a suggestion, never applied by itself.
-    if let (None, Some(ip)) = (e.vlan, e.ip) {
-        if let Some(id) = site.suggested_vlan(ip) {
-            if ui
-                .button(format!("Use VLAN {id}"))
-                .on_hover_text("The subnet of this address belongs to it")
-                .clicked()
-            {
-                acts.extend(set(Some(id)));
-            }
-        }
+    if let (None, Some(ip)) = (e.vlan, e.ip)
+        && let Some(id) = site.suggested_vlan(ip)
+        && ui
+            .button(format!("Use VLAN {id}"))
+            .on_hover_text("The subnet of this address belongs to it")
+            .clicked()
+    {
+        acts.extend(set(Some(id)));
     }
 }
 
@@ -1008,28 +1006,27 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
                         w.tray_drag = Some(e.id.clone());
                         w.selected = Some(e.id.clone());
                     }
-                    if r.dragged() {
-                        if let Some(q) = ui.input(|i| i.pointer.latest_pos()) {
-                            let layer = egui::LayerId::new(
-                                egui::Order::Tooltip,
-                                egui::Id::new("map-ghost"),
-                            );
-                            let p = ui.ctx().layer_painter(layer);
-                            pill(
-                                &p,
-                                q + vec2(8.0, 8.0),
-                                &e.name,
-                                pal::on_accent(),
-                                pal::accent(),
-                            );
-                        }
+                    if r.dragged()
+                        && let Some(q) = ui.input(|i| i.pointer.latest_pos())
+                    {
+                        let layer = egui::LayerId::new(
+                            egui::Order::Tooltip,
+                            ui.scope_id().with("map-ghost"),
+                        );
+                        let p = ui.ctx().layer_painter(layer);
+                        pill(
+                            &p,
+                            q + vec2(8.0, 8.0),
+                            &e.name,
+                            pal::on_accent(),
+                            pal::accent(),
+                        );
                     }
-                    if r.drag_stopped() {
-                        if let (Some(id), Some(q)) =
+                    if r.drag_stopped()
+                        && let (Some(id), Some(q)) =
                             (w.tray_drag.take(), ui.input(|i| i.pointer.latest_pos()))
-                        {
-                            w.drop = Some((id, q));
-                        }
+                    {
+                        w.drop = Some((id, q));
                     }
                     ui.add_space(4.0);
                 }
@@ -1212,26 +1209,24 @@ fn canvas(
     }
 
     // A device let go from the list.
-    if let Some((id, q)) = w.drop.take() {
-        if let (Some(e), Some(t)) = (entries.get(&id), hit(q, Some(&id), &None)) {
-            if fits(&id, &t) {
-                acts.push(Act::Edit(place_edit(e, Some(t))));
-            }
-        }
+    if let Some((id, q)) = w.drop.take()
+        && let (Some(e), Some(t)) = (entries.get(&id), hit(q, Some(&id), &None))
+        && fits(&id, &t)
+    {
+        acts.push(Act::Edit(place_edit(e, Some(t))));
     }
 
     if resp.drag_started() {
         let pressed = resp.interact_pointer_pos();
-        if let Some(id) = pressed.and_then(|q| hit(q, None, &None)) {
-            if id != NodeId::router() {
-                if let Some(c) = place.get(&id) {
-                    w.grab = Some(Grab {
-                        id: id.clone(),
-                        at: c.pos,
-                    });
-                    w.selected = Some(id);
-                }
-            }
+        if let Some(id) = pressed.and_then(|q| hit(q, None, &None))
+            && id != NodeId::router()
+            && let Some(c) = place.get(&id)
+        {
+            w.grab = Some(Grab {
+                id: id.clone(),
+                at: c.pos,
+            });
+            w.selected = Some(id);
         }
     }
     if resp.dragged() {
@@ -1244,34 +1239,34 @@ fn canvas(
             None => w.pan += d,
         }
     }
-    if resp.drag_stopped() {
-        if let Some(g) = w.grab.take() {
-            let target = latest
-                .and_then(|q| {
-                    hit(
-                        q,
-                        Some(&g.id),
-                        &Some(Grab {
-                            id: g.id.clone(),
-                            at: g.at,
-                        }),
-                    )
-                })
-                .filter(|t| fits(&g.id, t));
-            if let Some(e) = entries.get(&g.id) {
-                match target {
-                    Some(t) if e.parent.as_ref() != Some(&t) => {
-                        acts.push(Act::Edit(place_edit(e, Some(t))));
+    if resp.drag_stopped()
+        && let Some(g) = w.grab.take()
+    {
+        let target = latest
+            .and_then(|q| {
+                hit(
+                    q,
+                    Some(&g.id),
+                    &Some(Grab {
+                        id: g.id.clone(),
+                        at: g.at,
+                    }),
+                )
+            })
+            .filter(|t| fits(&g.id, t));
+        if let Some(e) = entries.get(&g.id) {
+            match target {
+                Some(t) if e.parent.as_ref() != Some(&t) => {
+                    acts.push(Act::Edit(place_edit(e, Some(t))));
+                }
+                _ => {
+                    if !e.saved {
+                        acts.push(Act::Edit(place_edit(e, None)));
                     }
-                    _ => {
-                        if !e.saved {
-                            acts.push(Act::Edit(place_edit(e, None)));
-                        }
-                        acts.push(Act::Edit(Edit::SetPos {
-                            id: g.id.clone(),
-                            pos: Some(g.at),
-                        }));
-                    }
+                    acts.push(Act::Edit(Edit::SetPos {
+                        id: g.id.clone(),
+                        pos: Some(g.at),
+                    }));
                 }
             }
         }
