@@ -13,7 +13,7 @@ use std::collections::HashMap;
 const FIT_MARGIN: f32 = 40.0;
 const ZOOM: std::ops::RangeInclusive<f32> = 0.2..=2.0;
 /// Below this the cards show their name only; below `LABELS`, nothing.
-const SMALL: f32 = 0.55;
+const SMALL: f32 = 0.4;
 const LABELS: f32 = 0.3;
 const TRAY_WIDTH: f32 = 190.0;
 
