@@ -7,6 +7,9 @@ mod export;
 #[cfg(feature = "installer")]
 mod install;
 mod journal;
+// Not used by a screen yet; the view of the next step does.
+#[allow(dead_code)]
+mod map;
 mod net;
 mod networks;
 mod problems;

@@ -234,6 +234,21 @@ fn remove_data(dir: &Path) {
         let _ = std::fs::remove_file(file);
     }
     let _ = std::fs::remove_dir(crashes);
+    remove_maps(&dir.join("maps"));
+    let _ = std::fs::remove_dir(dir);
+}
+
+/// The maps of Map Builder and the copies kept beside them; anything else in the folder stays.
+fn remove_maps(dir: &Path) {
+    for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        if [".json", ".json.new", ".bak"]
+            .iter()
+            .any(|end| name.ends_with(end))
+        {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
     let _ = std::fs::remove_dir(dir);
 }
 
@@ -414,12 +429,17 @@ mod tests {
         let (t, p) = somewhere("data");
         let data = p.data.clone().unwrap();
         std::fs::create_dir_all(data.join("crashes")).unwrap();
+        std::fs::create_dir_all(data.join("maps")).unwrap();
         std::fs::create_dir_all(&p.updates).unwrap();
         for name in [
             "settings.json",
             "devices.json",
             "mine.txt",
             "crashes/crash-1.txt",
+            "maps/home.json",
+            "maps/home.v1.bak",
+            "maps/home.reset.bak",
+            "maps/home.damaged.json",
         ] {
             std::fs::write(data.join(name), b"x").unwrap();
         }
@@ -427,6 +447,19 @@ mod tests {
         uninstall(&p, true).unwrap();
         assert_eq!(files(&data), ["mine.txt"]);
         assert!(!p.updates.exists());
+        let _ = std::fs::remove_dir_all(t);
+    }
+
+    #[test]
+    fn removing_the_maps_spares_files_of_others() {
+        let (t, p) = somewhere("maps");
+        let maps = p.data.clone().unwrap().join("maps");
+        std::fs::create_dir_all(&maps).unwrap();
+        for name in ["home.json", "home.v1.bak", "notes.txt"] {
+            std::fs::write(maps.join(name), b"x").unwrap();
+        }
+        uninstall(&p, true).unwrap();
+        assert_eq!(files(&maps), ["notes.txt"]);
         let _ = std::fs::remove_dir_all(t);
     }
 

@@ -177,6 +177,20 @@ pub struct Config {
     /// Tests the internet speed for the log; off unless asked for, since it sends data out.
     pub speed_test: bool,
     pub speed_minutes: u32,
+    /// Map Builder: seconds between pings of the devices in view, while Live is on.
+    pub map_ping_secs: u32,
+    /// Map Builder: seconds between pings of the others; 0 leaves them alone.
+    pub map_ping_background_secs: u32,
+    /// Map Builder: pings in a row that go unanswered before a device counts as down.
+    pub map_ping_misses: u32,
+    /// Map Builder: a switch with more devices than this starts out collapsed.
+    pub map_collapse_over: u32,
+    pub map_color_vlans: bool,
+    pub map_group_vlans: bool,
+    /// Map Builder: devices not seen right now stay on the map, greyed.
+    pub map_show_unseen: bool,
+    /// File name (without .json) of the site shown last.
+    pub map_last_site: String,
     pub grid_lines: bool,
     pub shade_rows: bool,
     pub only_active: bool,
@@ -242,6 +256,14 @@ impl Default for Config {
             log_max_mb: 100,
             speed_test: false,
             speed_minutes: 60,
+            map_ping_secs: crate::map::PING_SECS_USUAL,
+            map_ping_background_secs: crate::map::PING_BACKGROUND_SECS_USUAL,
+            map_ping_misses: crate::map::PING_MISSES_USUAL,
+            map_collapse_over: crate::map::COLLAPSE_OVER_USUAL,
+            map_color_vlans: true,
+            map_group_vlans: false,
+            map_show_unseen: true,
+            map_last_site: String::new(),
             grid_lines: false,
             shade_rows: false,
             only_active: false,
@@ -528,41 +550,109 @@ fn adopt(old: &std::path::Path, new: &std::path::Path) {
 
 fn write(name: &str, text: String) -> std::io::Result<()> {
     let Some(d) = dir() else { return Ok(()) };
-    std::fs::create_dir_all(&d)?;
-    // Written next to it first, so a crash never leaves half a file.
-    let tmp = d.join(format!("{name}.new"));
+    write_path(&d.join(name), &text)
+}
+
+/// Written next to it first, so a crash never leaves half a file.
+fn write_path(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".new");
+    let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, text)?;
-    std::fs::rename(tmp, d.join(name))
+    std::fs::rename(tmp, path)
 }
 
-/// What settings.json holds as far as this program knows: what it last read or wrote.
-static KNOWN: Mutex<Option<String>> = Mutex::new(None);
-
-fn known() -> MutexGuard<'static, Option<String>> {
-    KNOWN.lock().unwrap_or_else(|e| e.into_inner())
+/// Where the maps of Map Builder are kept, one file for each site.
+pub fn maps_dir() -> Option<PathBuf> {
+    Some(dir()?.join("maps"))
 }
+
+/// A JSON file with what this program last read or wrote of it, so that changes
+/// someone else made are brought in and never overwritten.
+pub struct JsonFile {
+    known: Mutex<Option<String>>,
+}
+
+impl JsonFile {
+    pub const fn new() -> Self {
+        Self {
+            known: Mutex::new(None),
+        }
+    }
+
+    fn known(&self) -> MutexGuard<'_, Option<String>> {
+        self.known.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The text of the file, if there is one; it counts as known from now on.
+    pub fn load(&self, path: &std::path::Path) -> Option<String> {
+        let text = std::fs::read_to_string(path).ok();
+        *self.known() = text.clone();
+        text
+    }
+
+    /// What `parse` makes of the file, when someone else changed it since it was last read or written.
+    pub fn edited<T>(
+        &self,
+        path: &std::path::Path,
+        parse: impl Fn(&str) -> Option<T>,
+    ) -> Option<T> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let mut known = self.known();
+        if known.as_ref() == Some(&text) {
+            return None;
+        }
+        let parsed = parse(&text)?; // half-written files are looked at again later
+        *known = Some(text);
+        Some(parsed)
+    }
+
+    /// Does not overwrite changes someone else made to the file; `edited` brings them in.
+    /// A file `readable` can't make sense of is kept beside the new one.
+    pub fn save(
+        &self,
+        path: &std::path::Path,
+        text: String,
+        readable: impl Fn(&str) -> bool,
+    ) -> std::io::Result<()> {
+        let mut known = self.known();
+        if let Ok(now) = std::fs::read_to_string(path) {
+            if now == text {
+                *known = Some(text);
+                return Ok(());
+            }
+            if known.as_ref() != Some(&now) {
+                if readable(&now) {
+                    return Ok(());
+                }
+                std::fs::rename(path, path.with_extension("damaged.json"))?;
+            }
+        }
+        write_path(path, &text)?;
+        *known = Some(text);
+        Ok(())
+    }
+}
+
+/// What settings.json holds as far as this program knows.
+static SETTINGS: JsonFile = JsonFile::new();
 
 pub fn settings_file() -> Option<PathBuf> {
     Some(dir()?.join("settings.json"))
 }
 
 pub fn load_config() -> Config {
-    let text = settings_file().and_then(|f| std::fs::read_to_string(f).ok());
+    let text = settings_file().and_then(|f| SETTINGS.load(&f));
     let c = text.as_deref().and_then(parse_config).unwrap_or_default();
-    *known() = text;
     tidy(c)
 }
 
 /// The settings, when someone else changed the file since it was last read or written.
 pub fn edited_config() -> Option<Config> {
-    let text = std::fs::read_to_string(settings_file()?).ok()?;
-    let mut known = known();
-    if known.as_ref() == Some(&text) {
-        return None;
-    }
-    let c = parse_config(&text)?; // half-written files are looked at again later
-    *known = Some(text);
-    Some(tidy(c))
+    SETTINGS.edited(&settings_file()?, parse_config).map(tidy)
 }
 
 /// Takes every value that makes sense and leaves the others as they are by default.
@@ -646,6 +736,7 @@ fn tidy(mut c: Config) -> Config {
     c.log_max_mb = c.log_max_mb.clamp(*mb.start(), *mb.end());
     let minutes = crate::speedtest::MINUTES;
     c.speed_minutes = c.speed_minutes.clamp(*minutes.start(), *minutes.end());
+    crate::map::tidy_settings(&mut c);
     for v in &mut c.window {
         *v = if v.is_finite() {
             v.clamp(300.0, 6000.0)
@@ -658,25 +749,11 @@ fn tidy(mut c: Config) -> Config {
 
 /// Does not overwrite changes someone else made to the file; `edited_config` brings them in.
 pub fn save_config(c: &Config) -> std::io::Result<()> {
+    let Some(file) = settings_file() else {
+        return Ok(());
+    };
     let text = serde_json::to_string_pretty(c).unwrap_or_default();
-    let mut known = known();
-    let file = settings_file().and_then(|f| Some((std::fs::read_to_string(&f).ok()?, f)));
-    if let Some((now, file)) = file {
-        if now == text {
-            *known = Some(text);
-            return Ok(());
-        }
-        if known.as_ref() != Some(&now) {
-            if parse_config(&now).is_some() {
-                return Ok(());
-            }
-            // Damaged: kept beside the new file.
-            std::fs::rename(&file, file.with_extension("damaged.json"))?;
-        }
-    }
-    write("settings.json", text.clone())?;
-    *known = Some(text);
-    Ok(())
+    SETTINGS.save(&file, text, |t| parse_config(t).is_some())
 }
 
 /// Is it a day since the last update check? Notes that one is made now.
