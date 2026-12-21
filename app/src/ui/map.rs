@@ -32,6 +32,8 @@ pub struct MapWindow {
     search: String,
     /// A device whose own information card was asked for (double click).
     details: Option<NodeId>,
+    /// The list of ignored devices at the bottom is open.
+    ignored_open: bool,
     /// The card that was right-clicked, for its menu.
     menu: Option<NodeId>,
     /// Devices of the list picked together (Ctrl+click, or all that are shown).
@@ -264,6 +266,7 @@ impl MapWindow {
             selected: None,
             search: String::new(),
             details: None,
+            ignored_open: false,
             menu: None,
             multi: Vec::new(),
             confirm: None,
@@ -1224,93 +1227,109 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow, acts: &mut Vec<Act>) {
                 }
             });
             ui.add_space(4.0);
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for e in loose {
-                    let picked = w.selected.as_ref() == Some(&e.id) || w.multi.contains(&e.id);
-                    let fill = if e.fresh {
-                        pal::amber().gamma_multiply(0.18)
-                    } else {
-                        pal::card()
-                    };
-                    let edge = if picked {
-                        Stroke::new(2.0, pal::accent())
-                    } else {
-                        Stroke::new(1.0, pal::line())
-                    };
-                    let inner = egui::Frame::new()
-                        .fill(fill)
-                        .stroke(edge)
-                        .corner_radius(R_WIDGET)
-                        .inner_margin(egui::Margin::symmetric(8, 5))
-                        .show(ui, |ui| {
-                            ui.set_width(TRAY_WIDTH - 24.0);
-                            let name = RichText::new(&e.name).font(bold(-1.0));
-                            ui.add(egui::Label::new(name).truncate());
-                            let ip = e.ip.map(net::ip_str).unwrap_or_default();
-                            muted(ui, &ip);
-                        });
-                    let r = inner.response.interact(Sense::click_and_drag());
-                    r.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, true, e.name.as_str())
-                    });
-                    if r.double_clicked() {
-                        w.details = Some(e.id.clone());
-                    }
-                    r.context_menu(|ui| card_menu(ui, e, acts, &mut w.details));
-                    if r.clicked() {
-                        if ui.input(|i| i.modifiers.command) {
-                            // Ctrl+click picks one more, or takes one back.
-                            if let Some(i) = w.multi.iter().position(|m| *m == e.id) {
-                                w.multi.remove(i);
-                            } else {
-                                if w.multi.is_empty() {
-                                    w.multi.extend(w.selected.clone());
-                                }
-                                w.multi.push(e.id.clone());
-                            }
+            // What the user waved away stays at the bottom, one click from coming back.
+            let gone: Vec<&Entry> = merged
+                .unsorted()
+                .into_iter()
+                .filter(|e| e.ignored())
+                .collect();
+            let reserve = match (gone.is_empty(), w.ignored_open) {
+                (true, _) => 0.0,
+                (false, false) => 34.0,
+                (false, true) => 176.0,
+            };
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height((ui.available_height() - reserve).max(80.0))
+                .show(ui, |ui| {
+                    for e in loose {
+                        let picked = w.selected.as_ref() == Some(&e.id) || w.multi.contains(&e.id);
+                        let fill = if e.fresh {
+                            pal::amber().gamma_multiply(0.18)
                         } else {
-                            w.multi.clear();
+                            pal::card()
+                        };
+                        let edge = if picked {
+                            Stroke::new(2.0, pal::accent())
+                        } else {
+                            Stroke::new(1.0, pal::line())
+                        };
+                        let inner = egui::Frame::new()
+                            .fill(fill)
+                            .stroke(edge)
+                            .corner_radius(R_WIDGET)
+                            .inner_margin(egui::Margin::symmetric(8, 5))
+                            .show(ui, |ui| {
+                                ui.set_width(TRAY_WIDTH - 24.0);
+                                let name = RichText::new(&e.name).font(bold(-1.0));
+                                ui.add(egui::Label::new(name).truncate());
+                                let ip = e.ip.map(net::ip_str).unwrap_or_default();
+                                muted(ui, &ip);
+                            });
+                        let r = inner.response.interact(Sense::click_and_drag());
+                        r.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, e.name.as_str())
+                        });
+                        if r.double_clicked() {
+                            w.details = Some(e.id.clone());
+                        }
+                        r.context_menu(|ui| card_menu(ui, e, acts, &mut w.details));
+                        if r.clicked() {
+                            if ui.input(|i| i.modifiers.command) {
+                                // Ctrl+click picks one more, or takes one back.
+                                if let Some(i) = w.multi.iter().position(|m| *m == e.id) {
+                                    w.multi.remove(i);
+                                } else {
+                                    if w.multi.is_empty() {
+                                        w.multi.extend(w.selected.clone());
+                                    }
+                                    w.multi.push(e.id.clone());
+                                }
+                            } else {
+                                w.multi.clear();
+                                w.selected = Some(e.id.clone());
+                            }
+                        }
+                        if r.drag_started() {
+                            w.tray_drag = Some(e.id.clone());
                             w.selected = Some(e.id.clone());
                         }
+                        if r.dragged()
+                            && let Some(q) = ui.input(|i| i.pointer.latest_pos())
+                        {
+                            let layer = egui::LayerId::new(
+                                egui::Order::Tooltip,
+                                ui.scope_id().with("map-ghost"),
+                            );
+                            let p = ui.ctx().layer_painter(layer);
+                            pill(
+                                &p,
+                                q + vec2(8.0, 8.0),
+                                &e.name,
+                                pal::on_accent(),
+                                pal::accent(),
+                            );
+                        }
+                        if r.drag_stopped()
+                            && let (Some(id), Some(q)) =
+                                (w.tray_drag.take(), ui.input(|i| i.pointer.latest_pos()))
+                        {
+                            w.drop = Some((id, q));
+                        }
+                        ui.add_space(4.0);
                     }
-                    if r.drag_started() {
-                        w.tray_drag = Some(e.id.clone());
-                        w.selected = Some(e.id.clone());
-                    }
-                    if r.dragged()
-                        && let Some(q) = ui.input(|i| i.pointer.latest_pos())
-                    {
-                        let layer = egui::LayerId::new(
-                            egui::Order::Tooltip,
-                            ui.scope_id().with("map-ghost"),
-                        );
-                        let p = ui.ctx().layer_painter(layer);
-                        pill(
-                            &p,
-                            q + vec2(8.0, 8.0),
-                            &e.name,
-                            pal::on_accent(),
-                            pal::accent(),
-                        );
-                    }
-                    if r.drag_stopped()
-                        && let (Some(id), Some(q)) =
-                            (w.tray_drag.take(), ui.input(|i| i.pointer.latest_pos()))
-                    {
-                        w.drop = Some((id, q));
-                    }
-                    ui.add_space(4.0);
+                });
+            if !gone.is_empty() {
+                ui.add_space(4.0);
+                let words = if w.ignored_open { "hide" } else { "show" };
+                let title = format!("Ignored {} \u{b7} {words}", gone.len());
+                if ui.add(egui::Button::new(title).frame(false)).clicked() {
+                    w.ignored_open = !w.ignored_open;
                 }
-                // What the user waved away stays here, one click from coming back.
-                let gone: Vec<&Entry> = merged
-                    .unsorted()
-                    .into_iter()
-                    .filter(|e| e.ignored())
-                    .collect();
-                if !gone.is_empty() {
-                    ui.add_space(8.0);
-                    egui::CollapsingHeader::new(format!("Ignored {}", gone.len()))
+                if w.ignored_open {
+                    egui::ScrollArea::vertical()
                         .id_salt("map-ignored")
+                        .max_height(130.0)
                         .show(ui, |ui| {
                             for e in gone {
                                 ui.horizontal(|ui| {
@@ -1326,7 +1345,7 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow, acts: &mut Vec<Act>) {
                             }
                         });
                 }
-            });
+            }
         },
     );
 }
@@ -1586,17 +1605,37 @@ fn canvas(
             continue;
         };
         let pts = [view.at(pos_of(a, &w.grab)), view.at(pos_of(b, &w.grab))];
-        let mobile = entries.get(&l.to).is_some_and(|e| e.mobile);
-        let stroke = Stroke::new(1.0, if l.faint { pal::line() } else { pal::faint() });
-        if mobile || l.faint {
+        let (mobile, wifi) = entries
+            .get(&l.to)
+            .map_or((false, false), |e| (e.mobile, e.wifi));
+        let unit = z.max(0.5);
+        if wifi {
+            // Wi-Fi: a blue dashed line with the sign of Wi-Fi in the middle.
+            let stroke = Stroke::new(1.5, pal::blue());
             p.extend(egui::Shape::dashed_line(
                 &pts,
                 stroke,
-                4.0 * z.max(0.5),
-                4.0 * z.max(0.5),
+                6.0 * unit,
+                4.0 * unit,
+            ));
+            let mid = pts[0].lerp(pts[1], 0.5);
+            p.circle_filled(mid, 8.0 * unit, pal::solid());
+            p.circle_stroke(
+                mid,
+                8.0 * unit,
+                Stroke::new(1.0, pal::alpha(pal::blue(), 120)),
+            );
+            wifi_arcs(&p, mid + vec2(0.0, 3.5 * unit), unit * 0.8, pal::blue());
+        } else if mobile || l.faint {
+            let stroke = Stroke::new(1.0, if l.faint { pal::line() } else { pal::faint() });
+            p.extend(egui::Shape::dashed_line(
+                &pts,
+                stroke,
+                2.0 * unit,
+                4.0 * unit,
             ));
         } else {
-            p.line_segment(pts, stroke);
+            p.line_segment(pts, Stroke::new(1.2, pal::faint()));
         }
     }
     let mut clicked = None;
@@ -1753,6 +1792,89 @@ struct Mark {
     target: bool,
 }
 
+/// The colour that says what a card is.
+fn kind_colour(e: &Entry) -> Color32 {
+    match e.kind {
+        Kind::Router => pal::accent(),
+        Kind::Ap => pal::blue(),
+        Kind::Switch | Kind::Hub | Kind::Other => pal::green(),
+        Kind::Device if e.mobile => pal::amber(),
+        Kind::Device => pal::muted(),
+    }
+}
+
+/// Three arcs over a dot: the sign for Wi-Fi. `base` is the dot, `s` the size of one step.
+fn wifi_arcs(p: &Painter, base: Pos2, s: f32, ink: Color32) {
+    let stroke = Stroke::new(1.5 * s.max(0.6), ink);
+    p.circle_filled(base, 1.6 * s, ink);
+    for radius in [4.0, 7.0] {
+        let points: Vec<Pos2> = (0..=8)
+            .map(|i| {
+                let a = -std::f32::consts::PI * 0.75 + i as f32 * std::f32::consts::PI * 0.5 / 8.0;
+                base + vec2(a.cos(), a.sin()) * radius * s
+            })
+            .collect();
+        p.add(egui::Shape::line(points, stroke));
+    }
+}
+
+/// A small drawing of what the card is: router, switch, access point, phone or computer.
+fn paint_icon(p: &Painter, c: Pos2, z: f32, e: &Entry, ink: Color32) {
+    let stroke = Stroke::new(1.5 * z.max(0.6), ink);
+    match e.kind {
+        Kind::Router => {
+            let body = Rect::from_center_size(c + vec2(0.0, 3.0 * z), vec2(17.0, 7.0) * z);
+            p.rect_stroke(body, 2.0 * z, stroke, StrokeKind::Inside);
+            for dx in [-4.0, 0.0, 4.0] {
+                p.circle_filled(body.center() + vec2(dx, 0.0) * z, 0.9 * z, ink);
+            }
+            for dx in [-5.5, 5.5] {
+                let foot = c + vec2(dx, -0.5) * z;
+                p.line_segment([foot, foot + vec2(dx * 0.25, -6.0 * z)], stroke);
+            }
+        }
+        Kind::Switch | Kind::Hub | Kind::Other => {
+            let body = Rect::from_center_size(c, vec2(18.0, 8.0) * z);
+            p.rect_stroke(body, 2.0 * z, stroke, StrokeKind::Inside);
+            for i in 0..4 {
+                let x = body.left() + (3.0 + 4.0 * i as f32) * z;
+                p.rect_filled(
+                    Rect::from_center_size(pos2(x, c.y), vec2(2.2, 3.0) * z),
+                    0.5 * z,
+                    ink,
+                );
+            }
+        }
+        Kind::Ap => wifi_arcs(p, c + vec2(0.0, 5.0 * z), z, ink),
+        Kind::Device if e.mobile => {
+            let body = Rect::from_center_size(c, vec2(8.0, 14.0) * z);
+            p.rect_stroke(body, 2.0 * z, stroke, StrokeKind::Inside);
+            p.line_segment(
+                [
+                    pos2(c.x - 1.5 * z, body.bottom() - 2.0 * z),
+                    pos2(c.x + 1.5 * z, body.bottom() - 2.0 * z),
+                ],
+                stroke,
+            );
+        }
+        Kind::Device => {
+            let screen = Rect::from_center_size(c + vec2(0.0, -1.5 * z), vec2(15.0, 9.5) * z);
+            p.rect_stroke(screen, 2.0 * z, stroke, StrokeKind::Inside);
+            p.line_segment(
+                [pos2(c.x, screen.bottom()), pos2(c.x, c.y + 6.0 * z)],
+                stroke,
+            );
+            p.line_segment(
+                [
+                    pos2(c.x - 3.5 * z, c.y + 6.0 * z),
+                    pos2(c.x + 3.5 * z, c.y + 6.0 * z),
+                ],
+                stroke,
+            );
+        }
+    }
+}
+
 fn paint_card(
     p: &Painter,
     r: Rect,
@@ -1763,44 +1885,37 @@ fn paint_card(
     mark: Mark,
 ) {
     let hub = e.kind != Kind::Device;
-    let fill = match (hub, e.fresh) {
-        (true, _) => pal::accent_soft(),
-        (_, true) => pal::amber().gamma_multiply(0.18),
-        _ => pal::card(),
-    };
+    let dark = pal::is_dark();
+    let radius = 12.0 * z;
+    let tone = kind_colour(e);
+    // Two soft layers of shadow, then a flat card: no bevels, no double lines.
+    for (grow, drop, alpha) in [
+        (1.0, 1.5, if dark { 70 } else { 18 }),
+        (5.0, 7.0, if dark { 40 } else { 10 }),
+    ] {
+        let shade = Color32::from_black_alpha(alpha);
+        p.rect_filled(
+            r.translate(vec2(0.0, drop * z)).expand(grow * z),
+            radius + grow * z,
+            shade,
+        );
+    }
+    p.rect_filled(r, radius, pal::solid());
+    if hub {
+        p.rect_filled(r, radius, pal::alpha(tone, if dark { 30 } else { 22 }));
+    } else if e.fresh {
+        p.rect_filled(r, radius, pal::alpha(pal::amber(), 36));
+    }
     let edge = if mark.target {
-        Stroke::new(3.0, pal::green())
+        Stroke::new(2.5, pal::green())
     } else if mark.selected {
         Stroke::new(2.0, pal::accent())
     } else if hub {
-        Stroke::new(1.0, pal::accent_edge())
+        Stroke::new(1.0, pal::alpha(tone, 110))
     } else {
         Stroke::new(1.0, pal::line())
     };
-    // A soft shadow, a solid base so no link shows through, the tint, and a light fog on the
-    // upper half with a bright inner edge: a little like frosted glass.
-    let dark = pal::is_dark();
-    let shade = Color32::from_black_alpha(if dark { 80 } else { 26 });
-    p.rect_filled(r.translate(vec2(0.0, 2.0 * z)).expand(z), 8.0 * z, shade);
-    p.rect_filled(r, 7.0 * z, pal::solid());
-    p.rect_filled(r, 7.0 * z, fill);
-    let round = (6.0 * z) as u8;
-    let fog = Rect::from_min_max(r.min, pos2(r.max.x, r.center().y)).shrink(z);
-    let upper = egui::CornerRadius {
-        nw: round,
-        ne: round,
-        sw: 0,
-        se: 0,
-    };
-    p.rect_filled(
-        fog,
-        upper,
-        Color32::from_white_alpha(if dark { 16 } else { 120 }),
-    );
-    let shine = Stroke::new(1.0, Color32::from_white_alpha(if dark { 22 } else { 150 }));
-    p.rect_stroke(r.shrink(z), 6.0 * z, shine, StrokeKind::Inside);
-    let loose = c.unsorted || e.mobile;
-    if loose && !mark.selected && !mark.target {
+    if c.unsorted && !mark.selected && !mark.target {
         let o = [
             r.left_top(),
             r.right_top(),
@@ -1810,43 +1925,66 @@ fn paint_card(
         ];
         p.extend(egui::Shape::dashed_line(&o, edge, 4.0 * z, 3.0 * z));
     } else {
-        p.rect_stroke(r, 7.0 * z, edge, StrokeKind::Inside);
+        p.rect_stroke(r, radius, edge, StrokeKind::Inside);
     }
+    // The badge: what it is, in a soft disc of its own colour.
+    let badge = pos2(r.left() + 21.0 * z, r.center().y);
+    p.circle_filled(
+        badge,
+        14.0 * z,
+        pal::alpha(tone, if dark { 55 } else { 34 }),
+    );
+    paint_icon(
+        p,
+        badge,
+        z,
+        e,
+        if e.seen {
+            tone
+        } else {
+            tone.gamma_multiply(0.5)
+        },
+    );
     if let Some(colour) = mark.stripe {
-        let bar = Rect::from_min_max(r.left_top(), pos2(r.left() + 4.0 * z, r.bottom()));
-        p.rect_filled(bar, 2.0 * z, colour);
+        let bar = Rect::from_min_max(
+            pos2(r.left() + 1.0 * z, r.top() + 9.0 * z),
+            pos2(r.left() + 4.0 * z, r.bottom() - 9.0 * z),
+        );
+        p.rect_filled(bar, 1.5 * z, colour);
     }
     if mark.suspect {
-        let at = pos2(r.right() - 8.0 * z, r.top() + 9.0 * z);
+        let at = pos2(r.right() - 9.0 * z, r.top() + 10.0 * z);
         p.circle_stroke(at, 4.0 * z, Stroke::new(1.5, pal::amber()));
     }
     if let Some(state) = mark.status {
-        status_mark(p, pos2(r.right() - 8.0 * z, r.top() + 9.0 * z), z, state);
+        status_mark(p, pos2(r.right() - 9.0 * z, r.top() + 10.0 * z), z, state);
     }
-    if z < LABELS {
-        return;
-    }
-    let ink = |c: Color32| if e.seen { c } else { c.gamma_multiply(0.5) };
-    let clip = p.with_clip_rect(r.shrink(1.0));
-    let shown = lines.map_or(&[][..], Vec::as_slice);
-    let count = if z < SMALL { 1 } else { shown.len() };
-    for (i, l) in shown.iter().take(count).enumerate() {
-        let (font, colour) = match l.tone {
-            Tone::Title => (bold(-1.0), ink(pal::text())),
-            Tone::StandIn => (body(-1.0), pal::faint()),
-            Tone::Normal => (body(-2.0), ink(pal::muted())),
-            Tone::Mono => (FontId::monospace(pal::size() - 3.0), ink(pal::muted())),
-            Tone::Faint => (body(-2.0), pal::faint()),
-        };
-        let font = FontId::new(font.size * z, font.family);
-        let y = r.top() + (6.0 + 13.0 * i as f32 + 6.5) * z;
-        clip.text(
-            pos2(r.left() + 8.0 * z, y),
-            Align2::LEFT_CENTER,
-            &l.text,
-            font,
-            colour,
-        );
+    if z >= LABELS {
+        let ink = |c: Color32| if e.seen { c } else { c.gamma_multiply(0.5) };
+        let clip = p.with_clip_rect(Rect::from_min_max(
+            pos2(r.left() + 38.0 * z, r.top()),
+            pos2(r.right() - 16.0 * z, r.bottom()),
+        ));
+        let shown = lines.map_or(&[][..], Vec::as_slice);
+        let count = if z < SMALL { 1 } else { shown.len() };
+        let top = r.center().y - count as f32 * 13.0 * z / 2.0 + 6.5 * z;
+        for (i, l) in shown.iter().take(count).enumerate() {
+            let (font, colour) = match l.tone {
+                Tone::Title => (bold(-1.0), ink(pal::text())),
+                Tone::StandIn => (body(-1.0), pal::faint()),
+                Tone::Normal => (body(-2.0), ink(pal::muted())),
+                Tone::Mono => (FontId::monospace(pal::size() - 3.0), ink(pal::muted())),
+                Tone::Faint => (body(-2.0), pal::faint()),
+            };
+            let font = FontId::new(font.size * z, font.family);
+            clip.text(
+                pos2(r.left() + 40.0 * z, top + 13.0 * z * i as f32),
+                Align2::LEFT_CENTER,
+                &l.text,
+                font,
+                colour,
+            );
+        }
     }
     if c.hidden > 0 {
         let at = pos2(r.right() - 6.0 * z, r.bottom());

@@ -7,8 +7,9 @@ use super::{Entry, Kind, Merged, NodeId};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
 
-pub const CARD_W: f32 = 132.0;
+pub const CARD_W: f32 = 168.0;
 const LINE_H: f32 = 13.0;
+const MIN_H: f32 = 46.0;
 const CARD_PAD: f32 = 12.0;
 /// Free space between two cards, at least.
 const GAP: f32 = 18.0;
@@ -17,7 +18,8 @@ const MOST_DEPTH: u32 = 64;
 
 /// How big a card is that shows this many lines.
 pub fn card_size(lines: usize) -> [f32; 2] {
-    [CARD_W, lines.max(1) as f32 * LINE_H + CARD_PAD]
+    // Never lower than the badge on its left.
+    [CARD_W, (lines.max(1) as f32 * LINE_H + CARD_PAD).max(MIN_H)]
 }
 
 pub struct Options {
