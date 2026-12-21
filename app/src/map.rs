@@ -1,4 +1,4 @@
-﻿//! Map Builder, the model: the network as a tree the user builds by hand, and the rules that keep it sound.
+//! Map Builder, the model: the network as a tree the user builds by hand, and the rules that keep it sound.
 //!
 //! The file holds what the user decided (names, where each device hangs, VLAN labels, flags).
 //! What is true right now (who answers, which address) is merged in from the scan and never saved.
@@ -1356,6 +1356,8 @@ pub struct Entry {
     pub fresh: bool,
     pub parent: Option<NodeId>,
     pub mobile: bool,
+    /// Words the user gave it; "ignored" keeps it out of the list.
+    pub tags: Vec<String>,
     pub vlan: Option<u16>,
     /// The port or kind of link to what it hangs from, such as "port 5" or "Wi-Fi".
     pub link: Option<String>,
@@ -1363,6 +1365,29 @@ pub struct Entry {
     pub pos: Option<[f32; 2]>,
     /// A switch whose devices are hidden.
     pub collapsed: bool,
+}
+
+/// The tag of a device the user does not want in the list.
+pub const IGNORED: &str = "ignored";
+
+impl Entry {
+    pub fn ignored(&self) -> bool {
+        self.tags.iter().any(|t| t == IGNORED)
+    }
+
+    /// Its tags with "ignored" on or off.
+    pub fn tags_ignoring(&self, ignore: bool) -> Vec<String> {
+        let mut tags: Vec<String> = self
+            .tags
+            .iter()
+            .filter(|t| *t != IGNORED)
+            .cloned()
+            .collect();
+        if ignore {
+            tags.push(IGNORED.to_owned());
+        }
+        tags
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -1453,6 +1478,7 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
             fresh: false,
             parent: n.parent().cloned(),
             mobile: n.mobile,
+            tags: n.tags.clone(),
             vlan: n.vlan,
             link: n.uplinks.first().and_then(Uplink::text),
             pos: n.pos,
@@ -1476,6 +1502,7 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
             fresh: s.fresh,
             parent: None,
             mobile: false,
+            tags: Vec::new(),
             vlan: None,
             link: None,
             pos: None,
