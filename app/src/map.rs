@@ -39,6 +39,25 @@ pub const PING_MISSES_USUAL: u32 = 3;
 pub const COLLAPSE_OVER: RangeInclusive<u32> = 3..=200;
 pub const COLLAPSE_OVER_USUAL: u32 = 12;
 
+/// The name of the tool, everywhere it is shown.
+pub const NAME: &str = "Map Builder";
+
+/// What a card can show besides its name: key and label, in the order of the chips.
+pub const CARD_FIELDS: [(&str, &str); 8] = [
+    ("ip", "IP"),
+    ("mac", "MAC"),
+    ("host", "Hostname"),
+    ("vendor", "Vendor"),
+    ("ping", "Ping time"),
+    ("seen", "Last seen"),
+    ("vlan", "VLAN"),
+    ("port", "Port or link"),
+];
+
+pub fn card_fields_usual() -> Vec<String> {
+    vec!["ip".to_owned(), "mac".to_owned()]
+}
+
 /// Brings the Map Builder settings into their allowed range.
 pub fn tidy_settings(c: &mut Config) {
     let clamp = |v: u32, r: &RangeInclusive<u32>| v.clamp(*r.start(), *r.end());
@@ -46,6 +65,13 @@ pub fn tidy_settings(c: &mut Config) {
     c.map_ping_background_secs = clamp(c.map_ping_background_secs, &PING_BACKGROUND_SECS);
     c.map_ping_misses = clamp(c.map_ping_misses, &PING_MISSES);
     c.map_collapse_over = clamp(c.map_collapse_over, &COLLAPSE_OVER);
+    // Only fields that exist, each once, in the order of the chips.
+    let wanted = std::mem::take(&mut c.map_card_fields);
+    c.map_card_fields = CARD_FIELDS
+        .iter()
+        .filter(|(key, _)| wanted.iter().any(|w| w == key))
+        .map(|(key, _)| (*key).to_owned())
+        .collect();
     if !valid_stem(&c.map_last_site) {
         c.map_last_site.clear();
     }
@@ -231,6 +257,21 @@ pub struct Uplink {
 }
 
 impl Uplink {
+    /// How to say what this link is: its port, else its network name, else a kind other than a cable.
+    pub fn text(&self) -> Option<String> {
+        let kind = match self.medium {
+            Medium::Wired => None,
+            Medium::Wifi => Some("Wi-Fi"),
+            Medium::Fibre => Some("fibre"),
+            Medium::Powerline => Some("powerline"),
+            Medium::Other => None,
+        };
+        self.port
+            .clone()
+            .or_else(|| self.ssid.clone())
+            .or_else(|| kind.map(str::to_owned))
+    }
+
     fn to(parent: NodeId, medium: Medium) -> Self {
         Self {
             parent,
@@ -1316,6 +1357,8 @@ pub struct Entry {
     pub parent: Option<NodeId>,
     pub mobile: bool,
     pub vlan: Option<u16>,
+    /// The port or kind of link to what it hangs from, such as "port 5" or "Wi-Fi".
+    pub link: Option<String>,
     /// Where the user dragged it to, if they did.
     pub pos: Option<[f32; 2]>,
     /// A switch whose devices are hidden.
@@ -1411,6 +1454,7 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
             parent: n.parent().cloned(),
             mobile: n.mobile,
             vlan: n.vlan,
+            link: n.uplinks.first().and_then(Uplink::text),
             pos: n.pos,
             collapsed: n.collapsed,
         });
@@ -1433,6 +1477,7 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
             parent: None,
             mobile: false,
             vlan: None,
+            link: None,
             pos: None,
             collapsed: false,
         });

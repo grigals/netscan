@@ -22,6 +22,7 @@ pub const LEAST: [f32; 2] = [760.0, 420.0];
 
 mod device;
 mod find;
+mod map;
 mod mini;
 mod pal;
 mod route;
@@ -79,6 +80,7 @@ enum Cmd {
     WatchIp,
     Star,
     Mini,
+    Map,
     Side,
     Compact,
     Bigger,
@@ -111,6 +113,7 @@ pub struct App {
     auto_size: bool,
     properties: Option<Properties>,
     route: Option<route::RouteWindow>,
+    map: Option<map::MapWindow>,
     ssh: Option<ssh::SshAsk>,
     settings: Option<Settings>,
     show: Show,
@@ -379,6 +382,7 @@ impl App {
             auto_size: false,
             properties: None,
             route: None,
+            map: None,
             ssh: None,
             settings: None,
             show: Show::All,
@@ -424,6 +428,7 @@ impl App {
             Some("watch") => app.run(&cc.egui_ctx, Cmd::Watch),
             Some("about") => app.run(&cc.egui_ctx, Cmd::About),
             Some("mini") => app.run(&cc.egui_ctx, Cmd::Mini),
+            Some("map") => app.open_map(),
             Some("issues" | "problems") => app.show = Show::Problems,
             Some("issue" | "problem") => {
                 let d = app
@@ -655,6 +660,7 @@ impl App {
                 }
             }
             Cmd::Mini => self.toggle_mini(ctx),
+            Cmd::Map => self.open_map(),
             Cmd::Compact => {
                 self.cfg.compact = !self.cfg.compact;
                 self.push();
@@ -799,6 +805,7 @@ impl App {
         let dialog = self.properties.is_some()
             || self.settings.is_some()
             || self.route.is_some()
+            || self.map.is_some()
             || self.ssh.is_some();
         let hit = |m: Modifiers, k: Key| {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
@@ -806,6 +813,7 @@ impl App {
         if hit(Modifiers::NONE, Key::Escape)
             && self.ssh.take().is_none()
             && self.route.take().is_none()
+            && self.map.take().is_none()
         {
             // What lies on top goes first.
             if self.properties.is_none() {
@@ -820,6 +828,7 @@ impl App {
             }
         }
         let ctrl = Modifiers::COMMAND;
+        let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         let none = Modifiers::NONE;
         for (m, k, c) in [
             (none, Key::F5, Cmd::Start),
@@ -827,6 +836,7 @@ impl App {
             (none, Key::F9, Cmd::Options),
             (ctrl, Key::Comma, Cmd::Options),
             (ctrl, Key::F, Cmd::Find),
+            (ctrl_shift, Key::M, Cmd::Map),
             (ctrl, Key::M, Cmd::Mini),
             (ctrl, Key::S, Cmd::Save),
             (Modifiers::ALT, Key::Enter, Cmd::Properties),
@@ -1402,6 +1412,7 @@ impl App {
     fn dialogs(&mut self, ctx: &egui::Context) {
         self.properties_dialog(ctx);
         self.route_dialog(ctx);
+        self.map_dialog(ctx);
         self.ssh_dialog(ctx);
     }
 
