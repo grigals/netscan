@@ -376,6 +376,15 @@ A read-only window, `app/src/ui/map.rs`, opened from the hamburger menu above Mi
 - Nothing is written yet: no edits, no starter-view auto-save, no Live pill, no Settings page. Those come with the next steps.
 - `mod map` keeps `#[allow(dead_code)]` until the editing steps use the rest of the model.
 
+## Step 4 status (`feature/map/outline`)
+
+The window now edits the map, and saves it after every edit (the file is created by the first edit of a new map; never in `--demo`).
+
+- **Sorting:** drag a device from the Uncategorised list onto a switch card, or drag a card onto another card; or pick the card and use "Under: ..." (a combo box, so there is a keyboard route). Dropping on empty canvas keeps the card where it was let go (`SetPos`).
+- **Selection bar** (click a card): Under, Rename (devices: writes "Your text"; switches: the map name), Address (switches), Hide/Show its devices, Delete (devices go back to Uncategorised), "Moves around" (dashed link), Forget (a saved device that is away).
+- Toolbar: Add switch, Add access point (under the selected switch, else the router), Undo, Redo (`Ctrl+Z`, `Ctrl+Y`).
+- All edits go through `Editor::apply`, so every rule of the model is checked in one place and an error shows as a red line.
+
 ## Suggested build order
 
 Each step is its own branch from `dev` (see global worktree rules) and its own PR. Fields for later steps already exist in the model from step 1 (defaulted, ignored by the UI until their step).

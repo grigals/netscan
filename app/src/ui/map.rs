@@ -3,7 +3,7 @@
 use super::widgets::*;
 use super::*;
 use crate::map::layout::{self, Layout};
-use crate::map::{self, Entry, Kind, Loaded, Merged, NodeId, Seen, Site, SiteFile};
+use crate::map::{self, Edit, Editor, Entry, Kind, Loaded, Merged, NodeId, Seen, Site, SiteFile};
 use std::collections::HashMap;
 
 /// Room kept around everything when the map is fitted to the window.
@@ -15,14 +15,51 @@ const LABELS: f32 = 0.3;
 const TRAY_WIDTH: f32 = 190.0;
 
 pub struct MapWindow {
-    site: Site,
-    /// Why the map shown is not the saved one, if it is not.
+    editor: Editor,
+    /// Where the map is saved; none until the first edit of a new map, and none in the demo.
+    file: Option<SiteFile>,
+    /// Why the map shown is not the saved one, or what went wrong last.
     notice: String,
     pan: Vec2,
     zoom: f32,
     /// Fit to the window with the next frame.
     fit: bool,
     selected: Option<NodeId>,
+    ask: Option<Ask>,
+    /// A card on the canvas that is being dragged.
+    grab: Option<Grab>,
+    /// A device of the list that is being dragged.
+    tray_drag: Option<NodeId>,
+    /// Where a device of the list was let go, to be put on what is there.
+    drop: Option<(NodeId, Pos2)>,
+}
+
+struct Grab {
+    id: NodeId,
+    /// Where its middle is now, in map coordinates.
+    at: [f32; 2],
+}
+
+enum AskKind {
+    NewHub(Kind),
+    Rename(NodeId),
+    Address(NodeId),
+}
+
+/// A line of text asked for under the toolbar.
+struct Ask {
+    kind: AskKind,
+    text: String,
+    focus: bool,
+}
+
+/// What the user did in this frame; applied after drawing.
+enum Act {
+    Edit(Edit),
+    /// The "Your text" of a found device: one name everywhere.
+    UserText(NodeId, String),
+    Undo,
+    Redo,
 }
 
 /// What a line of a card is, for its look.
@@ -158,44 +195,47 @@ impl MapWindow {
     /// The map that was open last, else the first there is, else a new one.
     fn open(cfg: &Config) -> Self {
         let mut notice = String::new();
-        let mut site = None;
         let stems: Vec<String> = std::iter::once(cfg.map_last_site.clone())
             .chain(map::sites().into_iter().map(|(stem, _)| stem))
             .filter(|s| !s.is_empty())
             .collect();
         for stem in stems {
-            match SiteFile::named(&stem).map(|f| f.load()) {
-                Some(Loaded::Site(s)) => {
-                    site = Some(s);
-                    break;
-                }
-                Some(Loaded::Damaged) => {
+            let Some(file) = SiteFile::named(&stem) else {
+                continue;
+            };
+            match file.load() {
+                Loaded::Site(site) => return Self::with(site, Some(file), notice),
+                Loaded::Damaged => {
                     notice = "A saved map could not be read. A copy was kept beside it.".to_owned();
                 }
-                _ => {}
+                Loaded::Missing => {}
             }
         }
-        let site = site.unwrap_or_else(|| Site {
+        let site = Site {
             name: "Home".to_owned(),
             ..Site::default()
-        });
-        Self::with(site, notice)
+        };
+        Self::with(site, None, notice)
     }
 
-    fn with(site: Site, notice: String) -> Self {
+    fn with(site: Site, file: Option<SiteFile>, notice: String) -> Self {
         Self {
-            site,
+            editor: Editor::new(site),
+            file,
             notice,
             pan: Vec2::ZERO,
             zoom: 1.0,
             fit: true,
             selected: None,
+            ask: None,
+            grab: None,
+            tray_drag: None,
+            drop: None,
         }
     }
 
     /// A made-up map for the pictures: two switches with some of the devices.
     fn demo(devices: &[Device]) -> Self {
-        use map::{Edit, Kind};
         let mut site = Site {
             name: "Demo".to_owned(),
             ..Site::default()
@@ -219,7 +259,16 @@ impl MapWindow {
                 let _ = site.apply(edit);
             }
         }
-        Self::with(site, String::new())
+        Self::with(site, None, String::new())
+    }
+}
+
+/// Puts a node under another (or under nothing), remembering the name it has now.
+fn place_edit(e: &Entry, parent: Option<NodeId>) -> Edit {
+    Edit::Place {
+        id: e.id.clone(),
+        parent,
+        label: (e.kind == Kind::Device && !e.placeholder).then(|| e.name.clone()),
     }
 }
 
@@ -246,13 +295,74 @@ impl App {
         self.map = Some(demo.unwrap_or_else(|| MapWindow::open(&self.cfg)));
     }
 
+    /// Writes the map after an edit. The first edit of a new map gives it its file.
+    fn save_map(&mut self, w: &mut MapWindow) {
+        if self.s.demo {
+            return;
+        }
+        if w.file.is_none() {
+            let taken: Vec<String> = map::sites().into_iter().map(|(s, _)| s).collect();
+            let stem = map::unique_stem(&map::file_stem(&w.editor.site.name), &taken);
+            w.file = SiteFile::named(&stem);
+            self.cfg.map_last_site = stem;
+            self.push();
+        }
+        if let Some(file) = &w.file {
+            if file.save(&w.editor.site).is_err() {
+                w.notice = "The map could not be saved.".to_owned();
+            }
+        }
+    }
+
+    /// Changes the "Your text" of a found device.
+    fn set_user_text(&self, id: &NodeId, text: &str) {
+        let mut state = self.s.state();
+        if let Some(d) = state
+            .devices
+            .iter_mut()
+            .find(|d| NodeId::from_mac(&d.mac) == *id)
+        {
+            d.user = text.trim().to_owned();
+        }
+        drop(state);
+        self.s.changed();
+        self.s.save();
+    }
+
+    fn apply_acts(&mut self, w: &mut MapWindow, acts: Vec<Act>) {
+        let mut changed = false;
+        for act in acts {
+            let result = match act {
+                Act::Undo => {
+                    Ok(w.editor.undo().then_some(None).flatten()).inspect(|_| changed = true)
+                }
+                Act::Redo => {
+                    Ok(w.editor.redo().then_some(None).flatten()).inspect(|_| changed = true)
+                }
+                Act::UserText(id, text) => {
+                    self.set_user_text(&id, &text);
+                    Ok(None)
+                }
+                Act::Edit(edit) => w.editor.apply(edit).inspect(|_| changed = true),
+            };
+            match result {
+                Ok(Some(id)) => w.selected = Some(id),
+                Ok(None) => {}
+                Err(e) => w.notice = e.message().to_owned(),
+            }
+        }
+        if changed {
+            self.save_map(w);
+        }
+    }
+
     pub(super) fn map_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut w) = self.map.take() else {
             return;
         };
         let (devices, merged) = {
             let state = self.s.state();
-            let merged = map::merge(&w.site, &seen_from(&state.devices));
+            let merged = map::merge(&w.editor.site, &seen_from(&state.devices));
             (state.devices.clone(), merged)
         };
         let facts: HashMap<NodeId, Facts> = devices
@@ -280,6 +390,15 @@ impl App {
             |e| layout::card_size(lines.get(&e.id).map_or(1, Vec::len)),
         );
 
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Z)))
+        {
+            self.apply_acts(&mut w, vec![Act::Undo]);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Y)))
+        {
+            self.apply_acts(&mut w, vec![Act::Redo]);
+        }
+
         let room = ctx.content_rect().size();
         let size = vec2(
             (room.x - 60.0).clamp(560.0, 1180.0),
@@ -289,6 +408,7 @@ impl App {
             .fill(pal::solid())
             .inner_margin(egui::Margin::same(14));
         let mut done = false;
+        let mut acts: Vec<Act> = Vec::new();
         let mut fields = self.cfg.map_card_fields.clone();
         egui::Window::new(map::NAME)
             .title_bar(false)
@@ -300,7 +420,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     heading_beta(ui, map::NAME, SUBHEAD);
-                    muted(ui, &w.site.name);
+                    muted(ui, &w.editor.site.name);
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                         done = close_button(ui);
                         if ui.button("Fit").clicked() {
@@ -308,6 +428,7 @@ impl App {
                         }
                     });
                 });
+                toolbar(ui, &mut w, &mut acts);
                 ui.horizontal_wrapped(|ui| {
                     muted(ui, "Card shows");
                     for (key, label) in map::CARD_FIELDS {
@@ -321,20 +442,23 @@ impl App {
                         }
                     }
                 });
+                ask_bar(ui, &mut w, &merged, &mut acts);
+                selection_bar(ui, &mut w, &merged, &mut acts);
                 if !w.notice.is_empty() {
                     ui.colored_label(pal::red(), &w.notice);
                 }
                 ui.add_space(6.0);
                 ui.horizontal_top(|ui| {
                     tray(ui, &merged, &mut w);
-                    canvas(ui, &placed, &merged, &lines, &mut w);
+                    canvas(ui, &placed, &merged, &lines, &mut w, &mut acts);
                 });
                 ui.add_space(4.0);
                 muted(
                     ui,
-                    "Preview: this shows the map. Moving devices onto switches comes next.",
+                    "Drag a device onto a switch to sort it. Drag a card to move it. Ctrl+Z undoes.",
                 );
             });
+        self.apply_acts(&mut w, acts);
         if fields != self.cfg.map_card_fields {
             self.cfg.map_card_fields = fields;
             self.push();
@@ -343,6 +467,214 @@ impl App {
             self.map = Some(w);
         }
     }
+}
+
+fn toolbar(ui: &mut Ui, w: &mut MapWindow, acts: &mut Vec<Act>) {
+    ui.horizontal(|ui| {
+        for (label, kind) in [("Add switch", Kind::Switch), ("Add access point", Kind::Ap)] {
+            if button(ui, None, label, Look::Secondary).clicked() {
+                w.ask = Some(Ask {
+                    kind: AskKind::NewHub(kind),
+                    text: String::new(),
+                    focus: true,
+                });
+            }
+        }
+        if ui
+            .add_enabled(w.editor.can_undo(), egui::Button::new("Undo"))
+            .clicked()
+        {
+            acts.push(Act::Undo);
+        }
+        if ui
+            .add_enabled(w.editor.can_redo(), egui::Button::new("Redo"))
+            .clicked()
+        {
+            acts.push(Act::Redo);
+        }
+    });
+}
+
+/// The name, address or text being typed.
+fn ask_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>) {
+    let Some(ask) = &mut w.ask else { return };
+    let (label, hint) = match &ask.kind {
+        AskKind::NewHub(Kind::Ap) => ("Name of the access point", "such as Lounge"),
+        AskKind::NewHub(_) => ("Name of the switch", "such as Office"),
+        AskKind::Rename(_) => ("New name", "a name or note"),
+        AskKind::Address(_) => (
+            "Address of the switch",
+            "such as 192.168.1.2; empty for none",
+        ),
+    };
+    let (mut ok, mut cancel) = (false, false);
+    ui.horizontal(|ui| {
+        muted(ui, label);
+        let field = ui.add(
+            TextEdit::singleline(&mut ask.text)
+                .desired_width(240.0)
+                .hint_text(hint),
+        );
+        if ask.focus {
+            field.request_focus();
+            ask.focus = false;
+        }
+        ok = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        ok |= button(ui, None, "OK", Look::Primary).clicked();
+        cancel = button(ui, None, "Cancel", Look::Secondary).clicked()
+            || ui.input(|i| i.key_pressed(Key::Escape));
+    });
+    if !(ok || cancel) {
+        return;
+    }
+    let Some(ask) = w.ask.take() else { return };
+    if cancel {
+        return;
+    }
+    let text = ask.text.trim().to_owned();
+    match ask.kind {
+        AskKind::NewHub(kind) => {
+            // Under the selected switch, else under the router.
+            let parent = w
+                .selected
+                .clone()
+                .filter(|id| {
+                    merged
+                        .entries
+                        .iter()
+                        .any(|e| e.id == *id && e.kind.is_parent())
+                })
+                .unwrap_or_else(NodeId::router);
+            acts.push(Act::Edit(Edit::AddHub {
+                name: text,
+                kind,
+                parent: Some(parent),
+            }));
+        }
+        AskKind::Rename(id) => {
+            let by_mac = id.mac_text().is_some();
+            acts.push(if by_mac {
+                Act::UserText(id, text)
+            } else {
+                Act::Edit(Edit::Rename {
+                    id,
+                    name: Some(text),
+                })
+            });
+        }
+        AskKind::Address(id) => acts.push(Act::Edit(Edit::SetAddress {
+            id,
+            address: (!text.is_empty()).then_some(text),
+        })),
+    }
+}
+
+/// What can be done with the card that is picked.
+fn selection_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>) {
+    let Some(e) = w
+        .selected
+        .as_ref()
+        .and_then(|id| merged.entries.iter().find(|e| e.id == *id))
+    else {
+        w.selected = None;
+        return;
+    };
+    let is_router = e.kind == Kind::Router;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(&e.name).font(bold(-1.0)));
+        if !is_router {
+            let from = e.parent.clone();
+            let shown = |id: &Option<NodeId>| {
+                id.as_ref()
+                    .and_then(|id| merged.entries.iter().find(|h| h.id == *id))
+                    .map_or("Uncategorised", |h| h.name.as_str())
+                    .to_owned()
+            };
+            let mut pick: Option<Option<NodeId>> = None;
+            egui::ComboBox::from_id_salt("map-move")
+                .selected_text(format!("Under: {}", shown(&from)))
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(from.is_none(), "Uncategorised")
+                        .clicked()
+                    {
+                        pick = Some(None);
+                    }
+                    for h in merged.entries.iter().filter(|h| {
+                        h.kind.is_parent() && h.id != e.id && !w.editor.site.is_below(&h.id, &e.id)
+                    }) {
+                        let on = from.as_ref() == Some(&h.id);
+                        if ui.selectable_label(on, &h.name).clicked() {
+                            pick = Some(Some(h.id.clone()));
+                        }
+                    }
+                });
+            if let Some(parent) = pick.filter(|p| *p != from) {
+                acts.push(Act::Edit(place_edit(e, parent)));
+            }
+        }
+        if !is_router && ui.button("Rename").clicked() {
+            let text = if e.placeholder {
+                String::new()
+            } else {
+                e.name.clone()
+            };
+            w.ask = Some(Ask {
+                kind: AskKind::Rename(e.id.clone()),
+                text,
+                focus: true,
+            });
+        }
+        if e.kind.is_hub() {
+            if ui.button("Address").clicked() {
+                w.ask = Some(Ask {
+                    kind: AskKind::Address(e.id.clone()),
+                    text: e.ip.map(net::ip_str).unwrap_or_default(),
+                    focus: true,
+                });
+            }
+            let label = if e.collapsed {
+                "Show its devices"
+            } else {
+                "Hide its devices"
+            };
+            if ui.button(label).clicked() {
+                acts.push(Act::Edit(Edit::SetCollapsed {
+                    id: e.id.clone(),
+                    collapsed: !e.collapsed,
+                }));
+            }
+            if ui
+                .button("Delete")
+                .on_hover_text("Its devices become uncategorised")
+                .clicked()
+            {
+                acts.push(Act::Edit(Edit::DeleteHub {
+                    id: e.id.clone(),
+                    orphans: map::Orphans::Unsorted,
+                }));
+                w.selected = None;
+            }
+        }
+        if e.kind == Kind::Device {
+            let mut mobile = e.mobile;
+            if ui
+                .checkbox(&mut mobile, "Moves around")
+                .on_hover_text("Drawn with a dashed line: it may be elsewhere")
+                .changed()
+                && e.saved
+            {
+                acts.push(Act::Edit(Edit::SetMobile {
+                    id: e.id.clone(),
+                    mobile,
+                }));
+            }
+            if !e.seen && e.saved && ui.button("Forget").clicked() {
+                acts.push(Act::Edit(Edit::Forget { id: e.id.clone() }));
+                w.selected = None;
+            }
+        }
+    });
 }
 
 /// The devices with no place yet.
@@ -357,14 +689,20 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
             ui.add_space(4.0);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for e in loose {
+                    let picked = w.selected.as_ref() == Some(&e.id);
                     let fill = if e.fresh {
                         pal::amber().gamma_multiply(0.18)
                     } else {
                         pal::card()
                     };
+                    let edge = if picked {
+                        Stroke::new(2.0, pal::accent())
+                    } else {
+                        Stroke::new(1.0, pal::line())
+                    };
                     let inner = egui::Frame::new()
                         .fill(fill)
-                        .stroke(Stroke::new(1.0, pal::line()))
+                        .stroke(edge)
                         .corner_radius(R_WIDGET)
                         .inner_margin(egui::Margin::symmetric(8, 5))
                         .show(ui, |ui| {
@@ -374,8 +712,39 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
                             let ip = e.ip.map(net::ip_str).unwrap_or_default();
                             muted(ui, &ip);
                         });
-                    if inner.response.interact(Sense::click()).clicked() {
+                    let r = inner.response.interact(Sense::click_and_drag());
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, e.name.as_str())
+                    });
+                    if r.clicked() {
                         w.selected = Some(e.id.clone());
+                    }
+                    if r.drag_started() {
+                        w.tray_drag = Some(e.id.clone());
+                        w.selected = Some(e.id.clone());
+                    }
+                    if r.dragged() {
+                        if let Some(q) = ui.input(|i| i.pointer.latest_pos()) {
+                            let layer = egui::LayerId::new(
+                                egui::Order::Tooltip,
+                                egui::Id::new("map-ghost"),
+                            );
+                            let p = ui.ctx().layer_painter(layer);
+                            pill(
+                                &p,
+                                q + vec2(8.0, 8.0),
+                                &e.name,
+                                pal::on_accent(),
+                                pal::accent(),
+                            );
+                        }
+                    }
+                    if r.drag_stopped() {
+                        if let (Some(id), Some(q)) =
+                            (w.tray_drag.take(), ui.input(|i| i.pointer.latest_pos()))
+                        {
+                            w.drop = Some((id, q));
+                        }
                     }
                     ui.add_space(4.0);
                 }
@@ -384,12 +753,26 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
     );
 }
 
+/// Where the map is on the screen.
+#[derive(Clone, Copy)]
+struct View {
+    origin: Pos2,
+    z: f32,
+}
+
+impl View {
+    fn at(self, pos: [f32; 2]) -> Pos2 {
+        self.origin + vec2(pos[0], pos[1]) * self.z
+    }
+}
+
 fn canvas(
     ui: &mut Ui,
     placed: &Layout,
     merged: &Merged,
     lines: &HashMap<NodeId, Vec<Line>>,
     w: &mut MapWindow,
+    acts: &mut Vec<Act>,
 ) {
     let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let p = ui.painter_at(rect);
@@ -413,9 +796,6 @@ fn canvas(
         w.pan = -vec2((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0) * w.zoom;
         w.fit = false;
     }
-    if resp.dragged() {
-        w.pan += resp.drag_delta();
-    }
     if let Some(at) = resp.hover_pos().filter(|_| resp.hovered()) {
         let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
         let factor = (scroll * 0.0025).exp() * pinch;
@@ -425,18 +805,115 @@ fn canvas(
             w.pan = at - before * w.zoom - rect.center();
         }
     }
-    let origin = rect.center() + w.pan;
-    let at = |pos: [f32; 2]| origin + vec2(pos[0], pos[1]) * w.zoom;
-    let z = w.zoom;
+    let view = View {
+        origin: rect.center() + w.pan,
+        z: w.zoom,
+    };
+    let z = view.z;
     let place: HashMap<&NodeId, &layout::Placed> =
         placed.cards.iter().map(|c| (&c.id, c)).collect();
     let entries: HashMap<&NodeId, &Entry> = merged.entries.iter().map(|e| (&e.id, e)).collect();
+    let site = &w.editor.site;
+    let pos_of = |c: &layout::Placed, grab: &Option<Grab>| match grab {
+        Some(g) if g.id == c.id => g.at,
+        _ => c.pos,
+    };
+    let hit = |q: Pos2, skip: Option<&NodeId>, grab: &Option<Grab>| {
+        placed
+            .cards
+            .iter()
+            .rev()
+            .filter(|c| Some(&c.id) != skip)
+            .find(|c| {
+                Rect::from_center_size(view.at(pos_of(c, grab)), vec2(c.size[0], c.size[1]) * z)
+                    .contains(q)
+            })
+            .map(|c| c.id.clone())
+    };
+    // Can `moved` go under `target`?
+    let fits = |moved: &NodeId, target: &NodeId| {
+        entries.get(target).is_some_and(|t| t.kind.is_parent())
+            && target != moved
+            && !site.is_below(target, moved)
+    };
+    let latest = ui.input(|i| i.pointer.latest_pos());
+
+    // A device let go from the list.
+    if let Some((id, q)) = w.drop.take() {
+        if let (Some(e), Some(t)) = (entries.get(&id), hit(q, Some(&id), &None)) {
+            if fits(&id, &t) {
+                acts.push(Act::Edit(place_edit(e, Some(t))));
+            }
+        }
+    }
+
+    if resp.drag_started() {
+        let pressed = resp.interact_pointer_pos();
+        if let Some(id) = pressed.and_then(|q| hit(q, None, &None)) {
+            if id != NodeId::router() {
+                if let Some(c) = place.get(&id) {
+                    w.grab = Some(Grab {
+                        id: id.clone(),
+                        at: c.pos,
+                    });
+                    w.selected = Some(id);
+                }
+            }
+        }
+    }
+    if resp.dragged() {
+        let d = resp.drag_delta();
+        match &mut w.grab {
+            Some(g) => {
+                g.at[0] += d.x / z;
+                g.at[1] += d.y / z;
+            }
+            None => w.pan += d,
+        }
+    }
+    if resp.drag_stopped() {
+        if let Some(g) = w.grab.take() {
+            let target = latest
+                .and_then(|q| {
+                    hit(
+                        q,
+                        Some(&g.id),
+                        &Some(Grab {
+                            id: g.id.clone(),
+                            at: g.at,
+                        }),
+                    )
+                })
+                .filter(|t| fits(&g.id, t));
+            if let Some(e) = entries.get(&g.id) {
+                match target {
+                    Some(t) if e.parent.as_ref() != Some(&t) => {
+                        acts.push(Act::Edit(place_edit(e, Some(t))));
+                    }
+                    _ => {
+                        if !e.saved {
+                            acts.push(Act::Edit(place_edit(e, None)));
+                        }
+                        acts.push(Act::Edit(Edit::SetPos {
+                            id: g.id.clone(),
+                            pos: Some(g.at),
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    let over = w.grab.as_ref().and_then(|g| {
+        latest
+            .and_then(|q| hit(q, Some(&g.id), &w.grab))
+            .filter(|t| fits(&g.id, t))
+    });
 
     for l in &placed.links {
         let (Some(a), Some(b)) = (place.get(&l.from), place.get(&l.to)) else {
             continue;
         };
-        let pts = [at(a.pos), at(b.pos)];
+        let pts = [view.at(pos_of(a, &w.grab)), view.at(pos_of(b, &w.grab))];
         let mobile = entries.get(&l.to).is_some_and(|e| e.mobile);
         let stroke = Stroke::new(1.0, if l.faint { pal::line() } else { pal::faint() });
         if mobile || l.faint {
@@ -455,26 +932,30 @@ fn canvas(
         let Some(e) = entries.get(&c.id) else {
             continue;
         };
-        let r = Rect::from_center_size(at(c.pos), vec2(c.size[0], c.size[1]) * z);
+        let r = Rect::from_center_size(view.at(pos_of(c, &w.grab)), vec2(c.size[0], c.size[1]) * z);
         if !r.intersects(rect) {
             continue;
         }
         if resp.clicked() && resp.interact_pointer_pos().is_some_and(|q| r.contains(q)) {
             clicked = Some(c.id.clone());
         }
-        paint_card(
-            &p,
-            r,
-            z,
-            e,
-            c,
-            lines.get(&c.id),
-            w.selected.as_ref() == Some(&c.id),
-        );
+        let mark = Mark {
+            selected: w.selected.as_ref() == Some(&c.id),
+            target: over.as_ref() == Some(&c.id),
+        };
+        paint_card(&p, r, z, e, c, lines.get(&c.id), mark);
     }
     if resp.clicked() {
         w.selected = clicked;
     }
+}
+
+/// How a card is marked.
+#[derive(Clone, Copy)]
+struct Mark {
+    selected: bool,
+    /// A dragged card would land on it.
+    target: bool,
 }
 
 fn paint_card(
@@ -484,7 +965,7 @@ fn paint_card(
     e: &Entry,
     c: &layout::Placed,
     lines: Option<&Vec<Line>>,
-    selected: bool,
+    mark: Mark,
 ) {
     let hub = e.kind != Kind::Device;
     let fill = match (hub, e.fresh) {
@@ -492,7 +973,9 @@ fn paint_card(
         (_, true) => pal::amber().gamma_multiply(0.18),
         _ => pal::card(),
     };
-    let edge = if selected {
+    let edge = if mark.target {
+        Stroke::new(3.0, pal::green())
+    } else if mark.selected {
         Stroke::new(2.0, pal::accent())
     } else if hub {
         Stroke::new(1.0, pal::accent_edge())
@@ -503,7 +986,7 @@ fn paint_card(
     p.rect_filled(r, 7.0 * z, pal::panel());
     p.rect_filled(r, 7.0 * z, fill);
     let loose = c.unsorted || e.mobile;
-    if loose && !selected {
+    if loose && !mark.selected && !mark.target {
         let o = [
             r.left_top(),
             r.right_top(),
