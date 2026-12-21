@@ -28,6 +28,8 @@ pub struct MapWindow {
     /// Fit to the window with the next frame.
     fit: bool,
     selected: Option<NodeId>,
+    /// A reset that waits for a yes.
+    confirm: Option<map::Reset>,
     /// Only this switch and what hangs below it are drawn.
     focus: Option<NodeId>,
     /// Cards carry the colour of their VLAN (the setting, read each frame).
@@ -73,6 +75,7 @@ enum Act {
     UserText(NodeId, String),
     Undo,
     Redo,
+    Reset(map::Reset),
 }
 
 /// What a line of a card is, for its look.
@@ -240,6 +243,7 @@ impl MapWindow {
             zoom: 1.0,
             fit: true,
             selected: None,
+            confirm: None,
             focus: None,
             colour_vlans: true,
             live: None,
@@ -354,6 +358,20 @@ impl App {
                 }
                 Act::Redo => {
                     Ok(w.editor.redo().then_some(None).flatten()).inspect(|_| changed = true)
+                }
+                Act::Reset(level) => {
+                    // The file as it was stays, in one place the next reset replaces.
+                    if level != map::Reset::Layout {
+                        if let Some(file) = &w.file {
+                            file.keep_before_reset();
+                        }
+                    }
+                    w.selected = None;
+                    w.focus = None;
+                    w.fit = true;
+                    w.editor
+                        .apply(Edit::Reset(level))
+                        .inspect(|_| changed = true)
                 }
                 Act::UserText(id, text) => {
                     self.set_user_text(&id, &text);
@@ -493,6 +511,7 @@ impl App {
                         }
                     }
                 });
+                confirm_bar(ui, &mut w, &mut acts);
                 ask_bar(ui, &mut w, &merged, &mut acts);
                 selection_bar(ui, &mut w, &merged, &mut acts);
                 if !w.notice.is_empty() {
@@ -558,6 +577,20 @@ fn toolbar(ui: &mut Ui, w: &mut MapWindow, acts: &mut Vec<Act>, toggle_live: &mu
         {
             acts.push(Act::Redo);
         }
+        ui.menu_button("Reset", |ui| {
+            if ui.button("Forget dragged places").clicked() {
+                acts.push(Act::Reset(map::Reset::Layout));
+                ui.close();
+            }
+            if ui.button("Unsort all devices...").clicked() {
+                w.confirm = Some(map::Reset::Unsort);
+                ui.close();
+            }
+            if ui.button("Start the map again...").clicked() {
+                w.confirm = Some(map::Reset::All);
+                ui.close();
+            }
+        });
         ui.add_space(12.0);
         if live_switch(ui, w.live.is_some()).clicked() {
             *toggle_live = true;
@@ -622,6 +655,31 @@ fn breadcrumb(ui: &mut Ui, w: &mut MapWindow, merged: &Merged) {
                 w.focus = Some(e.id.clone());
                 w.fit = true;
             }
+        }
+    });
+}
+
+/// A reset that is only done after a yes. It can be undone, and the file is kept as it was.
+fn confirm_bar(ui: &mut Ui, w: &mut MapWindow, acts: &mut Vec<Act>) {
+    let Some(level) = w.confirm else { return };
+    let (words, yes) = match level {
+        map::Reset::Unsort => (
+            "Every device goes back to Uncategorised. Switches and VLANs stay.",
+            "Unsort",
+        ),
+        _ => (
+            "The whole map is emptied, switches and VLANs too.",
+            "Start again",
+        ),
+    };
+    ui.horizontal(|ui| {
+        ui.colored_label(pal::red(), words);
+        if button(ui, None, yes, Look::Primary).clicked() {
+            acts.push(Act::Reset(level));
+            w.confirm = None;
+        }
+        if button(ui, None, "Cancel", Look::Secondary).clicked() {
+            w.confirm = None;
         }
     });
 }
