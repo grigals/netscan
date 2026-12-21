@@ -1316,6 +1316,10 @@ pub struct Entry {
     pub parent: Option<NodeId>,
     pub mobile: bool,
     pub vlan: Option<u16>,
+    /// Where the user dragged it to, if they did.
+    pub pos: Option<[f32; 2]>,
+    /// A switch whose devices are hidden.
+    pub collapsed: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -1407,6 +1411,8 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
             parent: n.parent().cloned(),
             mobile: n.mobile,
             vlan: n.vlan,
+            pos: n.pos,
+            collapsed: n.collapsed,
         });
     }
     for s in found {
@@ -1427,6 +1433,8 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
             parent: None,
             mobile: false,
             vlan: None,
+            pos: None,
+            collapsed: false,
         });
     }
     let rank = |k: Kind| match k {
@@ -1437,6 +1445,8 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
     entries.sort_by_key(|e| (rank(e.kind), e.name.to_lowercase(), e.id.clone()));
     Merged { entries }
 }
+
+pub mod layout;
 
 // ----------------------------------------------------------- sites, files
 

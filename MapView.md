@@ -354,6 +354,18 @@ Built and tested (184 tests pass), no screen yet (`mod map` is marked `allow(dea
 - `Seen` carries both the hostname (`name`) and Your text (`friendly`); `merge` turns them into the first row (`Entry.name`, `placeholder`, `hostname`) and marks managed switches (`Entry.managed`).
 - Not in step 1: the `view` block is kept as raw JSON (its fields come with the view), the ping fields are stored but unused, and `Seen` takes the IP as the app's `u32`.
 
+## Step 2 status (`feature/map/layout`)
+
+Built and tested (198 tests pass), still no screen: `app/src/map/layout.rs`.
+
+- `layout(&Merged, &Options { root, show_unseen, show_unsorted }, size_of_card) -> Layout { cards, links, bounds }`. Pure, no drawing types.
+- **Rings.** The root (router, or the focused switch) at (0, 0). Each switch's devices share the angular slice of the switch, in proportion to how many cards hang below it (a collapsed switch counts as one). A ring's radius is the least that keeps neighbours apart, and at least one card diagonal beyond the ring inside it, so no two cards can touch whatever their height. Tested on a busy map and with cards of different heights.
+- **Order is steady.** Switches first by name, then devices by MAC. It does not use hostnames or status, because those come and go with the scan (a test caught this: sorting by the shown name moved cards when a device went away).
+- **Unsorted ring.** Devices with no place go on one outermost ring (only around the router), joined to it by faint links. On the first open this is the whole picture.
+- **Collapsed** switches show a `hidden` count. **Dragged** places (`pos`) replace the computed place of that card only.
+- `Entry` gained `pos` and `collapsed` for this.
+- Card size comes from the caller (`card_size(lines)`), so the card fields setting only has to pass the line count.
+
 ## Suggested build order
 
 Each step is its own branch from `dev` (see global worktree rules) and its own PR. Fields for later steps already exist in the model from step 1 (defaulted, ignored by the UI until their step).
