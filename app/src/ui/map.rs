@@ -32,6 +32,8 @@ pub struct MapWindow {
     search: String,
     /// A device whose own information card was asked for (double click).
     details: Option<NodeId>,
+    /// The card that was right-clicked, for its menu.
+    menu: Option<NodeId>,
     /// Devices of the list picked together (Ctrl+click, or all that are shown).
     multi: Vec<NodeId>,
     /// A reset that waits for a yes.
@@ -262,6 +264,7 @@ impl MapWindow {
             selected: None,
             search: String::new(),
             details: None,
+            menu: None,
             multi: Vec::new(),
             confirm: None,
             focus: None,
@@ -311,6 +314,8 @@ fn edit_target(edit: &Edit) -> Option<&NodeId> {
         | Edit::SetVlan { id, .. }
         | Edit::SetMobile { id, .. }
         | Edit::SetCollapsed { id, .. }
+        | Edit::SetTags { id, .. }
+        | Edit::SetLink { id, .. }
         | Edit::SetPos { id, .. } => Some(id),
         _ => None,
     }
@@ -462,12 +467,14 @@ impl App {
                         && id.mac_text().is_some()
                         && w.editor.site.node(id).is_none()
                     {
-                        let first = Edit::Place {
-                            id: id.clone(),
-                            parent: None,
-                            label: None,
-                        };
-                        let _ = w.editor.apply(first);
+                        // Entered under the router, then let go: the file has it, with no place.
+                        for parent in [Some(NodeId::router()), None] {
+                            let _ = w.editor.apply(Edit::Place {
+                                id: id.clone(),
+                                parent,
+                                label: None,
+                            });
+                        }
                     }
                     w.editor.apply(edit).inspect(|_| changed = true)
                 }
@@ -580,8 +587,8 @@ impl App {
                         w.fit = true;
                     }
                     if ui
-                        .button("Tidy up")
-                        .on_hover_text("Forget dragged places and lay the map out again")
+                        .button("Auto Arrange")
+                        .on_hover_text("Lay the whole map out again, forgetting dragged places")
                         .clicked()
                     {
                         acts.push(Act::Reset(map::Reset::Layout));
@@ -604,7 +611,7 @@ impl App {
             );
             ui.allocate_ui(room, |ui| {
                 ui.horizontal_top(|ui| {
-                    tray(ui, &merged, &mut w);
+                    tray(ui, &merged, &mut w, &mut acts);
                     canvas(ui, &placed, &merged, &lines, &mut w, &mut acts);
                 });
             });
@@ -1163,7 +1170,7 @@ fn ip_range(text: &str) -> Option<(u32, u32)> {
 }
 
 /// The devices with no place yet.
-fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
+fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow, acts: &mut Vec<Act>) {
     let needle = w.search.trim().to_lowercase();
     let range = ip_range(&needle);
     // A device that was made a switch or access point is that now, not a device in the list.
@@ -1177,6 +1184,7 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
         .unsorted()
         .into_iter()
         .filter(|e| e.ip.is_none_or(|ip| !hubs.contains(&ip)))
+        .filter(|e| !e.ignored())
         .filter(|e| {
             if let Some((lo, hi)) = range {
                 return e.ip.is_some_and(|ip| (lo..=hi).contains(&ip));
@@ -1248,6 +1256,7 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
                     if r.double_clicked() {
                         w.details = Some(e.id.clone());
                     }
+                    r.context_menu(|ui| card_menu(ui, e, acts, &mut w.details));
                     if r.clicked() {
                         if ui.input(|i| i.modifiers.command) {
                             // Ctrl+click picks one more, or takes one back.
@@ -1291,6 +1300,31 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
                         w.drop = Some((id, q));
                     }
                     ui.add_space(4.0);
+                }
+                // What the user waved away stays here, one click from coming back.
+                let gone: Vec<&Entry> = merged
+                    .unsorted()
+                    .into_iter()
+                    .filter(|e| e.ignored())
+                    .collect();
+                if !gone.is_empty() {
+                    ui.add_space(8.0);
+                    egui::CollapsingHeader::new(format!("Ignored {}", gone.len()))
+                        .id_salt("map-ignored")
+                        .show(ui, |ui| {
+                            for e in gone {
+                                ui.horizontal(|ui| {
+                                    let name = RichText::new(&e.name).font(body(-1.0));
+                                    ui.add(egui::Label::new(name).truncate());
+                                    if ui.small_button("Restore").clicked() {
+                                        acts.push(Act::Edit(Edit::SetTags {
+                                            id: e.id.clone(),
+                                            tags: e.tags_ignoring(false),
+                                        }));
+                                    }
+                                });
+                            }
+                        });
                 }
             });
         },
@@ -1615,6 +1649,94 @@ fn canvas(
     {
         w.details = Some(id);
     }
+    if resp.secondary_clicked()
+        && let Some(q) = resp.interact_pointer_pos()
+    {
+        w.menu = hit(q, None, &None);
+        if w.menu.is_some() {
+            w.selected = w.menu.clone();
+        }
+    }
+    resp.context_menu(|ui| match w.menu.as_ref().and_then(|id| entries.get(id)) {
+        Some(e) => card_menu(ui, e, acts, &mut w.details),
+        None => {
+            if ui.button("Auto Arrange").clicked() {
+                acts.push(Act::Reset(map::Reset::Layout));
+                ui.close();
+            }
+            if ui.button("Fit the view").clicked() {
+                w.fit = true;
+                ui.close();
+            }
+        }
+    });
+}
+
+/// What the right button offers on a card (and on a device in the list).
+fn card_menu(ui: &mut Ui, e: &Entry, acts: &mut Vec<Act>, details: &mut Option<NodeId>) {
+    if e.kind == Kind::Router {
+        muted(ui, "The router stays in the middle");
+        return;
+    }
+    let device = e.kind == Kind::Device;
+    let mut done = false;
+    if device && e.id.mac_text().is_some() && ui.button("Information").clicked() {
+        *details = Some(e.id.clone());
+        done = true;
+    }
+    if e.parent.is_some() && ui.button("Move to Uncategorised").clicked() {
+        acts.push(Act::Edit(place_edit(e, None)));
+        done = true;
+    }
+    if device {
+        let label = if e.ignored() {
+            "Stop ignoring"
+        } else {
+            "Ignore"
+        };
+        if ui.button(label).clicked() {
+            if e.parent.is_some() {
+                acts.push(Act::Edit(place_edit(e, None)));
+            }
+            acts.push(Act::Edit(Edit::SetTags {
+                id: e.id.clone(),
+                tags: e.tags_ignoring(!e.ignored()),
+            }));
+            done = true;
+        }
+    }
+    // A link needs something to be linked to.
+    if e.parent.is_some() {
+        let wifi = e.link.as_deref() == Some("Wi-Fi");
+        let link = |medium| {
+            Act::Edit(Edit::SetLink {
+                id: e.id.clone(),
+                link: map::Link {
+                    medium,
+                    ..map::Link::default()
+                },
+            })
+        };
+        if device && ui.button("Mark as Wi-Fi mobile").clicked() {
+            acts.push(Act::Edit(Edit::SetMobile {
+                id: e.id.clone(),
+                mobile: true,
+            }));
+            acts.push(link(map::Medium::Wifi));
+            done = true;
+        }
+        if !wifi && ui.button("Mark as Wi-Fi").clicked() {
+            acts.push(link(map::Medium::Wifi));
+            done = true;
+        }
+        if wifi && ui.button("Mark as wired").clicked() {
+            acts.push(link(map::Medium::Wired));
+            done = true;
+        }
+    }
+    if done {
+        ui.close();
+    }
 }
 
 /// How a card is marked.
@@ -1655,9 +1777,28 @@ fn paint_card(
     } else {
         Stroke::new(1.0, pal::line())
     };
-    // Solid underneath, so a link behind a tinted card does not show through.
+    // A soft shadow, a solid base so no link shows through, the tint, and a light fog on the
+    // upper half with a bright inner edge: a little like frosted glass.
+    let dark = pal::is_dark();
+    let shade = Color32::from_black_alpha(if dark { 80 } else { 26 });
+    p.rect_filled(r.translate(vec2(0.0, 2.0 * z)).expand(z), 8.0 * z, shade);
     p.rect_filled(r, 7.0 * z, pal::solid());
     p.rect_filled(r, 7.0 * z, fill);
+    let round = (6.0 * z) as u8;
+    let fog = Rect::from_min_max(r.min, pos2(r.max.x, r.center().y)).shrink(z);
+    let upper = egui::CornerRadius {
+        nw: round,
+        ne: round,
+        sw: 0,
+        se: 0,
+    };
+    p.rect_filled(
+        fog,
+        upper,
+        Color32::from_white_alpha(if dark { 16 } else { 120 }),
+    );
+    let shine = Stroke::new(1.0, Color32::from_white_alpha(if dark { 22 } else { 150 }));
+    p.rect_stroke(r.shrink(z), 6.0 * z, shine, StrokeKind::Inside);
     let loose = c.unsorted || e.mobile;
     if loose && !mark.selected && !mark.target {
         let o = [
