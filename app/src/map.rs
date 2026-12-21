@@ -1356,6 +1356,8 @@ pub struct Entry {
     pub fresh: bool,
     pub parent: Option<NodeId>,
     pub mobile: bool,
+    /// Its link to what it hangs from is Wi-Fi.
+    pub wifi: bool,
     /// Words the user gave it; "ignored" keeps it out of the list.
     pub tags: Vec<String>,
     pub vlan: Option<u16>,
@@ -1478,6 +1480,7 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
             fresh: false,
             parent: n.parent().cloned(),
             mobile: n.mobile,
+            wifi: n.uplinks.first().is_some_and(|u| u.medium == Medium::Wifi),
             tags: n.tags.clone(),
             vlan: n.vlan,
             link: n.uplinks.first().and_then(Uplink::text),
@@ -1502,6 +1505,7 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
             fresh: s.fresh,
             parent: None,
             mobile: false,
+            wifi: false,
             tags: Vec::new(),
             vlan: None,
             link: None,
