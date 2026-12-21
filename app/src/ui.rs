@@ -1412,7 +1412,6 @@ impl App {
     fn dialogs(&mut self, ctx: &egui::Context) {
         self.properties_dialog(ctx);
         self.route_dialog(ctx);
-        self.map_dialog(ctx);
         self.ssh_dialog(ctx);
     }
 
@@ -1544,7 +1543,11 @@ impl eframe::App for App {
             self.settings_page(ui, side, main, &mut cmds);
         } else {
             self.side(ui, side, &mut cmds, &snap);
-            self.content(ui, main, &mut cmds, &snap);
+            if self.map_open() {
+                self.map_page(ui, main);
+            } else {
+                self.content(ui, main, &mut cmds, &snap);
+            }
         }
         widgets::resize_edges(&ctx, rect);
         self.mini_window(ui);

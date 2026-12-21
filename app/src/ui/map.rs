@@ -28,6 +28,10 @@ pub struct MapWindow {
     /// Fit to the window with the next frame.
     fit: bool,
     selected: Option<NodeId>,
+    /// What is typed in the search box over the list of devices.
+    search: String,
+    /// Devices of the list picked together (Ctrl+click, or all that are shown).
+    multi: Vec<NodeId>,
     /// A reset that waits for a yes.
     confirm: Option<map::Reset>,
     /// Only this switch and what hangs below it are drawn.
@@ -76,6 +80,13 @@ enum Act {
     Undo,
     Redo,
     Reset(map::Reset),
+    /// A found device is really a switch or an access point: it becomes one, with its address.
+    MakeHub {
+        name: String,
+        ip: Option<u32>,
+        kind: Kind,
+        parent: NodeId,
+    },
 }
 
 /// What a line of a card is, for its look.
@@ -243,6 +254,8 @@ impl MapWindow {
             zoom: 1.0,
             fit: true,
             selected: None,
+            search: String::new(),
+            multi: Vec::new(),
             confirm: None,
             focus: None,
             colour_vlans: true,
@@ -283,6 +296,19 @@ impl MapWindow {
     }
 }
 
+/// The node an edit is about, when it changes one that may not be on the map yet.
+fn edit_target(edit: &Edit) -> Option<&NodeId> {
+    match edit {
+        Edit::Rename { id, .. }
+        | Edit::SetAddress { id, .. }
+        | Edit::SetVlan { id, .. }
+        | Edit::SetMobile { id, .. }
+        | Edit::SetCollapsed { id, .. }
+        | Edit::SetPos { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
 /// Puts a node under another (or under nothing), remembering the name it has now.
 fn place_edit(e: &Entry, parent: Option<NodeId>) -> Edit {
     Edit::Place {
@@ -307,6 +333,10 @@ fn seen_from(devices: &[Device]) -> Vec<Seen> {
 }
 
 impl App {
+    pub(super) fn map_open(&self) -> bool {
+        self.map.is_some()
+    }
+
     pub(super) fn open_map(&mut self) {
         let demo = self
             .s
@@ -373,11 +403,46 @@ impl App {
                         .apply(Edit::Reset(level))
                         .inspect(|_| changed = true)
                 }
+                Act::MakeHub {
+                    name,
+                    ip,
+                    kind,
+                    parent,
+                } => {
+                    changed = true;
+                    let made = w.editor.apply(Edit::AddHub {
+                        name,
+                        kind,
+                        parent: Some(parent),
+                    });
+                    if let (Ok(Some(id)), Some(ip)) = (&made, ip) {
+                        let address = Some(net::ip_str(ip));
+                        let _ = w.editor.apply(Edit::SetAddress {
+                            id: id.clone(),
+                            address,
+                        });
+                    }
+                    made
+                }
                 Act::UserText(id, text) => {
                     self.set_user_text(&id, &text);
                     Ok(None)
                 }
-                Act::Edit(edit) => w.editor.apply(edit).inspect(|_| changed = true),
+                Act::Edit(edit) => {
+                    // A found device is only on the map once it has a place; give it one first.
+                    if let Some(id) = edit_target(&edit)
+                        && id.mac_text().is_some()
+                        && w.editor.site.node(id).is_none()
+                    {
+                        let first = Edit::Place {
+                            id: id.clone(),
+                            parent: None,
+                            label: None,
+                        };
+                        let _ = w.editor.apply(first);
+                    }
+                    w.editor.apply(edit).inspect(|_| changed = true)
+                }
             };
             match result {
                 Ok(Some(id)) => w.selected = Some(id),
@@ -390,7 +455,10 @@ impl App {
         }
     }
 
-    pub(super) fn map_dialog(&mut self, ctx: &egui::Context) {
+    /// The Map Builder as a page of its own, in the place of the list.
+    pub(super) fn map_page(&mut self, ui: &mut Ui, main: Rect) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let Some(mut w) = self.map.take() else {
             return;
         };
@@ -451,7 +519,7 @@ impl App {
             &layout::Options {
                 root: root.clone(),
                 show_unseen: self.cfg.map_show_unseen,
-                show_unsorted: true,
+                show_unsorted: false,
             },
             |e| layout::card_size(lines.get(&e.id).map_or(1, Vec::len)),
         );
@@ -465,69 +533,48 @@ impl App {
             self.apply_acts(&mut w, vec![Act::Redo]);
         }
 
-        let room = ctx.content_rect().size();
-        let size = vec2(
-            (room.x - 60.0).clamp(560.0, 1180.0),
-            (room.y - 60.0).clamp(380.0, 780.0),
-        );
-        let frame = egui::Frame::window(&ctx.global_style())
-            .fill(pal::solid())
-            .inner_margin(egui::Margin::same(14));
         let mut done = false;
         let mut acts: Vec<Act> = Vec::new();
         let mut toggle_live = false;
         let mut fields = self.cfg.map_card_fields.clone();
-        egui::Window::new(map::NAME)
-            .title_bar(false)
-            .collapsible(false)
-            .resizable(false)
-            .frame(frame)
-            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .fixed_size(size)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    heading_beta(ui, map::NAME, SUBHEAD);
-                    muted(ui, &w.editor.site.name);
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        done = close_button(ui);
-                        if ui.button("Fit").clicked() {
-                            w.fit = true;
-                        }
-                    });
-                });
-                toolbar(ui, &mut w, &mut acts, &mut toggle_live);
-                breadcrumb(ui, &mut w, &merged);
-                vlan_row(ui, &mut w);
-                ui.horizontal_wrapped(|ui| {
-                    muted(ui, "Card shows");
-                    for (key, label) in map::CARD_FIELDS {
-                        let mut on = fields.iter().any(|f| f == key);
-                        if ui.selectable_label(on, label).clicked() {
-                            on = !on;
-                            fields.retain(|f| f != key);
-                            if on {
-                                fields.push(key.to_owned());
-                            }
-                        }
+        panel(ui.painter(), main);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(main.shrink(14.0)), |ui| {
+            ui.horizontal(|ui| {
+                heading_beta(ui, map::NAME, SUBHEAD);
+                muted(ui, &w.editor.site.name);
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    done = close_button(ui);
+                    if ui.button("Fit").clicked() {
+                        w.fit = true;
                     }
                 });
-                confirm_bar(ui, &mut w, &mut acts);
-                ask_bar(ui, &mut w, &merged, &mut acts);
-                selection_bar(ui, &mut w, &merged, &mut acts);
-                if !w.notice.is_empty() {
-                    ui.colored_label(pal::red(), &w.notice);
-                }
-                ui.add_space(6.0);
+            });
+            toolbar(ui, &mut w, &mut acts, &mut toggle_live, &mut fields);
+            breadcrumb(ui, &mut w, &merged);
+            vlan_row(ui, &mut w);
+            confirm_bar(ui, &mut w, &mut acts);
+            ask_bar(ui, &mut w, &merged, &mut acts);
+            selection_bar(ui, &mut w, &merged, &mut acts);
+            if !w.notice.is_empty() {
+                ui.colored_label(pal::red(), &w.notice);
+            }
+            ui.add_space(6.0);
+            let room = vec2(
+                ui.available_width(),
+                (ui.available_height() - 24.0).max(120.0),
+            );
+            ui.allocate_ui(room, |ui| {
                 ui.horizontal_top(|ui| {
                     tray(ui, &merged, &mut w);
                     canvas(ui, &placed, &merged, &lines, &mut w, &mut acts);
                 });
-                ui.add_space(4.0);
-                muted(
-                    ui,
-                    "Drag a device onto a switch to sort it. Drag a card to move it. Ctrl+Z undoes.",
-                );
             });
+            ui.add_space(4.0);
+            muted(
+                ui,
+                "Drag a device onto a switch to sort it. Drag a card to move it. Ctrl+Z undoes.",
+            );
+        });
         if toggle_live {
             w.live = match w.live.take() {
                 Some(_) => None,
@@ -554,7 +601,13 @@ impl App {
     }
 }
 
-fn toolbar(ui: &mut Ui, w: &mut MapWindow, acts: &mut Vec<Act>, toggle_live: &mut bool) {
+fn toolbar(
+    ui: &mut Ui,
+    w: &mut MapWindow,
+    acts: &mut Vec<Act>,
+    toggle_live: &mut bool,
+    fields: &mut Vec<String>,
+) {
     ui.horizontal(|ui| {
         for (label, kind) in [("Add switch", Kind::Switch), ("Add access point", Kind::Ap)] {
             if button(ui, None, label, Look::Secondary).clicked() {
@@ -577,6 +630,17 @@ fn toolbar(ui: &mut Ui, w: &mut MapWindow, acts: &mut Vec<Act>, toggle_live: &mu
         {
             acts.push(Act::Redo);
         }
+        ui.menu_button("Card shows", |ui| {
+            for (key, label) in map::CARD_FIELDS {
+                let mut on = fields.iter().any(|f| f == key);
+                if ui.checkbox(&mut on, label).changed() {
+                    fields.retain(|f| f != key);
+                    if on {
+                        fields.push(key.to_owned());
+                    }
+                }
+            }
+        });
         ui.menu_button("Reset", |ui| {
             if ui.button("Forget dragged places").clicked() {
                 acts.push(Act::Reset(map::Reset::Layout));
@@ -796,6 +860,10 @@ fn ask_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>)
 
 /// What can be done with the card that is picked.
 fn selection_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>) {
+    if w.multi.len() > 1 {
+        multi_bar(ui, w, merged, acts);
+        return;
+    }
     let Some(e) = w
         .selected
         .as_ref()
@@ -888,6 +956,20 @@ fn selection_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec
                 w.selected = None;
             }
         }
+        if e.kind == Kind::Device {
+            for (label, kind) in [
+                ("Make access point", Kind::Ap),
+                ("Make switch", Kind::Switch),
+            ] {
+                if ui
+                    .button(label)
+                    .on_hover_text("It keeps its address and can then have devices under it")
+                    .clicked()
+                {
+                    acts.push(make_hub(e, kind));
+                }
+            }
+        }
         if !is_router {
             vlan_pick(ui, w, e, acts);
         }
@@ -908,6 +990,63 @@ fn selection_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec
                 acts.push(Act::Edit(Edit::Forget { id: e.id.clone() }));
                 w.selected = None;
             }
+        }
+    });
+}
+
+/// A found device turned into a switch or access point.
+fn make_hub(e: &Entry, kind: Kind) -> Act {
+    let name = if e.placeholder {
+        e.ip.map(net::ip_str).unwrap_or_default()
+    } else {
+        e.name.clone()
+    };
+    Act::MakeHub {
+        name,
+        ip: e.ip,
+        kind,
+        parent: e.parent.clone().unwrap_or_else(NodeId::router),
+    }
+}
+
+/// Several devices of the list picked: what can be done with all of them.
+fn multi_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>) {
+    let picked: Vec<&Entry> = w
+        .multi
+        .iter()
+        .filter_map(|id| merged.entries.iter().find(|e| e.id == *id))
+        .collect();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(format!("{} selected", picked.len())).font(bold(-1.0)));
+        for (label, kind) in [
+            ("Make access points", Kind::Ap),
+            ("Make switches", Kind::Switch),
+        ] {
+            if ui.button(label).clicked() {
+                acts.extend(picked.iter().map(|e| make_hub(e, kind)));
+                w.multi.clear();
+            }
+        }
+        let mut under = None;
+        egui::ComboBox::from_id_salt("map-move-many")
+            .selected_text("Put under")
+            .show_ui(ui, |ui| {
+                for h in merged.entries.iter().filter(|h| h.kind.is_parent()) {
+                    if ui.selectable_label(false, &h.name).clicked() {
+                        under = Some(h.id.clone());
+                    }
+                }
+            });
+        if let Some(h) = under {
+            acts.extend(
+                picked
+                    .iter()
+                    .map(|e| Act::Edit(place_edit(e, Some(h.clone())))),
+            );
+            w.multi.clear();
+        }
+        if ui.button("Clear").clicked() {
+            w.multi.clear();
         }
     });
 }
@@ -960,19 +1099,72 @@ fn vlan_pick(ui: &mut Ui, w: &MapWindow, e: &Entry, acts: &mut Vec<Act>) {
     }
 }
 
+/// `192.168.0.2-9` in the search box: from the first address up to that last number.
+fn ip_range(text: &str) -> Option<(u32, u32)> {
+    let (first, last) = text.split_once('-')?;
+    let lo = net::parse_ip(first)?;
+    let last: u32 = last.trim().parse().ok().filter(|n| *n <= 255)?;
+    let hi = (lo & !0xff) | last;
+    (hi >= lo).then_some((lo, hi))
+}
+
 /// The devices with no place yet.
 fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
-    let loose = merged.unsorted();
+    let needle = w.search.trim().to_lowercase();
+    let range = ip_range(&needle);
+    // A device that was made a switch or access point is that now, not a device in the list.
+    let hubs: Vec<u32> = merged
+        .entries
+        .iter()
+        .filter(|e| e.kind.is_hub())
+        .filter_map(|e| e.ip)
+        .collect();
+    let loose: Vec<&Entry> = merged
+        .unsorted()
+        .into_iter()
+        .filter(|e| e.ip.is_none_or(|ip| !hubs.contains(&ip)))
+        .filter(|e| {
+            if let Some((lo, hi)) = range {
+                return e.ip.is_some_and(|ip| (lo..=hi).contains(&ip));
+            }
+            needle.is_empty()
+                || e.name.to_lowercase().contains(&needle)
+                || e.hostname.to_lowercase().contains(&needle)
+                || e.ip.is_some_and(|ip| net::ip_str(ip).contains(&needle))
+                || e.id
+                    .mac_text()
+                    .is_some_and(|m| m.contains(&needle.replace(':', "-")))
+        })
+        .collect();
     ui.allocate_ui_with_layout(
         vec2(TRAY_WIDTH, ui.available_height()),
         egui::Layout::top_down(Align::Min),
         |ui| {
             ui.set_width(TRAY_WIDTH);
             heading(ui, &format!("Uncategorised {}", loose.len()), -1.0);
+            ui.add(
+                TextEdit::singleline(&mut w.search)
+                    .desired_width(TRAY_WIDTH)
+                    .hint_text("Search devices"),
+            );
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button("Select all shown")
+                    .on_hover_text(
+                        "Then make them access points or switches, or put them under one",
+                    )
+                    .clicked()
+                {
+                    w.multi = loose.iter().map(|e| e.id.clone()).collect();
+                }
+                if !w.multi.is_empty() && ui.small_button("Clear").clicked() {
+                    w.multi.clear();
+                }
+            });
             ui.add_space(4.0);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for e in loose {
-                    let picked = w.selected.as_ref() == Some(&e.id);
+                    let picked = w.selected.as_ref() == Some(&e.id) || w.multi.contains(&e.id);
                     let fill = if e.fresh {
                         pal::amber().gamma_multiply(0.18)
                     } else {
@@ -1000,7 +1192,20 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
                         egui::WidgetInfo::labeled(egui::Role::Button, true, e.name.as_str())
                     });
                     if r.clicked() {
-                        w.selected = Some(e.id.clone());
+                        if ui.input(|i| i.modifiers.command) {
+                            // Ctrl+click picks one more, or takes one back.
+                            if let Some(i) = w.multi.iter().position(|m| *m == e.id) {
+                                w.multi.remove(i);
+                            } else {
+                                if w.multi.is_empty() {
+                                    w.multi.extend(w.selected.clone());
+                                }
+                                w.multi.push(e.id.clone());
+                            }
+                        } else {
+                            w.multi.clear();
+                            w.selected = Some(e.id.clone());
+                        }
                     }
                     if r.drag_started() {
                         w.tray_drag = Some(e.id.clone());
@@ -1210,10 +1415,18 @@ fn canvas(
 
     // A device let go from the list.
     if let Some((id, q)) = w.drop.take()
-        && let (Some(e), Some(t)) = (entries.get(&id), hit(q, Some(&id), &None))
+        && let Some(t) = hit(q, Some(&id), &None)
         && fits(&id, &t)
     {
-        acts.push(Act::Edit(place_edit(e, Some(t))));
+        // A device that is one of several picked takes the others with it.
+        let ids = if w.multi.contains(&id) {
+            std::mem::take(&mut w.multi)
+        } else {
+            vec![id]
+        };
+        for e in ids.iter().filter_map(|id| entries.get(id)) {
+            acts.push(Act::Edit(place_edit(e, Some(t.clone()))));
+        }
     }
 
     if resp.drag_started() {
@@ -1560,6 +1773,15 @@ mod tests {
             texts(&card_lines(get(&plain), None, &fields(&[]), 0)),
             ["Desk", "0 devices"]
         );
+    }
+
+    #[test]
+    fn a_range_in_the_search_box_means_those_addresses() {
+        let lo = net::parse_ip("192.168.0.2").unwrap();
+        assert_eq!(ip_range("192.168.0.2-9"), Some((lo, lo + 7)));
+        assert_eq!(ip_range("192.168.0.9-2"), None);
+        assert_eq!(ip_range("192.168.0.2-300"), None);
+        assert_eq!(ip_range("printer"), None);
     }
 
     #[test]
