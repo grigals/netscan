@@ -367,7 +367,13 @@ impl App {
             .s
             .demo
             .then(|| MapWindow::demo(&self.s.state().devices));
-        self.map = Some(demo.unwrap_or_else(|| MapWindow::open(&self.cfg)));
+        let mut w = demo.unwrap_or_else(|| MapWindow::open(&self.cfg));
+        w.view = match self.cfg.map_view.as_str() {
+            "down" => layout::Mode::Tree,
+            "across" => layout::Mode::Across,
+            _ => layout::Mode::Radial,
+        };
+        self.map = Some(w);
     }
 
     /// Writes the map after an edit. The first edit of a new map gives it its file.
@@ -676,6 +682,15 @@ impl App {
         self.apply_acts(&mut w, acts);
         if fields != self.cfg.map_card_fields {
             self.cfg.map_card_fields = fields;
+            self.push();
+        }
+        let view = match w.view {
+            layout::Mode::Radial => "star",
+            layout::Mode::Tree => "down",
+            layout::Mode::Across => "across",
+        };
+        if self.cfg.map_view != view && !self.s.demo {
+            self.cfg.map_view = view.to_owned();
             self.push();
         }
         if !done {
