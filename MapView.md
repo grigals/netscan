@@ -366,6 +366,16 @@ Built and tested (198 tests pass), still no screen: `app/src/map/layout.rs`.
 - `Entry` gained `pos` and `collapsed` for this.
 - Card size comes from the caller (`card_size(lines)`), so the card fields setting only has to pass the line count.
 
+## Step 3 status (`feature/map/view`)
+
+A read-only window, `app/src/ui/map.rs`, opened from the hamburger menu above Mini monitor (BETA pill, `Ctrl+Shift+M`, `Cmd::Map`; also `--open map` and `--demo` for pictures).
+
+- Shows the saved site (last used, else the first, else a new empty "Home"), its cards on a pannable and zoomable canvas ("Fit" button), and the uncategorised list at the left.
+- **Card fields** are the setting `map_card_fields` (default `ip`, `mac`), toggled with chips and applied at once. `card_lines()` builds the lines of a card (pure, tested): your text / name first, then the chosen fields; a switch shows `no IP · unmanaged` or its address, and `N devices`.
+- Text hides when zoomed out (name only under 55 %, nothing under 30 %).
+- Nothing is written yet: no edits, no starter-view auto-save, no Live pill, no Settings page. Those come with the next steps.
+- `mod map` keeps `#[allow(dead_code)]` until the editing steps use the rest of the model.
+
 ## Suggested build order
 
 Each step is its own branch from `dev` (see global worktree rules) and its own PR. Fields for later steps already exist in the model from step 1 (defaulted, ignored by the UI until their step).

@@ -185,6 +185,8 @@ pub struct Config {
     pub map_ping_misses: u32,
     /// Map Builder: a switch with more devices than this starts out collapsed.
     pub map_collapse_over: u32,
+    /// Map Builder: what a card shows besides its name (`map::CARD_FIELDS`).
+    pub map_card_fields: Vec<String>,
     pub map_color_vlans: bool,
     pub map_group_vlans: bool,
     /// Map Builder: devices not seen right now stay on the map, greyed.
@@ -260,6 +262,7 @@ impl Default for Config {
             map_ping_background_secs: crate::map::PING_BACKGROUND_SECS_USUAL,
             map_ping_misses: crate::map::PING_MISSES_USUAL,
             map_collapse_over: crate::map::COLLAPSE_OVER_USUAL,
+            map_card_fields: crate::map::card_fields_usual(),
             map_color_vlans: true,
             map_group_vlans: false,
             map_show_unseen: true,

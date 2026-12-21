@@ -319,6 +319,9 @@ impl App {
         item(ui, true, "Usual text size", "Ctrl+0", Cmd::UsualSize);
         ui.separator();
         item(ui, true, "Small or wide side list", "Ctrl+B", Cmd::Side);
+        let map = item(ui, true, crate::map::NAME, "Ctrl+Shift+M", Cmd::Map);
+        // Left of the key name, so the two do not meet.
+        beta(ui.painter(), map.right_center() - vec2(96.0, 0.0));
         item(ui, true, "Mini monitor", "Ctrl+M", Cmd::Mini);
         item(ui, true, "Monitored devices", "", Cmd::Watch);
         item(ui, true, "Settings", "F9", Cmd::Options);

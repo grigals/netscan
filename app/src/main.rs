@@ -7,7 +7,7 @@ mod export;
 #[cfg(feature = "installer")]
 mod install;
 mod journal;
-// Not used by a screen yet; the view of the next step does.
+// Editing, undo and saving are used by the next steps; this step only shows the map.
 #[allow(dead_code)]
 mod map;
 mod net;
