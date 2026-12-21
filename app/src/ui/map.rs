@@ -33,7 +33,7 @@ pub struct MapWindow {
     /// A device whose own information card was asked for (double click).
     details: Option<NodeId>,
     /// Drawn from the top down instead of in rings.
-    tree: bool,
+    view: layout::Mode,
     /// The list of ignored devices at the bottom is open.
     ignored_open: bool,
     /// The card that was right-clicked, for its menu.
@@ -268,7 +268,7 @@ impl MapWindow {
             selected: None,
             search: String::new(),
             details: None,
-            tree: false,
+            view: layout::Mode::Radial,
             ignored_open: false,
             menu: None,
             multi: Vec::new(),
@@ -339,13 +339,13 @@ fn place_edit(e: &Entry, parent: Option<NodeId>) -> Edit {
 fn seen_from(devices: &[Device]) -> Vec<Seen> {
     devices
         .iter()
-        .filter(|d| d.active)
         .map(|d| Seen {
             id: NodeId::from_mac(&d.mac),
             ip: Some(d.ip),
             name: d.name.clone(),
             friendly: d.user.clone(),
             fresh: d.fresh,
+            online: d.active,
         })
         .collect()
 }
@@ -354,7 +354,7 @@ impl App {
     /// For pictures: the map from the top down.
     pub(super) fn map_hierarchy(&mut self) {
         if let Some(w) = &mut self.map {
-            w.tree = true;
+            w.view = layout::Mode::Tree;
         }
     }
 
@@ -565,11 +565,7 @@ impl App {
         let placed = layout::layout(
             &merged,
             &layout::Options {
-                mode: if w.tree {
-                    layout::Mode::Tree
-                } else {
-                    layout::Mode::Radial
-                },
+                mode: w.view,
                 root: root.clone(),
                 show_unseen: self.cfg.map_show_unseen,
                 show_unsorted: false,
@@ -606,8 +602,12 @@ impl App {
                     }
                     if segmented(
                         ui,
-                        &mut w.tree,
-                        &[(false, "Star-Hybrid"), (true, "Hierarchy")],
+                        &mut w.view,
+                        &[
+                            (layout::Mode::Radial, "Star-Hybrid"),
+                            (layout::Mode::Tree, "Hierarchy \u{2193}"),
+                            (layout::Mode::Across, "Hierarchy \u{2192}"),
+                        ],
                     ) {
                         w.fit = true;
                     }
@@ -636,7 +636,7 @@ impl App {
             );
             ui.allocate_ui(room, |ui| {
                 ui.horizontal_top(|ui| {
-                    tray(ui, &merged, &mut w, &mut acts);
+                    tray(ui, &merged, &facts, &lines, &mut w, &mut acts);
                     canvas(ui, &placed, &merged, &lines, &mut w, &mut acts);
                 });
             });
@@ -1201,7 +1201,14 @@ fn ip_range(text: &str) -> Option<(u32, u32)> {
 }
 
 /// The devices with no place yet.
-fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow, acts: &mut Vec<Act>) {
+fn tray(
+    ui: &mut Ui,
+    merged: &Merged,
+    facts: &HashMap<NodeId, Facts>,
+    lines: &HashMap<NodeId, Vec<Line>>,
+    w: &mut MapWindow,
+    acts: &mut Vec<Act>,
+) {
     let needle = w.search.trim().to_lowercase();
     let range = ip_range(&needle);
     // A device that was made a switch or access point is that now, not a device in the list.
@@ -1220,13 +1227,20 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow, acts: &mut Vec<Act>) {
             if let Some((lo, hi)) = range {
                 return e.ip.is_some_and(|ip| (lo..=hi).contains(&ip));
             }
-            needle.is_empty()
-                || e.name.to_lowercase().contains(&needle)
-                || e.hostname.to_lowercase().contains(&needle)
-                || e.ip.is_some_and(|ip| net::ip_str(ip).contains(&needle))
-                || e.id
-                    .mac_text()
-                    .is_some_and(|m| m.contains(&needle.replace(':', "-")))
+            // Everything the scan knows counts: name, host, address, MAC, vendor, last seen.
+            let f = facts.get(&e.id);
+            let hay = [
+                e.name.as_str(),
+                e.hostname.as_str(),
+                f.map_or("", |f| f.ip.as_str()),
+                f.map_or("", |f| f.mac.as_str()),
+                f.map_or("", |f| f.vendor.as_str()),
+                f.map_or("", |f| f.seen.as_str()),
+                if e.seen { "online" } else { "offline" },
+            ]
+            .join("\n")
+            .to_lowercase();
+            needle.is_empty() || hay.contains(&needle) || hay.contains(&needle.replace('-', ":"))
         })
         .collect();
     ui.allocate_ui_with_layout(
@@ -1295,10 +1309,31 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow, acts: &mut Vec<Act>) {
                             .inner_margin(egui::Margin::symmetric(8, 5))
                             .show(ui, |ui| {
                                 ui.set_width(TRAY_WIDTH - 24.0);
-                                let name = RichText::new(&e.name).font(bold(-1.0));
-                                ui.add(egui::Label::new(name).truncate());
-                                let ip = e.ip.map(net::ip_str).unwrap_or_default();
-                                muted(ui, &ip);
+                                for l in lines.get(&e.id).map_or(&[][..], Vec::as_slice) {
+                                    let (font, colour) = match l.tone {
+                                        Tone::Title => (bold(-1.0), pal::text()),
+                                        Tone::StandIn | Tone::Faint => (body(-2.0), pal::faint()),
+                                        Tone::Normal => (body(-2.0), pal::muted()),
+                                        Tone::Mono => {
+                                            (FontId::monospace(pal::size() - 3.0), pal::muted())
+                                        }
+                                    };
+                                    let colour = if e.seen {
+                                        colour
+                                    } else {
+                                        colour.gamma_multiply(0.6)
+                                    };
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&l.text).font(font).color(colour),
+                                        )
+                                        .truncate(),
+                                    );
+                                }
+                                if !e.seen {
+                                    let last = facts.get(&e.id).map_or("", |f| f.seen.as_str());
+                                    muted(ui, &format!("Offline \u{b7} {last}"));
+                                }
                             });
                         let r = inner.response.interact(Sense::click_and_drag());
                         r.widget_info(|| {
@@ -1640,7 +1675,12 @@ fn canvas(
         };
         let (pa, pb) = (pos_of(a, &w.grab), pos_of(b, &w.grab));
         // From the top down a link leaves below a card, bends, and enters above the next.
-        let pts: Vec<Pos2> = if placed.tree {
+        let pts: Vec<Pos2> = if placed.across {
+            let from = view.at([pa[0] + a.size[0] / 2.0, pa[1]]);
+            let to = view.at([pb[0] - b.size[0] / 2.0, pb[1]]);
+            let bend = (from.x + to.x) / 2.0;
+            vec![from, pos2(bend, from.y), pos2(bend, to.y), to]
+        } else if placed.tree {
             let from = view.at([pa[0], pa[1] + a.size[1] / 2.0]);
             let to = view.at([pb[0], pb[1] - b.size[1] / 2.0]);
             let bend = (from.y + to.y) / 2.0;
@@ -1661,7 +1701,9 @@ fn canvas(
                 6.0 * unit,
                 4.0 * unit,
             ));
-            let mid = if placed.tree {
+            let mid = if placed.across {
+                pos2(pts[1].x, (pts[1].y + pts[2].y) / 2.0)
+            } else if placed.tree {
                 pos2((pts[1].x + pts[2].x) / 2.0, pts[1].y)
             } else {
                 pts[0].lerp(pts[1], 0.5)
@@ -2099,6 +2141,7 @@ mod tests {
             name: name.into(),
             friendly: friendly.into(),
             fresh: true,
+            online: true,
         }
     }
 

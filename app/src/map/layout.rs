@@ -30,6 +30,8 @@ pub enum Mode {
     Radial,
     /// From the top down: the router, what hangs from it, and so on, in rows.
     Tree,
+    /// The same, from left to right.
+    Across,
 }
 
 pub struct Options {
@@ -72,6 +74,8 @@ pub struct Layout {
     pub bounds: [f32; 4],
     /// Drawn from the top down, so links leave from below a card and enter from above.
     pub tree: bool,
+    /// The levels go from left to right, so links leave from the right of a card.
+    pub across: bool,
 }
 
 impl Layout {
@@ -287,6 +291,7 @@ fn from_the_top<'a>(
     root: &'a Entry,
     tree: &'a Tree<'a>,
     size: &impl Fn(&Entry) -> [f32; 2],
+    across: bool,
 ) -> Layout {
     let mut slots = Vec::new();
     tree.walk(root, 0.0, TAU, 0, &mut slots, &mut HashSet::new());
@@ -296,9 +301,10 @@ fn from_the_top<'a>(
         .fold((0.0f32, 0.0f32), |m, s| (m.0.max(s[0]), m.1.max(s[1])));
     let mut rows = Rows {
         tree,
-        cell_w: w + SIDE_GAP,
-        row_h: h + ROW_GAP,
-        grid_h: h + GRID_GAP,
+        // Along the breadth cards are as tall as they are, along the levels as wide.
+        cell_w: if across { h + SIDE_GAP } else { w + SIDE_GAP },
+        row_h: if across { w + ROW_GAP } else { h + ROW_GAP },
+        grid_h: if across { w + GRID_GAP } else { h + GRID_GAP },
         at: HashMap::new(),
     };
     rows.put(root, 0.0, 0);
@@ -308,7 +314,11 @@ fn from_the_top<'a>(
         let pos = s
             .entry
             .pos
-            .or_else(|| rows.at.get(&s.entry.id).copied())
+            .or_else(|| {
+                rows.at
+                    .get(&s.entry.id)
+                    .map(|&[b, d]| if across { [d, b] } else { [b, d] })
+            })
             .unwrap_or_default();
         if let Some(parent) = s.entry.parent.as_ref().filter(|_| s.depth > 0) {
             links.push(Link {
@@ -338,6 +348,7 @@ fn from_the_top<'a>(
         links,
         bounds,
         tree: true,
+        across,
     }
 }
 
@@ -348,8 +359,8 @@ pub fn layout(merged: &Merged, opts: &Options, size: impl Fn(&Entry) -> [f32; 2]
     let mut tree = Tree::new(merged, opts.show_unseen);
     tree.weigh(root, &mut HashSet::new(), 0);
     tree.count_below(root, &mut HashSet::new());
-    if opts.mode == Mode::Tree {
-        return from_the_top(root, &tree, &size);
+    if opts.mode != Mode::Radial {
+        return from_the_top(root, &tree, &size, opts.mode == Mode::Across);
     }
     let mut slots = Vec::new();
     let start = -PI / 2.0;
@@ -455,6 +466,7 @@ pub fn layout(merged: &Merged, opts: &Options, size: impl Fn(&Entry) -> [f32; 2]
         links,
         bounds,
         tree: false,
+        across: false,
     }
 }
 
@@ -494,6 +506,7 @@ mod tests {
             name: format!("d{n}"),
             friendly: String::new(),
             fresh: false,
+            online: true,
         }
     }
 
@@ -545,7 +558,7 @@ mod tests {
     fn in_the_hierarchy_each_row_is_below_the_one_it_hangs_from() {
         let (site, seen, _) = busy();
         let l = layout(&merge(&site, &seen), &tree_opts(), size);
-        assert!(l.tree);
+        assert!(l.tree && !l.across);
         assert_eq!(l.card(&NodeId::router()).unwrap().pos[1], 0.0);
         for k in &l.links {
             let (from, to) = (l.card(&k.from).unwrap(), l.card(&k.to).unwrap());
@@ -555,6 +568,31 @@ mod tests {
                 k.to,
                 k.from
             );
+        }
+    }
+
+    #[test]
+    fn across_the_levels_go_to_the_right_and_nothing_touches() {
+        let (site, seen, _) = busy();
+        let o = Options {
+            mode: Mode::Across,
+            ..tree_opts()
+        };
+        let l = layout(&merge(&site, &seen), &o, size);
+        assert!(l.tree && l.across);
+        for k in &l.links {
+            let (from, to) = (l.card(&k.from).unwrap(), l.card(&k.to).unwrap());
+            assert!(
+                to.pos[0] > from.pos[0],
+                "{:?} is not right of {:?}",
+                k.to,
+                k.from
+            );
+        }
+        for (i, x) in l.cards.iter().enumerate() {
+            for y in &l.cards[i + 1..] {
+                assert!(!overlap(x, y), "{:?} and {:?}", x.id, y.id);
+            }
         }
     }
 
