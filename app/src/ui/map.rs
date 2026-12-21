@@ -30,6 +30,8 @@ pub struct MapWindow {
     selected: Option<NodeId>,
     /// What is typed in the search box over the list of devices.
     search: String,
+    /// A device whose own information card was asked for (double click).
+    details: Option<NodeId>,
     /// Devices of the list picked together (Ctrl+click, or all that are shown).
     multi: Vec<NodeId>,
     /// A reset that waits for a yes.
@@ -86,6 +88,10 @@ enum Act {
         ip: Option<u32>,
         kind: Kind,
         parent: NodeId,
+        /// The device it replaces, and what to keep of it.
+        from: NodeId,
+        pos: Option<[f32; 2]>,
+        vlan: Option<u16>,
     },
 }
 
@@ -255,6 +261,7 @@ impl MapWindow {
             fit: true,
             selected: None,
             search: String::new(),
+            details: None,
             multi: Vec::new(),
             confirm: None,
             focus: None,
@@ -408,6 +415,9 @@ impl App {
                     ip,
                     kind,
                     parent,
+                    from,
+                    pos,
+                    vlan,
                 } => {
                     changed = true;
                     let made = w.editor.apply(Edit::AddHub {
@@ -415,11 +425,29 @@ impl App {
                         kind,
                         parent: Some(parent),
                     });
-                    if let (Ok(Some(id)), Some(ip)) = (&made, ip) {
-                        let address = Some(net::ip_str(ip));
-                        let _ = w.editor.apply(Edit::SetAddress {
-                            id: id.clone(),
-                            address,
+                    if let Ok(Some(id)) = &made {
+                        if let Some(ip) = ip {
+                            let address = Some(net::ip_str(ip));
+                            let _ = w.editor.apply(Edit::SetAddress {
+                                id: id.clone(),
+                                address,
+                            });
+                        }
+                        let id = id.clone();
+                        if pos.is_some() {
+                            let _ = w.editor.apply(Edit::SetPos {
+                                id: id.clone(),
+                                pos,
+                            });
+                        }
+                        if vlan.is_some() {
+                            let _ = w.editor.apply(Edit::SetVlan { id, vlan });
+                        }
+                        // The device is the new card now: it leaves its old place.
+                        let _ = w.editor.apply(Edit::Place {
+                            id: from,
+                            parent: None,
+                            label: None,
                         });
                     }
                     made
@@ -544,8 +572,19 @@ impl App {
                 muted(ui, &w.editor.site.name);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     done = close_button(ui);
-                    if ui.button("Fit").clicked() {
+                    if ui
+                        .button("Fit")
+                        .on_hover_text("Zoom to see everything")
+                        .clicked()
+                    {
                         w.fit = true;
+                    }
+                    if ui
+                        .button("Tidy up")
+                        .on_hover_text("Forget dragged places and lay the map out again")
+                        .clicked()
+                    {
+                        acts.push(Act::Reset(map::Reset::Layout));
                     }
                 });
             });
@@ -589,6 +628,18 @@ impl App {
                     ))
                 }
             };
+        }
+        if let Some(id) = w.details.take() {
+            let found = self
+                .s
+                .state()
+                .devices
+                .iter()
+                .find(|d| NodeId::from_mac(&d.mac) == id)
+                .cloned();
+            if let Some(d) = found {
+                self.properties = Some(Properties::new(&d, &self.s, ctx));
+            }
         }
         self.apply_acts(&mut w, acts);
         if fields != self.cfg.map_card_fields {
@@ -1006,6 +1057,9 @@ fn make_hub(e: &Entry, kind: Kind) -> Act {
         ip: e.ip,
         kind,
         parent: e.parent.clone().unwrap_or_else(NodeId::router),
+        from: e.id.clone(),
+        pos: e.pos,
+        vlan: e.vlan,
     }
 }
 
@@ -1191,6 +1245,9 @@ fn tray(ui: &mut Ui, merged: &Merged, w: &mut MapWindow) {
                     r.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Button, true, e.name.as_str())
                     });
+                    if r.double_clicked() {
+                        w.details = Some(e.id.clone());
+                    }
                     if r.clicked() {
                         if ui.input(|i| i.modifiers.command) {
                             // Ctrl+click picks one more, or takes one back.
@@ -1551,6 +1608,13 @@ fn canvas(
     if resp.clicked() {
         w.selected = clicked;
     }
+    if resp.double_clicked()
+        && let Some(q) = resp.interact_pointer_pos()
+        && let Some(id) = hit(q, None, &None)
+        && id.mac_text().is_some()
+    {
+        w.details = Some(id);
+    }
 }
 
 /// How a card is marked.
@@ -1592,7 +1656,7 @@ fn paint_card(
         Stroke::new(1.0, pal::line())
     };
     // Solid underneath, so a link behind a tinted card does not show through.
-    p.rect_filled(r, 7.0 * z, pal::panel());
+    p.rect_filled(r, 7.0 * z, pal::solid());
     p.rect_filled(r, 7.0 * z, fill);
     let loose = c.unsorted || e.mobile;
     if loose && !mark.selected && !mark.target {
