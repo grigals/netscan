@@ -403,6 +403,12 @@ The window now edits the map, and saves it after every edit (the file is created
 - Marks: filled dot = up, ring with a cross = down, hollow ring = not known (shape, not just colour). A switch shows `3/4 up` in place of `4 devices`; an unmanaged switch whose devices all stopped answering gets an amber ring ("may be off").
 - Not done: `map_ping_background_secs`, the per-node ping mode (`PingMode`), ping times on the card line (the "Ping time" field shows what the scan last measured), writing results to the activity log.
 
+## Step 8 status (`feature/map/polish`)
+
+- Settings page **Map Builder** (BETA): colour by VLAN, show devices that are away, ping interval, misses before down. Searchable like the other pages.
+- Toolbar **Reset** menu: forget dragged places (no question), unsort all devices, start the map again (the last two ask first, keep the file as `<site>.reset.bak` and can be undone with `Ctrl+Z`).
+- Still open: sites chosen by gateway or subnet with a prompt, group-by-VLAN regions, trunk VLANs per link, `map_ping_background_secs`, per-node ping mode, ping in the activity log, a picture for the README.
+
 ## Suggested build order
 
 Each step is its own branch from `dev` (see global worktree rules) and its own PR. Fields for later steps already exist in the model from step 1 (defaulted, ignored by the UI until their step).

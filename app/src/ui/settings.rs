@@ -17,6 +17,7 @@ pub enum Page {
     Watch,
     Commands,
     Log,
+    Map,
     Keys,
     Files,
     Updates,
@@ -26,7 +27,7 @@ pub enum Page {
 /// Page, icon, name, what it is for, and whether it is still hardly tested. The order is the
 /// one all grigals apps share: General, Appearance, the app's own pages, Shortcuts, Backup and
 /// files, Updates, About.
-const PAGES: [(Page, char, &str, &str, bool); 12] = [
+const PAGES: [(Page, char, &str, &str, bool); 13] = [
     (
         Page::General,
         ic::SETTINGS,
@@ -84,6 +85,13 @@ const PAGES: [(Page, char, &str, &str, bool); 12] = [
         false,
     ),
     (
+        Page::Map,
+        ic::SYNC,
+        crate::map::NAME,
+        "The map of the network, its cards and live ping",
+        true,
+    ),
+    (
         Page::Keys,
         ic::KEYBOARD,
         "Shortcuts",
@@ -114,7 +122,7 @@ const PAGES: [(Page, char, &str, &str, bool); 12] = [
 ];
 
 /// The settings that can be looked for. The keys of the Shortcuts page come from `KEYS`.
-const TITLES: [(Page, &[&str]); 12] = [
+const TITLES: [(Page, &[&str]); 13] = [
     (
         Page::General,
         &[
@@ -192,6 +200,16 @@ const TITLES: [(Page, &[&str]); 12] = [
             "Last speed test",
             "Log files",
             "Clear the log",
+        ],
+    ),
+    (
+        Page::Map,
+        &[
+            "Colour cards by VLAN",
+            "Show devices that are away",
+            "Ask every",
+            "Down after",
+            "Hide a switch's devices over",
         ],
     ),
     (Page::Keys, &[]),
@@ -463,6 +481,7 @@ impl App {
                                 Page::Watch => self.watch_list(ui, &mut set),
                                 Page::Commands => self.commands(ui, &mut set),
                                 Page::Log => self.activity_log(ui, &mut set),
+                                Page::Map => self.map_page(ui),
                                 Page::Keys => shortcuts(ui),
                                 Page::Files => self.files(ui, &mut set),
                                 Page::Updates => self.updates(ui, &mut set, cmds),
@@ -1091,6 +1110,58 @@ impl App {
             "%ip% and %mac% are replaced with the device's addresses. Commands run for every device, monitored or not.",
         );
         left && self.take_commands(set)
+    }
+
+    fn map_page(&mut self, ui: &mut Ui) -> bool {
+        let mut d = false;
+        muted(
+            ui,
+            "What a card shows is chosen in the Map Builder itself. Maps are kept in the maps folder.",
+        );
+        group(ui, |ui| {
+            d |= toggle_row(
+                ui,
+                "Colour cards by VLAN",
+                "A stripe on the left of each card",
+                &mut self.cfg.map_color_vlans,
+            );
+            d |= toggle_row(
+                ui,
+                "Show devices that are away",
+                "Faded, so the map keeps its shape",
+                &mut self.cfg.map_show_unseen,
+            );
+        });
+        section(ui, "Live ping");
+        group(ui, |ui| {
+            row(
+                ui,
+                "Ask every",
+                "Live ping is off until it is switched on",
+                |ui| {
+                    let r = ui.add(
+                        egui::DragValue::new(&mut self.cfg.map_ping_secs)
+                            .range(crate::map::PING_SECS)
+                            .suffix(" s"),
+                    );
+                    d |= r.drag_stopped() || r.lost_focus();
+                },
+            );
+            row(
+                ui,
+                "Down after",
+                "Misses in a row before a device counts as down",
+                |ui| {
+                    let r = ui.add(
+                        egui::DragValue::new(&mut self.cfg.map_ping_misses)
+                            .range(crate::map::PING_MISSES)
+                            .suffix(" misses"),
+                    );
+                    d |= r.drag_stopped() || r.lost_focus();
+                },
+            );
+        });
+        d
     }
 
     fn activity_log(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
