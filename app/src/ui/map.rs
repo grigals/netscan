@@ -25,6 +25,8 @@ pub struct MapWindow {
     /// Fit to the window with the next frame.
     fit: bool,
     selected: Option<NodeId>,
+    /// Only this switch and what hangs below it are drawn.
+    focus: Option<NodeId>,
     ask: Option<Ask>,
     /// A card on the canvas that is being dragged.
     grab: Option<Grab>,
@@ -227,6 +229,7 @@ impl MapWindow {
             zoom: 1.0,
             fit: true,
             selected: None,
+            focus: None,
             ask: None,
             grab: None,
             tray_drag: None,
@@ -380,10 +383,18 @@ impl App {
                 )
             })
             .collect();
+        // A switch that is gone cannot be the focus.
+        if w.focus
+            .as_ref()
+            .is_some_and(|f| !merged.entries.iter().any(|e| e.id == *f))
+        {
+            w.focus = None;
+        }
+        let root = w.focus.clone().unwrap_or_else(NodeId::router);
         let placed = layout::layout(
             &merged,
             &layout::Options {
-                root: NodeId::router(),
+                root: root.clone(),
                 show_unseen: self.cfg.map_show_unseen,
                 show_unsorted: true,
             },
@@ -429,6 +440,7 @@ impl App {
                     });
                 });
                 toolbar(ui, &mut w, &mut acts);
+                breadcrumb(ui, &mut w, &merged);
                 ui.horizontal_wrapped(|ui| {
                     muted(ui, "Card shows");
                     for (key, label) in map::CARD_FIELDS {
@@ -491,6 +503,41 @@ fn toolbar(ui: &mut Ui, w: &mut MapWindow, acts: &mut Vec<Act>) {
             .clicked()
         {
             acts.push(Act::Redo);
+        }
+    });
+}
+
+/// Where the focus is, from the whole network down; each step can be clicked to go back up.
+fn breadcrumb(ui: &mut Ui, w: &mut MapWindow, merged: &Merged) {
+    let Some(focus) = w.focus.clone() else { return };
+    let mut path = Vec::new();
+    let mut at = Some(focus);
+    // A loop in the file is cut by the length.
+    while let Some(id) = at.take().filter(|_| path.len() < 64) {
+        let Some(e) = merged.entries.iter().find(|e| e.id == id) else {
+            break;
+        };
+        at = e.parent.clone();
+        path.push(e);
+    }
+    path.reverse();
+    ui.horizontal_wrapped(|ui| {
+        if ui.link("Whole network").clicked() {
+            w.focus = None;
+            w.fit = true;
+        }
+        for (i, e) in path
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.kind != Kind::Router)
+        {
+            muted(ui, "\u{203a}");
+            if i + 1 == path.len() {
+                ui.label(RichText::new(&e.name).font(bold(-1.0)));
+            } else if ui.link(&e.name).clicked() {
+                w.focus = Some(e.id.clone());
+                w.fit = true;
+            }
         }
     });
 }
@@ -624,6 +671,13 @@ fn selection_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec
                 text,
                 focus: true,
             });
+        }
+        if e.kind.is_parent()
+            && w.focus.as_ref() != Some(&e.id)
+            && ui.button("Focus here").clicked()
+        {
+            w.focus = (!is_router).then(|| e.id.clone());
+            w.fit = true;
         }
         if e.kind.is_hub() {
             if ui.button("Address").clicked() {

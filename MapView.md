@@ -385,6 +385,10 @@ The window now edits the map, and saves it after every edit (the file is created
 - Toolbar: Add switch, Add access point (under the selected switch, else the router), Undo, Redo (`Ctrl+Z`, `Ctrl+Y`).
 - All edits go through `Editor::apply`, so every rule of the model is checked in one place and an error shows as a red line.
 
+## Step 5 status (`feature/map/focus`)
+
+"Focus here" in the selection bar draws only that switch and what hangs below it, with the switch in the middle (the layout takes it as `root`). A breadcrumb "Whole network › Office › Rack" goes back up with a click. The focus is not saved; a switch that is deleted ends it. The uncategorised ring is drawn only around the router.
+
 ## Suggested build order
 
 Each step is its own branch from `dev` (see global worktree rules) and its own PR. Fields for later steps already exist in the model from step 1 (defaulted, ignored by the UI until their step).
