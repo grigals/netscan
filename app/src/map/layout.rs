@@ -7,8 +7,8 @@ use super::{Entry, Kind, Merged, NodeId};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
 
-pub const CARD_W: f32 = 168.0;
-const LINE_H: f32 = 13.0;
+pub const CARD_W: f32 = 184.0;
+pub const LINE_H: f32 = 15.0;
 const MIN_H: f32 = 46.0;
 const CARD_PAD: f32 = 12.0;
 /// Free space between two cards, at least.
@@ -222,6 +222,20 @@ fn ring_for(gap_angle: f32, apart: f32) -> f32 {
     apart / (2.0 * half.sin())
 }
 
+/// The smallest share of their height the rings can keep with no two cards touching.
+fn flattest(cards: &[([f32; 2], [f32; 2])]) -> f32 {
+    const STEPS: [f32; 5] = [0.5, 0.6, 0.7, 0.8, 0.9];
+    let clear = |flat: f32| {
+        cards.iter().enumerate().all(|(i, (a, sa))| {
+            cards[i + 1..].iter().all(|(b, sb)| {
+                (a[0] - b[0]).abs() >= (sa[0] + sb[0]) / 2.0 + GAP
+                    || ((a[1] - b[1]) * flat).abs() >= (sa[1] + sb[1]) / 2.0 + GAP
+            })
+        })
+    };
+    STEPS.into_iter().find(|f| clear(*f)).unwrap_or(1.0)
+}
+
 /// Room kept between two cards side by side, and between two rows.
 const SIDE_GAP: f32 = 22.0;
 const ROW_GAP: f32 = 44.0;
@@ -406,11 +420,20 @@ pub fn layout(merged: &Merged, opts: &Options, size: impl Fn(&Entry) -> [f32; 2]
         radius[d as usize] = needed.max(radius[d as usize - 1] + apart);
     }
 
+    // Windows are wider than tall: press the rings flat as far as the cards allow.
+    let ring: Vec<([f32; 2], [f32; 2])> = slots
+        .iter()
+        .map(|s| {
+            let r = radius[s.depth as usize];
+            ([r * s.angle.cos(), r * s.angle.sin()], sizes[&s.entry.id])
+        })
+        .collect();
+    let flat = if around { 1.0 } else { flattest(&ring) };
+
     let mut cards = Vec::new();
     let mut links = Vec::new();
-    for s in &slots {
-        let r = radius[s.depth as usize];
-        let mut pos = [r * s.angle.cos(), r * s.angle.sin()];
+    for (s, (spot, _)) in slots.iter().zip(&ring) {
+        let mut pos = [spot[0], spot[1] * flat];
         if let Some(p) = s.entry.pos {
             pos = p;
         }
@@ -508,6 +531,7 @@ mod tests {
             friendly: String::new(),
             fresh: false,
             online: true,
+            router: false,
         }
     }
 

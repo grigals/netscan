@@ -47,6 +47,10 @@ pub mod ic {
     pub const DELETE: char = '\u{E74D}';
     pub const SEEN: char = '\u{E7B3}';
     pub const GRIP: char = '\u{E76F}';
+    pub const UNDO: char = '\u{E7A7}';
+    pub const REDO: char = '\u{E7A6}';
+    pub const FIT: char = '\u{E9A6}';
+    pub const ARRANGE: char = '\u{E8A9}';
     // Kinds of devices.
     pub const ROUTER: char = '\u{E968}';
     pub const PC: char = '\u{E977}';

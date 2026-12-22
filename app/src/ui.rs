@@ -430,6 +430,10 @@ impl App {
             Some("about") => app.run(&cc.egui_ctx, Cmd::About),
             Some("mini") => app.run(&cc.egui_ctx, Cmd::Mini),
             Some("map") => app.open_map(),
+            Some("mapselect") => {
+                app.open_map();
+                app.map_select();
+            }
             Some("maptree") => {
                 app.open_map();
                 app.map_hierarchy();
@@ -818,7 +822,7 @@ impl App {
         if hit(Modifiers::NONE, Key::Escape)
             && self.ssh.take().is_none()
             && self.route.take().is_none()
-            && self.map.take().is_none()
+            && !self.leave_map()
         {
             // What lies on top goes first.
             if self.properties.is_none() {
