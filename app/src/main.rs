@@ -1,3 +1,4 @@
+//! Start-up: reads the command line and opens the window, or does the one job it was asked for.
 #![windows_subsystem = "windows"]
 
 mod bench;
@@ -7,8 +8,6 @@ mod export;
 #[cfg(feature = "installer")]
 mod install;
 mod journal;
-// Editing, undo and saving are used by the next steps; this step only shows the map.
-#[allow(dead_code)]
 mod map;
 mod net;
 mod networks;

@@ -79,6 +79,7 @@ pub struct Layout {
 }
 
 impl Layout {
+    #[cfg(test)]
     pub fn card(&self, id: &NodeId) -> Option<&Placed> {
         self.cards.iter().find(|c| c.id == *id)
     }

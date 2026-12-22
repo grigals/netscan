@@ -5,6 +5,7 @@
 
 use crate::engine::Shared;
 use crate::journal::Event;
+use crate::win;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -122,7 +123,7 @@ fn run(s: &Shared, scheduled: bool) {
     if BUSY.swap(true, Ordering::AcqRel) {
         return;
     }
-    if scheduled && metered() {
+    if scheduled && win::metered() {
         let why = "the connection is metered".to_owned();
         tell(s, Status::Skipped(crate::win::now(), why));
         BUSY.store(false, Ordering::Release);
@@ -192,43 +193,6 @@ fn latency_and_jitter(trips: &[Duration]) -> Option<(f64, f64)> {
 }
 
 /// Windows says the connection costs by the byte, roams or nears its data limit.
-#[cfg(feature = "speed-test")]
-fn metered() -> bool {
-    use windows::Win32::Networking::NetworkListManager::{
-        INetworkCostManager, NLM_CONNECTION_COST_APPROACHINGDATALIMIT, NLM_CONNECTION_COST_FIXED,
-        NLM_CONNECTION_COST_OVERDATALIMIT, NLM_CONNECTION_COST_ROAMING,
-        NLM_CONNECTION_COST_VARIABLE, NetworkListManager,
-    };
-    use windows::Win32::System::Com::{
-        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-    };
-    let costly = [
-        NLM_CONNECTION_COST_FIXED,
-        NLM_CONNECTION_COST_VARIABLE,
-        NLM_CONNECTION_COST_ROAMING,
-        NLM_CONNECTION_COST_OVERDATALIMIT,
-        NLM_CONNECTION_COST_APPROACHINGDATALIMIT,
-    ]
-    .iter()
-    .fold(0, |all, c| all | c.0 as u32);
-    let mut cost = 0u32;
-    // SAFETY: COM is set up for this thread before the object is made; a second call on the
-    // same thread only adds a reference. `cost` outlives the call that writes it, and a null
-    // address asks about the machine's internet connection as a whole.
-    let asked = unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL)
-            .and_then(|m: INetworkCostManager| m.GetCost(&mut cost, std::ptr::null()))
-    };
-    // When Windows can't say, testing is the better guess: the setting was turned on.
-    asked.is_ok() && cost & costly != 0
-}
-
-#[cfg(not(feature = "speed-test"))]
-fn metered() -> bool {
-    false
-}
-
 #[cfg(not(feature = "speed-test"))]
 fn measure() -> Result<Speed, String> {
     Err("this build has no speed test".into())
@@ -407,6 +371,6 @@ mod tests {
         let s = measure().unwrap();
         println!("{}", s.text());
         assert!(s.down_mbps > 0.0 && s.up_mbps > 0.0 && s.latency_ms > 0.0);
-        let _ = metered();
+        let _ = win::metered();
     }
 }

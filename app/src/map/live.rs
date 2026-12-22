@@ -5,7 +5,7 @@
 
 use crate::net::{self, Adapter};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -53,7 +53,6 @@ impl Track {
 struct Inner {
     targets: Mutex<Vec<u32>>,
     tracks: Mutex<HashMap<u32, Track>>,
-    rounds: AtomicU32,
     stop: AtomicBool,
 }
 
@@ -96,7 +95,6 @@ impl Pinger {
                             std::mem::discriminant(&before) != std::mem::discriminant(&t.state);
                     }
                 }
-                me.rounds.fetch_add(1, Ordering::Relaxed);
                 if changed {
                     wake();
                 }
@@ -120,11 +118,6 @@ impl Pinger {
         lock(&self.inner.tracks)
             .get(&ip)
             .map_or(State::Unknown, |t| t.state)
-    }
-
-    /// How many rounds have finished.
-    pub fn rounds(&self) -> u32 {
-        self.inner.rounds.load(Ordering::Relaxed)
     }
 }
 

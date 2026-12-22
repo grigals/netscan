@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The format of the site file. Older ones still load; the file is kept as it was before it is rewritten.
@@ -109,6 +109,7 @@ impl NodeId {
     }
 
     /// The id of a device with this MAC address, in any of the usual spellings.
+    #[cfg(test)]
     pub fn mac(text: &str) -> Option<Self> {
         Some(NodeId(format!("mac:{}", normalise_mac(text)?)))
     }
@@ -131,6 +132,7 @@ impl NodeId {
         }
     }
 
+    #[cfg(test)]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -189,6 +191,7 @@ pub fn normalise_mac(text: &str) -> Option<String> {
 }
 
 /// Phones make up a new address for each network; one of those looks like a new device every time.
+#[cfg(test)]
 pub fn is_random_mac(text: &str) -> bool {
     normalise_mac(text)
         .and_then(|m| u8::from_str_radix(&m[..2], 16).ok())
@@ -688,6 +691,7 @@ impl Site {
     }
 
     /// What hangs from it, in a steady order.
+    #[cfg(test)]
     pub fn children(&self, id: &NodeId) -> Vec<&Node> {
         let mut list: Vec<&Node> = self
             .nodes
@@ -743,6 +747,7 @@ pub enum Orphans {
     /// What hung from a deleted switch goes back to "not sorted".
     Unsorted,
     /// It hangs from what the switch hung from.
+    #[allow(dead_code)] // the rules are in place, Map Builder has no control for it yet
     Parent,
 }
 
@@ -774,6 +779,7 @@ pub enum Edit {
         kind: Kind,
         parent: Option<NodeId>,
     },
+    #[allow(dead_code)] // the rules are in place, Map Builder has no control for it yet
     AddManual {
         name: String,
         address: Option<String>,
@@ -805,10 +811,12 @@ pub enum Edit {
         id: NodeId,
         mobile: bool,
     },
+    #[allow(dead_code)] // the rules are in place, Map Builder has no control for it yet
     SetPing {
         id: NodeId,
         mode: PingMode,
     },
+    #[allow(dead_code)] // the rules are in place, Map Builder has no control for it yet
     SetNote {
         id: NodeId,
         note: Option<String>,
@@ -826,10 +834,12 @@ pub enum Edit {
         pos: Option<[f32; 2]>,
     },
     /// `id` is another address of the device `into`.
+    #[allow(dead_code)] // the rules are in place, Map Builder has no control for it yet
     Merge {
         id: NodeId,
         into: NodeId,
     },
+    #[allow(dead_code)] // the rules are in place, Map Builder has no control for it yet
     Unmerge {
         id: NodeId,
     },
@@ -1577,6 +1587,7 @@ pub fn unique_stem(wanted: &str, taken: &[String]) -> String {
 }
 
 /// The site that one of `keys` (a gateway MAC or a network of this one) selects.
+#[cfg(test)]
 pub fn pick_site<'a>(sites: &'a [(String, Site)], keys: &[String]) -> Option<&'a str> {
     let keys: Vec<String> = keys.iter().filter_map(|k| match_key(k)).collect();
     sites
@@ -1618,7 +1629,8 @@ impl SiteFile {
         })
     }
 
-    pub fn path(&self) -> &Path {
+    #[cfg(test)]
+    pub fn path(&self) -> &std::path::Path {
         &self.path
     }
 
@@ -1642,6 +1654,7 @@ impl SiteFile {
     }
 
     /// The map, when someone else changed the file since it was last read or written.
+    #[cfg(test)]
     pub fn edited(&self) -> Option<Site> {
         self.file.edited(&self.path, Site::parse)
     }
