@@ -865,6 +865,44 @@ fn menu(h: HWND) {
     }
 }
 
+/// Whether Windows says the internet connection is one that costs by use.
+#[cfg(feature = "speed-test")]
+pub fn metered() -> bool {
+    use windows::Win32::Networking::NetworkListManager::{
+        INetworkCostManager, NLM_CONNECTION_COST_APPROACHINGDATALIMIT, NLM_CONNECTION_COST_FIXED,
+        NLM_CONNECTION_COST_OVERDATALIMIT, NLM_CONNECTION_COST_ROAMING,
+        NLM_CONNECTION_COST_VARIABLE, NetworkListManager,
+    };
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+    };
+    let costly = [
+        NLM_CONNECTION_COST_FIXED,
+        NLM_CONNECTION_COST_VARIABLE,
+        NLM_CONNECTION_COST_ROAMING,
+        NLM_CONNECTION_COST_OVERDATALIMIT,
+        NLM_CONNECTION_COST_APPROACHINGDATALIMIT,
+    ]
+    .iter()
+    .fold(0, |all, c| all | c.0 as u32);
+    let mut cost = 0u32;
+    // SAFETY: COM is set up for this thread before the object is made; a second call on the
+    // same thread only adds a reference. `cost` outlives the call that writes it, and a null
+    // address asks about the machine's internet connection as a whole.
+    let asked = unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL)
+            .and_then(|m: INetworkCostManager| m.GetCost(&mut cost, std::ptr::null()))
+    };
+    // When Windows can't say, testing is the better guess: the setting was turned on.
+    asked.is_ok() && cost & costly != 0
+}
+
+#[cfg(not(feature = "speed-test"))]
+pub fn metered() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -51,11 +51,17 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Live ping:** double-click a device for a graph with average, best, worst, jitter and lost answers
 - **Trace route** (beta): every router on the way to a device or any address, with loss and
   times per router, refreshed each second like MTR
+- **Open on a device:** its web page in your browser, or an SSH session where the device
+  answers on SSH
 - **Alerts:** sounds and tray messages, or your own commands (beta), when a device appears or leaves
 - **Monitored devices:** star the devices you care about, and get alerts only for those
 - **New devices** (beta): a filter for devices never seen before, and alerts only for those
 - **Issues** (beta): a filter for two devices on one address, a router whose hardware
   address changed, one device on several addresses, and devices that changed address
+- **Map Builder** (beta): draw your network as a tree of router, switches, access points and
+  devices; VLANs, live ping on the cards, focus on one switch, and undo
+- **Activity log:** devices joining, leaving and moving, one text file a day, kept as long as you choose
+- **Other networks:** can list further networks your router is on; scanning them is not there yet
 - **Mini monitor**: a small window in a corner with the live ping of the devices you monitor
 - **Wake-on-LAN** (beta): right-click a device and choose Wake Up to send it a magic packet
 - **Looks at home on Windows:** light and dark, your accent colour, and Acrylic or Mica glass (Windows 11 22H2 or newer)
@@ -87,6 +93,7 @@ current session only.
 | `Ctrl+L` | Compact list |
 | `Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`, or `Ctrl` + wheel | Text size of the list |
 | `Ctrl+E` | Fit columns |
+| `Ctrl+Shift+M` | Map Builder |
 | `Ctrl+,` or `F9` / `Ctrl+F` there | Settings / find a setting |
 
 Settings > Shortcuts lists them all.
@@ -98,7 +105,7 @@ Run `NetScan-Setup-x.y.z.exe` from the
 current user and needs no administrator rights; remove it again in Windows' Settings > Apps.
 The installer is not code-signed, so Windows SmartScreen may warn about it.
 
-Settings and known devices are kept in `%APPDATA%\NetScan`. Changes saved to
+Settings and known devices are kept in `%APPDATA%\NetScan`, and maps in its `maps` folder. Changes saved to
 `settings.json` there apply at once. If NetScan ever crashes, it writes a short report to
 `crashes` in that folder; the newest ten are kept for at most 30 days and stay on your PC.
 
