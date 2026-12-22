@@ -1,6 +1,6 @@
 # Map Builder — design and handover
 
-Status: **design agreed in discussion, nothing implemented yet.** Any AI or person can pick this up from here.
+Status: **built and in beta.** The step notes further down say what each step did and what is still open.
 Read `CLAUDE.md` first: its rules (engine separate from UI, `ui.rs` for shared widgets, tolerant settings, atomic saves, tests named as statements, `--locked`, clippy `-D warnings`, no shell strings, windows-sys behind safe functions) all apply.
 
 ## Goal

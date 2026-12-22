@@ -2,6 +2,7 @@
 
 use super::widgets::*;
 use super::*;
+use crate::map::layout::LINE_H;
 use crate::map::layout::{self, Layout};
 use crate::map::live::{Pinger, State};
 use crate::map::{
@@ -15,6 +16,7 @@ const ZOOM: std::ops::RangeInclusive<f32> = 0.2..=2.0;
 /// Below this the cards show their name only; below `LABELS`, nothing.
 const SMALL: f32 = 0.4;
 const LABELS: f32 = 0.3;
+const HINT: &str = "Drag a device onto a switch to sort it, or drag a card to move it.";
 const TRAY_WIDTH: f32 = 190.0;
 
 pub struct MapWindow {
@@ -27,6 +29,8 @@ pub struct MapWindow {
     zoom: f32,
     /// Fit to the window with the next frame.
     fit: bool,
+    /// The map changed shape: fit again if that left a card out of sight.
+    reshaped: bool,
     selected: Option<NodeId>,
     /// What is typed in the search box over the list of devices.
     search: String,
@@ -169,6 +173,9 @@ pub fn card_lines(e: &Entry, facts: Option<&Facts>, fields: &[String], below: us
                 None => {}
             }
         }
+        if e.kind == Kind::Router && on("mac") {
+            lines.extend(facts.map(|f| line(f.mac.clone(), Tone::Mono)));
+        }
         lines.push(line(
             match below {
                 1 => "1 device".to_owned(),
@@ -265,6 +272,7 @@ impl MapWindow {
             pan: Vec2::ZERO,
             zoom: 1.0,
             fit: true,
+            reshaped: false,
             selected: None,
             search: String::new(),
             details: None,
@@ -283,6 +291,13 @@ impl MapWindow {
         }
     }
 
+    /// Puts away the question, the name box or the selection; false when there was none.
+    fn step_back(&mut self) -> bool {
+        let picked = self.selected.take().is_some() || !self.multi.is_empty();
+        self.multi.clear();
+        self.confirm.take().is_some() | self.ask.take().is_some() || picked
+    }
+
     /// A made-up map for the pictures: two switches with some of the devices.
     fn demo(devices: &[Device]) -> Self {
         let mut site = Site {
@@ -298,7 +313,12 @@ impl MapWindow {
             site.apply(edit).ok().flatten()
         };
         let hubs = [add("Office", Kind::Switch), add("Lounge", Kind::Ap)];
-        for (i, d) in devices.iter().filter(|d| d.active).take(6).enumerate() {
+        for (i, d) in devices
+            .iter()
+            .filter(|d| d.active && !d.is_router)
+            .take(6)
+            .enumerate()
+        {
             if let Some(hub) = &hubs[i % 2] {
                 let edit = Edit::Place {
                     id: NodeId::from_mac(&d.mac),
@@ -346,6 +366,7 @@ fn seen_from(devices: &[Device]) -> Vec<Seen> {
             friendly: d.user.clone(),
             fresh: d.fresh,
             online: d.active,
+            router: d.is_router,
         })
         .collect()
 }
@@ -356,6 +377,27 @@ impl App {
         if let Some(w) = &mut self.map {
             w.view = layout::Mode::Tree;
         }
+    }
+
+    /// For pictures: the map with a switch picked.
+    pub(super) fn map_select(&mut self) {
+        if let Some(w) = &mut self.map {
+            let hub = w.editor.site.nodes.iter().find(|n| n.kind.is_hub());
+            w.selected = hub.map(|n| n.id.clone());
+        }
+    }
+
+    /// Esc on the map: what lies on top goes first, the map itself last. False without a map.
+    pub(super) fn leave_map(&mut self) -> bool {
+        let Some(w) = &mut self.map else {
+            return false;
+        };
+        if self.properties.take().is_some() {
+            self.s.save(); // text that is still being typed
+        } else if !w.step_back() {
+            self.map = None;
+        }
+        true
     }
 
     pub(super) fn map_open(&self) -> bool {
@@ -505,6 +547,7 @@ impl App {
             }
         }
         if changed {
+            w.reshaped = true;
             self.save_map(w);
         }
     }
@@ -524,6 +567,12 @@ impl App {
         let facts: HashMap<NodeId, Facts> = devices
             .iter()
             .map(|d| (NodeId::from_mac(&d.mac), Facts::of(d)))
+            .chain(
+                devices
+                    .iter()
+                    .filter(|d| d.is_router)
+                    .map(|d| (NodeId::router(), Facts::of(d))),
+            )
             .collect();
         let mut lines: HashMap<NodeId, Vec<Line>> = merged
             .entries
@@ -599,13 +648,7 @@ impl App {
                 muted(ui, &w.editor.site.name);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     done = close_button(ui);
-                    if ui
-                        .button("Fit")
-                        .on_hover_text("Zoom to see everything")
-                        .clicked()
-                    {
-                        w.fit = true;
-                    }
+                    ui.add_space(8.0);
                     if segmented(
                         ui,
                         &mut w.view,
@@ -617,40 +660,21 @@ impl App {
                     ) {
                         w.fit = true;
                     }
-                    if ui
-                        .button("Auto Arrange")
-                        .on_hover_text("Lay the whole map out again, forgetting dragged places")
-                        .clicked()
-                    {
-                        acts.push(Act::Reset(map::Reset::Layout));
-                    }
-                });
-            });
-            toolbar(ui, &mut w, &mut acts, &mut toggle_live, &mut fields);
-            breadcrumb(ui, &mut w, &merged);
-            vlan_row(ui, &mut w);
-            confirm_bar(ui, &mut w, &mut acts);
-            ask_bar(ui, &mut w, &merged, &mut acts);
-            selection_bar(ui, &mut w, &merged, &mut acts);
-            if !w.notice.is_empty() {
-                ui.colored_label(pal::red(), &w.notice);
-            }
-            ui.add_space(6.0);
-            let room = vec2(
-                ui.available_width(),
-                (ui.available_height() - 24.0).max(120.0),
-            );
-            ui.allocate_ui(room, |ui| {
-                ui.horizontal_top(|ui| {
-                    tray(ui, &merged, &facts, &lines, &mut w, &mut acts);
-                    canvas(ui, &placed, &merged, &lines, &mut w, &mut acts);
                 });
             });
             ui.add_space(4.0);
-            muted(
-                ui,
-                "Drag a device onto a switch to sort it. Drag a card to move it. Ctrl+Z undoes.",
-            );
+            command_bar(ui, &mut w, &mut acts, &mut toggle_live, &mut fields);
+            breadcrumb(ui, &mut w, &merged);
+            ui.add_space(6.0);
+            let room = vec2(ui.available_width(), ui.available_height().max(120.0));
+            ui.allocate_ui(room, |ui| {
+                ui.horizontal_top(|ui| {
+                    tray(ui, &merged, &facts, &lines, &mut w, &mut acts);
+                    let over = ui.available_rect_before_wrap();
+                    canvas(ui, &placed, &merged, &lines, &mut w, &mut acts);
+                    floating_bar(ui, over, &mut w, &merged, &mut acts);
+                });
+            });
         });
         if toggle_live {
             w.live = match w.live.take() {
@@ -673,7 +697,7 @@ impl App {
                 .state()
                 .devices
                 .iter()
-                .find(|d| NodeId::from_mac(&d.mac) == id)
+                .find(|d| NodeId::from_mac(&d.mac) == id || (d.is_router && id == NodeId::router()))
                 .cloned();
             if let Some(d) = found {
                 self.properties = Some(Properties::new(&d, &self.s, ctx));
@@ -699,7 +723,39 @@ impl App {
     }
 }
 
-fn toolbar(
+/// Whatever the moment needs, floating over the top of the map so the map never moves for it.
+fn floating_bar(
+    ui: &mut Ui,
+    canvas: Rect,
+    w: &mut MapWindow,
+    merged: &Merged,
+    acts: &mut Vec<Act>,
+) {
+    let picked = w.selected.is_some() || w.multi.len() > 1;
+    if !(picked || w.confirm.is_some() || w.ask.is_some() || !w.editor.site.vlans.is_empty()) {
+        return;
+    }
+    egui::Area::new(ui.scope_id().with("map context"))
+        .pivot(Align2::CENTER_TOP)
+        .fixed_pos(pos2(canvas.center().x, canvas.top() + 10.0))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_max_width((canvas.width() - 40.0).max(200.0));
+                if w.confirm.is_some() {
+                    confirm_bar(ui, w, acts);
+                } else if w.ask.is_some() {
+                    ask_bar(ui, w, merged, acts);
+                } else if picked {
+                    selection_bar(ui, w, merged, acts);
+                } else {
+                    vlan_row(ui, w);
+                }
+            });
+        });
+}
+
+/// The one row of commands: adding, history and view on the left, live ping and the rest right.
+fn command_bar(
     ui: &mut Ui,
     w: &mut MapWindow,
     acts: &mut Vec<Act>,
@@ -707,58 +763,78 @@ fn toolbar(
     fields: &mut Vec<String>,
 ) {
     ui.horizontal(|ui| {
-        for (label, kind) in [("Add switch", Kind::Switch), ("Add access point", Kind::Ap)] {
-            if button(ui, None, label, Look::Secondary).clicked() {
-                w.ask = Some(Ask {
-                    kind: AskKind::NewHub(kind),
-                    text: String::new(),
-                    focus: true,
-                });
-            }
-        }
-        if ui
-            .add_enabled(w.editor.can_undo(), egui::Button::new("Undo"))
-            .clicked()
-        {
+        let add = button(ui, Some(ic::NEW), "Add", Look::Primary);
+        egui::Popup::menu(&add).show(|ui| add_menu(ui, w));
+        ui.separator();
+        if icon_button(ui, w.editor.can_undo(), ic::UNDO, "Undo (Ctrl+Z)").clicked() {
             acts.push(Act::Undo);
         }
-        if ui
-            .add_enabled(w.editor.can_redo(), egui::Button::new("Redo"))
-            .clicked()
-        {
+        if icon_button(ui, w.editor.can_redo(), ic::REDO, "Redo (Ctrl+Y)").clicked() {
             acts.push(Act::Redo);
         }
-        ui.menu_button("Card shows", |ui| {
-            for (key, label) in map::CARD_FIELDS {
-                let mut on = fields.iter().any(|f| f == key);
-                if ui.checkbox(&mut on, label).changed() {
-                    fields.retain(|f| f != key);
-                    if on {
-                        fields.push(key.to_owned());
-                    }
+        ui.separator();
+        if icon_button(ui, true, ic::FIT, "Fit everything in view").clicked() {
+            w.fit = true;
+        }
+        let arrange = "Auto arrange: lay the map out again, forgetting dragged places";
+        if icon_button(ui, true, ic::ARRANGE, arrange).clicked() {
+            acts.push(Act::Reset(map::Reset::Layout));
+        }
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            let more = icon_button(ui, true, ic::MORE, "More");
+            egui::Popup::menu(&more).show(|ui| map_menu(ui, w, fields));
+            ui.add_space(8.0);
+            ui.label(RichText::new("Live ping").font(body(-1.0)));
+            if live_switch(ui, w.live.is_some()).clicked() {
+                *toggle_live = true;
+            }
+        });
+    });
+}
+
+/// What can be put on the map by hand.
+fn add_menu(ui: &mut Ui, w: &mut MapWindow) {
+    let mut ask = None;
+    for (label, kind) in [("Switch", Kind::Switch), ("Access point", Kind::Ap)] {
+        if ui.button(label).clicked() {
+            ask = Some(AskKind::NewHub(kind));
+        }
+    }
+    if ui.button("VLAN").clicked() {
+        ask = Some(AskKind::NewVlan);
+    }
+    if let Some(kind) = ask {
+        w.ask = Some(Ask {
+            kind,
+            text: String::new(),
+            focus: true,
+        });
+        ui.close();
+    }
+}
+
+/// The commands needed now and then.
+fn map_menu(ui: &mut Ui, w: &mut MapWindow, fields: &mut Vec<String>) {
+    ui.menu_button("Card shows", |ui| {
+        for (key, label) in map::CARD_FIELDS {
+            let mut on = fields.iter().any(|f| f == key);
+            if ui.checkbox(&mut on, label).changed() {
+                fields.retain(|f| f != key);
+                if on {
+                    fields.push(key.to_owned());
                 }
             }
-        });
-        ui.menu_button("Reset", |ui| {
-            if ui.button("Forget dragged places").clicked() {
-                acts.push(Act::Reset(map::Reset::Layout));
-                ui.close();
-            }
-            if ui.button("Unsort all devices...").clicked() {
-                w.confirm = Some(map::Reset::Unsort);
-                ui.close();
-            }
-            if ui.button("Start the map again...").clicked() {
-                w.confirm = Some(map::Reset::All);
-                ui.close();
-            }
-        });
-        ui.add_space(12.0);
-        if live_switch(ui, w.live.is_some()).clicked() {
-            *toggle_live = true;
         }
-        ui.label(RichText::new("Live ping").font(body(-1.0)));
     });
+    ui.separator();
+    if ui.button("Unsort all devices...").clicked() {
+        w.confirm = Some(map::Reset::Unsort);
+        ui.close();
+    }
+    if ui.button("Start the map again...").clicked() {
+        w.confirm = Some(map::Reset::All);
+        ui.close();
+    }
 }
 
 /// The switch for the live ping: a pill that slides.
@@ -1473,13 +1549,6 @@ fn vlan_row(ui: &mut Ui, w: &mut MapWindow) {
                 });
             }
         }
-        if ui.button("Add VLAN").clicked() {
-            open = Some(Ask {
-                kind: AskKind::NewVlan,
-                text: String::new(),
-                focus: true,
-            });
-        }
         if open.is_some() {
             w.ask = open;
         }
@@ -1541,6 +1610,16 @@ fn canvas(
         StrokeKind::Inside,
     );
 
+    if std::mem::take(&mut w.reshaped) {
+        let now = View {
+            origin: rect.center() + w.pan,
+            z: w.zoom,
+        };
+        w.fit |= !placed
+            .cards
+            .iter()
+            .all(|c| rect.contains_rect(view_rect(&now, c)));
+    }
     if w.fit && !placed.cards.is_empty() {
         let b = placed.bounds;
         let (bw, bh) = (
@@ -1549,7 +1628,7 @@ fn canvas(
         );
         w.zoom = (rect.width() / bw)
             .min(rect.height() / bh)
-            .clamp(*ZOOM.start(), 1.2);
+            .clamp(*ZOOM.start(), 1.5);
         w.pan = -vec2((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0) * w.zoom;
         w.fit = false;
     }
@@ -1624,7 +1703,8 @@ fn canvas(
     }
 
     if resp.drag_started() {
-        let pressed = resp.interact_pointer_pos();
+        // Where the button went down: a quick drag is already elsewhere by now.
+        let pressed = ui.input(|i| i.pointer.press_origin());
         if let Some(id) = pressed.and_then(|q| hit(q, None, &None))
             && id != NodeId::router()
             && let Some(c) = place.get(&id)
@@ -1788,7 +1868,7 @@ fn canvas(
     if resp.double_clicked()
         && let Some(q) = resp.interact_pointer_pos()
         && let Some(id) = hit(q, None, &None)
-        && id.mac_text().is_some()
+        && (id.mac_text().is_some() || id == NodeId::router())
     {
         w.details = Some(id);
     }
@@ -1800,6 +1880,13 @@ fn canvas(
             w.selected = w.menu.clone();
         }
     }
+    p.text(
+        rect.left_bottom() + vec2(12.0, -10.0),
+        Align2::LEFT_BOTTOM,
+        HINT,
+        body(-2.0),
+        pal::faint(),
+    );
     resp.context_menu(|ui| match w.menu.as_ref().and_then(|id| entries.get(id)) {
         Some(e) => {
             let parents = parents_of(merged, e);
@@ -1837,6 +1924,10 @@ fn card_menu(
     details: &mut Option<NodeId>,
 ) {
     if e.kind == Kind::Router {
+        if e.ip.is_some() && ui.button("Information").clicked() {
+            *details = Some(e.id.clone());
+            ui.close();
+        }
         muted(ui, "The router stays in the middle");
         return;
     }
@@ -2101,7 +2192,7 @@ fn paint_card(
         ));
         let shown = lines.map_or(&[][..], Vec::as_slice);
         let count = if z < SMALL { 1 } else { shown.len() };
-        let top = r.center().y - count as f32 * 13.0 * z / 2.0 + 6.5 * z;
+        let top = r.center().y - count as f32 * LINE_H * z / 2.0 + LINE_H / 2.0 * z;
         for (i, l) in shown.iter().take(count).enumerate() {
             let (font, colour) = match l.tone {
                 Tone::Title => (bold(-1.0), ink(pal::text())),
@@ -2112,7 +2203,7 @@ fn paint_card(
             };
             let font = FontId::new(font.size * z, font.family);
             clip.text(
-                pos2(r.left() + 40.0 * z, top + 13.0 * z * i as f32),
+                pos2(r.left() + 40.0 * z, top + LINE_H * z * i as f32),
                 Align2::LEFT_CENTER,
                 &l.text,
                 font,
@@ -2157,6 +2248,7 @@ mod tests {
             friendly: friendly.into(),
             fresh: true,
             online: true,
+            router: false,
         }
     }
 
@@ -2271,5 +2363,130 @@ mod tests {
         map::tidy_settings(&mut c);
         assert_eq!(c.map_card_fields, ["ip", "vlan", "port"]);
         assert_eq!(Config::default().map_card_fields, ["ip", "mac"]);
+    }
+
+    /// The demo map drawn without a window, and the mouse moved over it.
+    struct Bench {
+        ctx: egui::Context,
+        w: MapWindow,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            let s = crate::engine::start_demo();
+            let devices = s.state().devices.clone();
+            let ctx = egui::Context::default();
+            crate::ui::look(&ctx);
+            Self {
+                ctx,
+                w: MapWindow::demo(&devices),
+            }
+        }
+
+        fn places(&self) -> (Merged, Layout) {
+            let merged = map::merge(&self.w.editor.site, &[]);
+            let options = layout::Options {
+                mode: self.w.view,
+                root: NodeId::router(),
+                show_unseen: true,
+                show_unsorted: false,
+            };
+            let placed = layout::layout(&merged, &options, |_| layout::card_size(3));
+            (merged, placed)
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) -> Vec<Act> {
+            let (merged, placed) = self.places();
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0))),
+                events,
+                ..Default::default()
+            };
+            let mut acts = Vec::new();
+            let w = &mut self.w;
+            let mut out = self.ctx.run_ui(input, |ui| {
+                canvas(ui, &placed, &merged, &HashMap::new(), w, &mut acts);
+            });
+            out.textures_delta.clear(); // nothing is drawn
+            acts
+        }
+
+        /// Where a card is on the screen, after a frame has fitted the view.
+        fn on_screen(&self, id: &NodeId) -> Pos2 {
+            let (_, placed) = self.places();
+            let card = placed.cards.iter().find(|c| c.id == *id).unwrap();
+            pos2(500.0, 350.0) + self.w.pan + vec2(card.pos[0], card.pos[1]) * self.w.zoom
+        }
+
+        fn hubs(&self) -> Vec<NodeId> {
+            let nodes = &self.w.editor.site.nodes;
+            nodes
+                .iter()
+                .filter(|n| n.kind.is_hub())
+                .map(|n| n.id.clone())
+                .collect()
+        }
+
+        fn drag(&mut self, from: Pos2, to: Pos2) -> Vec<Act> {
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let mut acts = Vec::new();
+            for events in [
+                vec![egui::Event::PointerMoved(from)],
+                vec![button(from, true)],
+                vec![egui::Event::PointerMoved(from.lerp(to, 0.5))],
+                vec![egui::Event::PointerMoved(to)],
+                vec![button(to, false)],
+            ] {
+                acts.extend(self.frame(events));
+            }
+            acts
+        }
+    }
+
+    #[test]
+    fn escape_puts_away_what_is_open_before_the_map() {
+        let mut w = Bench::new().w;
+        w.selected = Some(NodeId::router());
+        assert!(w.step_back() && w.selected.is_none());
+        assert!(!w.step_back());
+    }
+
+    #[test]
+    fn a_click_on_a_card_picks_it() {
+        let mut bench = Bench::new();
+        bench.frame(Vec::new());
+        let hub = bench.hubs()[0].clone();
+        let at = bench.on_screen(&hub);
+        bench.drag(at, at);
+        assert_eq!(bench.w.selected, Some(hub));
+    }
+
+    #[test]
+    fn a_device_dragged_onto_another_switch_moves_under_it() {
+        let mut bench = Bench::new();
+        bench.frame(Vec::new());
+        let hubs = bench.hubs();
+        let device = bench
+            .w
+            .editor
+            .site
+            .nodes
+            .iter()
+            .find(|n| n.parent() == Some(&hubs[0]))
+            .unwrap()
+            .id
+            .clone();
+        let (from, to) = (bench.on_screen(&device), bench.on_screen(&hubs[1]));
+        let acts = bench.drag(from, to);
+        assert!(acts.iter().any(|a| matches!(
+            a,
+            Act::Edit(Edit::Place { id, parent, .. })
+                if *id == device && parent.as_ref() == Some(&hubs[1])
+        )));
     }
 }

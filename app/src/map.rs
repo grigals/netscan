@@ -1348,6 +1348,8 @@ pub struct Seen {
     pub fresh: bool,
     /// On the network now. A device that is off is still known, so it can be sorted.
     pub online: bool,
+    /// The network's gateway: it is the Router card, not a device beside it.
+    pub router: bool,
 }
 
 /// One thing to show: the saved node with what the scan knows about it.
@@ -1459,6 +1461,11 @@ fn first_row(
 pub fn merge(site: &Site, found: &[Seen]) -> Merged {
     let mut now: HashMap<&NodeId, &Seen> = found.iter().map(|s| (&s.id, s)).collect();
     let mut entries = Vec::new();
+    // The gateway is shown once, as the router.
+    let gateway = found.iter().find(|s| s.router);
+    if let Some(g) = gateway {
+        now.remove(&g.id);
+    }
     // What the other addresses of a device saw counts for the device, unless it was found itself.
     let mut by_alias: HashMap<&NodeId, &Seen> = HashMap::new();
     for n in site.nodes.iter().filter(|n| n.alias_of.is_some()) {
@@ -1467,10 +1474,13 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
         }
     }
     for n in &site.nodes {
-        if n.alias_of.is_some() {
+        if n.alias_of.is_some() || gateway.is_some_and(|g| g.id == n.id) {
             continue;
         }
-        let seen = now.remove(&n.id).or_else(|| by_alias.get(&n.id).copied());
+        let seen = match gateway {
+            Some(g) if n.kind == Kind::Router => Some(g),
+            _ => now.remove(&n.id).or_else(|| by_alias.get(&n.id).copied()),
+        };
         let host = seen.map_or("", |s| s.name.as_str());
         let friendly = seen.map_or("", |s| s.friendly.as_str());
         let (shown, placeholder) = first_row(
@@ -1735,6 +1745,7 @@ mod tests {
             friendly: String::new(),
             fresh: true,
             online: true,
+            router: false,
         }
     }
 
@@ -1778,6 +1789,18 @@ mod tests {
         ] {
             assert!(NodeId::parse(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_gateway_is_the_router_card_and_not_a_second_one() {
+        let id = NodeId::mac("02:00:00:00:00:01").unwrap();
+        let mut gateway = found(&id, "gate");
+        gateway.router = true;
+        let merged = merge(&Site::default(), &[gateway]);
+        assert_eq!(merged.entries.len(), 1);
+        let router = &merged.entries[0];
+        assert_eq!((router.kind, router.name.as_str()), (Kind::Router, "gate"));
+        assert!(router.ip.is_some() && router.seen);
     }
 
     #[test]
