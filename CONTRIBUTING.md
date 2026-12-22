@@ -33,15 +33,28 @@ made-up devices of `--demo`.
 
 | Path | Content |
 | --- | --- |
-| `app/src/net.rs` | Adapters, ping and ARP, device names, makers |
+| `app/src/main.rs` | Command line and start-up |
+| `app/src/net.rs` | Adapters, ping and ARP, device names, makers, wake-up |
 | `app/src/engine.rs` | Scan loop |
-| `app/src/ui.rs`, `app/src/ui/` | Main window, settings, device window, mini monitor |
+| `app/src/networks.rs` | Finding other networks to scan |
+| `app/src/problems.rs` | Issues found in the device list |
+| `app/src/journal.rs` | Activity log |
+| `app/src/route.rs` | Trace route |
+| `app/src/speedtest.rs` | Internet speed test |
+| `app/src/ssh.rs` | Opening SSH sessions |
+| `app/src/map.rs`, `app/src/map/` | Map Builder: model, layout, live ping |
+| `app/src/ui.rs` | Main window |
+| `app/src/ui/table.rs` | Device list |
+| `app/src/ui/` | Settings, device, map, route and setup windows, mini monitor, shared widgets and colours |
 | `app/src/store.rs` | Settings and known devices |
 | `app/src/export.rs` | Reports |
 | `app/src/update.rs` | Self-update |
 | `app/src/install.rs` | Installing and removing |
 | `app/src/win.rs` | Tray, sounds, start with Windows, Windows calls |
-| `scripts/` | Maker list, third-party licences, README pictures |
+| `app/src/crash.rs` | Crash reports |
+| `app/src/bench.rs` | `--bench` |
+| `scripts/` | Try a change, maker list, README pictures |
+| `MapView.md` | Map Builder design and what is left of it |
 
 ## Release
 

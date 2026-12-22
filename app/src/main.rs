@@ -1,3 +1,4 @@
+//! Start-up: reads the command line and opens the window, or does the one job it was asked for.
 #![windows_subsystem = "windows"]
 
 mod bench;
@@ -7,11 +8,13 @@ mod export;
 #[cfg(feature = "installer")]
 mod install;
 mod journal;
+mod map;
 mod net;
 mod networks;
 mod problems;
 mod route;
 mod speedtest;
+mod ssh;
 mod store;
 mod ui;
 mod update;

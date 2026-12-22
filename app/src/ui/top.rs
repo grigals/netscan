@@ -41,7 +41,7 @@ impl Show {
 
 impl App {
     pub(super) fn side(&mut self, ui: &mut Ui, r: Rect, cmds: &mut Vec<Cmd>, snap: &Snap) {
-        const FOOT: f32 = 128.0;
+        const FOOT: f32 = 166.0;
         let list = Rect::from_min_max(r.min, pos2(r.max.x, r.max.y - FOOT));
         ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -53,6 +53,16 @@ impl App {
         let foot = Rect::from_min_max(pos2(r.min.x, list.max.y), r.max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            if nav(
+                ui,
+                ic::NETWORK,
+                crate::map::NAME,
+                Tail::Beta,
+                self.map_open(),
+                None,
+            ) {
+                cmds.push(Cmd::Map);
+            }
             if nav(
                 ui,
                 ic::MINI,
@@ -131,7 +141,15 @@ impl App {
             } else {
                 Tail::Count(self.counts[i])
             };
-            if nav(ui, glyph, name, tail, self.show == show, tint) {
+            if nav(
+                ui,
+                glyph,
+                name,
+                tail,
+                self.show == show && !self.map_open(),
+                tint,
+            ) {
+                self.map = None;
                 self.show = show;
                 self.built = None;
             }
@@ -263,6 +281,11 @@ impl App {
         item(ui, any, "Copy selected", "Ctrl+C", Cmd::Copy);
         item(ui, rows, "Select all", "Ctrl+A", Cmd::SelectAll);
         item(ui, any, "Deselect all", "Ctrl+D", Cmd::SelectNone);
+        let ssh = self
+            .rows
+            .iter()
+            .any(|r| r.dev.active && r.dev.ssh.is_some() && self.selected.contains(&r.dev.key()));
+        item(ui, ssh, "Connect with SSH...", "", Cmd::Ssh);
         let wake = item(ui, any, "Wake up selected", "", Cmd::Wake);
         beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));
         item(ui, any, "Forget disconnected", "", Cmd::Forget);
