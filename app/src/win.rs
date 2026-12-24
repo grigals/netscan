@@ -167,6 +167,20 @@ pub fn open(target: &str) {
     }
 }
 
+/// Windows' list of network connections, where an adapter's IP address is set.
+fn connections_panel() -> Option<std::path::PathBuf> {
+    // A full path, so nothing of that name in the current folder is opened instead.
+    let dir = std::path::PathBuf::from(std::env::var_os("WINDIR")?);
+    Some(dir.join("System32").join("ncpa.cpl"))
+}
+
+/// Opens Network Connections; Windows asks for any rights a change needs.
+pub fn open_connections() {
+    if let Some(panel) = connections_panel() {
+        open(&panel.to_string_lossy());
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Change {
     New,
@@ -905,6 +919,11 @@ pub fn metered() -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_network_connections_panel_is_where_windows_keeps_it() {
+        assert!(super::connections_panel().is_some_and(|p| p.is_absolute() && p.is_file()));
+    }
+
     #[test]
     fn times_are_written_like_this_computer_does() {
         assert_eq!(super::format_time(0), "");
