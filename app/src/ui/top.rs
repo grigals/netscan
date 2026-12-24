@@ -123,6 +123,15 @@ impl App {
                 ui.close();
             }
         }
+        ui.separator();
+        if ui
+            .button("Change IP address...")
+            .on_hover_text("Opens Windows' Network Connections")
+            .clicked()
+        {
+            win::open_connections();
+            ui.close();
+        }
     }
 
     fn filters(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
