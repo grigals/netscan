@@ -977,8 +977,8 @@ enum Pick {
 /// The name of the map; opens the list of maps.
 fn site_menu(ui: &mut Ui, w: &mut MapWindow) -> Option<Pick> {
     let mut pick = None;
-    let title = format!("{} \u{23f7}", w.editor.site.name);
-    ui.menu_button(title, |ui| {
+    let open = button(ui, Some(ic::DOWN), &w.editor.site.name, Look::Secondary);
+    egui::Popup::menu(&open).show(|ui| {
         for (stem, name) in &w.maps {
             let shown = w.stem.as_ref() == Some(stem);
             if ui.selectable_label(shown, name).clicked() && !shown {

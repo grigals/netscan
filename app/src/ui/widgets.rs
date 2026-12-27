@@ -6,6 +6,7 @@ use eframe::egui::{Margin, Mesh, Shape, UiBuilder, WidgetInfo};
 /// Glyphs of the icon font that comes with Windows.
 pub mod ic {
     pub const SEARCH: char = '\u{E721}';
+    pub const DOWN: char = '\u{E70D}';
     pub const SETTINGS: char = '\u{E713}';
     pub const COPY: char = '\u{E8C8}';
     pub const SAVE: char = '\u{E74E}';
