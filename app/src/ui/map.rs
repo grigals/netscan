@@ -2,6 +2,7 @@
 
 use super::widgets::*;
 use super::*;
+use crate::engine;
 use crate::map::layout::LINE_H;
 use crate::map::layout::{self, Layout};
 use crate::map::live::{Pinger, State};
@@ -525,6 +526,7 @@ impl App {
                 .is_none_or(|f| !matches!(f.load(), Loaded::Site(_)) || f.save(changed).is_err());
         }
         self.switch_map(w, &stem);
+        engine::refresh_site(&self.s);
         if failed {
             w.notice = "The map could not be saved.".to_owned();
         } else {
@@ -573,6 +575,7 @@ impl App {
             w.notice = "The map could not be saved.".to_owned();
         }
         w.maps = names(&map::sites());
+        engine::refresh_site(&self.s);
     }
 
     /// Changes the "Your text" of a found device.
@@ -707,8 +710,20 @@ impl App {
         let router = w.network.as_ref().and_then(|n| n.router);
         let (devices, merged) = {
             let state = self.s.state();
-            let merged = map::merge(&w.editor.site, &seen_from(&state.devices, router));
-            (state.devices.clone(), merged)
+            // Only the devices of the map's own site; the demo has no networks.
+            let keys = if w.elsewhere {
+                site::keys_of(&w.editor.site)
+            } else {
+                state.site.clone()
+            };
+            let devices: Vec<Device> = state
+                .devices
+                .iter()
+                .filter(|d| keys.is_empty() || d.nets.iter().any(|n| keys.contains(n)))
+                .cloned()
+                .collect();
+            let merged = map::merge(&w.editor.site, &seen_from(&devices, router));
+            (devices, merged)
         };
         let facts: HashMap<NodeId, Facts> = devices
             .iter()

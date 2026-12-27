@@ -28,6 +28,16 @@ impl Network {
         format!("Network {}", self.subnet)
     }
 
+    /// How a device remembers having been here. A failover address needs the range beside it,
+    /// and without a router there is only the range.
+    pub fn key(&self) -> String {
+        match (self.router_key(), self.router) {
+            (Some(k), Some(m)) if shared_address(m) => format!("{k}@{}", self.subnet),
+            (Some(k), _) => k,
+            _ => self.subnet.clone(),
+        }
+    }
+
     fn router_key(&self) -> Option<String> {
         self.router.and_then(|m| match_key(&net::mac_str(&m)))
     }
@@ -80,6 +90,38 @@ pub fn choose(sites: &[(String, Site)], network: &Network) -> Choice {
         .copied()
         .or_else(|| sites.iter().find(|(_, s)| s.matches.is_empty()))
         .map_or(Choice::New, |(stem, _)| Choice::Ask(stem.clone()))
+}
+
+/// The device keys that belong to the site `network` is part of.
+pub fn members(sites: &[(String, Site)], network: &Network) -> Vec<String> {
+    let mut keys = match choose(sites, network) {
+        Choice::Known(stem) => sites
+            .iter()
+            .find(|(s, _)| *s == stem)
+            .map(|(_, site)| keys_of(site))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let own = network.key();
+    if !keys.contains(&own) {
+        keys.push(own);
+    }
+    keys
+}
+
+/// The device keys a map stands for. A range listed beside a router says nothing on its own.
+pub fn keys_of(site: &Site) -> Vec<String> {
+    let (ranges, routers): (Vec<&String>, Vec<&String>) =
+        site.matches.iter().partition(|m| m.contains('/'));
+    if routers.is_empty() {
+        return ranges.into_iter().cloned().collect();
+    }
+    let mut keys = Vec::new();
+    for router in routers {
+        keys.push(router.clone());
+        keys.extend(ranges.iter().map(|r| format!("{router}@{r}")));
+    }
+    keys
 }
 
 /// Notes that `site` is the map of `network`.
@@ -182,6 +224,18 @@ mod tests {
             choose(&sites, &at(1, Some(HOME))),
             Choice::Ask("home".into())
         );
+    }
+
+    #[test]
+    fn a_site_takes_the_devices_of_its_own_networks_only() {
+        let sites = [
+            saved("home", &[at(1, Some(HOME)), at(5, Some(OTHER))]),
+            saved("cafe", &[at(1, Some(VRRP))]),
+        ];
+        let home = members(&sites, &at(1, Some(HOME)));
+        assert!(home.contains(&at(5, Some(OTHER)).key()));
+        assert!(!home.contains(&at(1, Some(VRRP)).key()));
+        assert!(!home.contains(&at(1, None).key()));
     }
 
     #[test]
