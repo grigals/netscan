@@ -115,6 +115,8 @@ pub struct App {
     properties: Option<Properties>,
     route: Option<route::RouteWindow>,
     map: Option<map::MapWindow>,
+    /// The last "yes, that map is this network's", so it isn't asked again.
+    confirmed_site: Option<(crate::map::site::Network, String)>,
     ssh: Option<ssh::SshAsk>,
     settings: Option<Settings>,
     show: Show,
@@ -384,6 +386,7 @@ impl App {
             properties: None,
             route: None,
             map: None,
+            confirmed_site: None,
             ssh: None,
             settings: None,
             show: Show::All,
