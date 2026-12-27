@@ -95,6 +95,27 @@ pub fn claim(site: &mut Site, network: &Network) {
     }
 }
 
+/// Makes `stem` the one map of `network`. Gives the places in `sites` that changed.
+pub fn assign(sites: &mut [(String, Site)], stem: &str, network: &Network) -> Vec<usize> {
+    // The range alone repeats from place to place, so other maps only lose it without a router.
+    let key = network
+        .router_key()
+        .unwrap_or_else(|| network.subnet.clone());
+    let mut changed = Vec::new();
+    for (i, (name, site)) in sites.iter_mut().enumerate() {
+        let before = site.matches.clone();
+        if name == stem {
+            claim(site, network);
+        } else {
+            site.matches.retain(|m| *m != key);
+        }
+        if site.matches != before {
+            changed.push(i);
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +182,17 @@ mod tests {
             choose(&sites, &at(1, Some(HOME))),
             Choice::Ask("home".into())
         );
+    }
+
+    #[test]
+    fn a_network_can_be_moved_to_another_map() {
+        let network = at(1, Some(HOME));
+        let mut sites = [
+            saved("home", std::slice::from_ref(&network)),
+            saved("office", &[at(9, Some(OTHER))]),
+        ];
+        assert_eq!(assign(&mut sites, "office", &network), [0, 1]);
+        assert_eq!(choose(&sites, &network), Choice::Known("office".into()));
     }
 
     #[test]

@@ -27,6 +27,12 @@ pub struct MapWindow {
     file: Option<SiteFile>,
     /// The network the map was opened for; it is saved as this map's on the next edit.
     network: Option<Network>,
+    /// The file name of the saved map shown.
+    stem: Option<String>,
+    /// Picked by hand and not this network's: saving it must not tie it to this network.
+    elsewhere: bool,
+    /// The saved maps, for the menu: file name and name.
+    maps: Vec<(String, String)>,
     /// A saved map that may be this network's: its file name and its name, waiting for a yes.
     question: Option<(String, String)>,
     /// Why the map shown is not the saved one, or what went wrong last.
@@ -75,6 +81,7 @@ struct Grab {
 
 enum AskKind {
     NewHub(Kind),
+    NameMap,
     Rename(NodeId),
     Address(NodeId),
     /// "10 Guests": the number and the name.
@@ -278,6 +285,8 @@ impl MapWindow {
         {
             let mut w = Self::with(site, Some(file), notice);
             w.network = network.cloned();
+            w.stem = Some(stem.clone());
+            w.maps = names(&sites);
             return (w, Some(stem.clone()));
         }
         let name = match network {
@@ -290,6 +299,7 @@ impl MapWindow {
         };
         let mut w = Self::with(fresh, None, notice);
         w.network = network.cloned();
+        w.maps = names(&sites);
         if let Choice::Ask(stem) = choice {
             w.question = sites
                 .into_iter()
@@ -304,6 +314,9 @@ impl MapWindow {
             editor: Editor::new(site),
             file,
             network: None,
+            stem: None,
+            elsewhere: false,
+            maps: Vec::new(),
             question: None,
             notice,
             pan: Vec2::ZERO,
@@ -367,6 +380,15 @@ impl MapWindow {
         }
         Self::with(site, None, String::new())
     }
+}
+
+fn names(sites: &[(String, Site)]) -> Vec<(String, String)> {
+    let mut list: Vec<(String, String)> = sites
+        .iter()
+        .map(|(stem, site)| (stem.clone(), site.name.clone()))
+        .collect();
+    list.sort_by_key(|(_, name)| name.to_lowercase());
+    list
 }
 
 /// The node an edit is about, when it changes one that may not be on the map yet.
@@ -469,6 +491,48 @@ impl App {
         w
     }
 
+    /// Shows another saved map in place of the one that is open.
+    fn switch_map(&mut self, w: &mut MapWindow, stem: &str) {
+        let Some(file) = SiteFile::named(stem) else {
+            return;
+        };
+        let Loaded::Site(site) = file.load() else {
+            w.notice = "That map could not be read.".to_owned();
+            return;
+        };
+        let network = w.network.clone();
+        let own = network
+            .as_ref()
+            .is_some_and(|n| site::choose(&map::sites(), n) == Choice::Known(stem.to_owned()));
+        let (view, maps) = (w.view, std::mem::take(&mut w.maps));
+        *w = MapWindow::with(site, Some(file), String::new());
+        (w.view, w.maps, w.network) = (view, maps, network);
+        w.stem = Some(stem.to_owned());
+        w.elsewhere = !own;
+    }
+
+    /// Makes the map on screen the one of the network the PC is on.
+    fn use_for_network(&mut self, w: &mut MapWindow) {
+        let (Some(stem), Some(network)) = (w.stem.clone(), w.network.clone()) else {
+            return;
+        };
+        let mut sites = map::sites();
+        let mut failed = false;
+        for i in site::assign(&mut sites, &stem, &network) {
+            let (name, changed) = &sites[i];
+            // Read first: a file is only written over when its last text is known.
+            failed |= SiteFile::named(name)
+                .is_none_or(|f| !matches!(f.load(), Loaded::Site(_)) || f.save(changed).is_err());
+        }
+        self.switch_map(w, &stem);
+        if failed {
+            w.notice = "The map could not be saved.".to_owned();
+        } else {
+            self.cfg.map_last_site = stem;
+            self.push();
+        }
+    }
+
     /// The person says the saved map in question is this network's.
     fn confirm_site(&mut self, w: &mut MapWindow) {
         let Some((stem, _)) = w.question.take() else {
@@ -493,13 +557,14 @@ impl App {
             let taken: Vec<String> = map::sites().into_iter().map(|(s, _)| s).collect();
             let stem = map::unique_stem(&map::file_stem(&w.editor.site.name), &taken);
             w.file = SiteFile::named(&stem);
+            w.stem = Some(stem.clone());
             self.cfg.map_last_site = stem;
             self.push();
         }
         // An edit on a new map while the question is open answers it with no.
         w.question = None;
         let mut site = w.editor.site.clone();
-        if let Some(network) = &w.network {
+        if let Some(network) = w.network.as_ref().filter(|_| !w.elsewhere) {
             site::claim(&mut site, network);
         }
         if let Some(file) = &w.file
@@ -507,6 +572,7 @@ impl App {
         {
             w.notice = "The map could not be saved.".to_owned();
         }
+        w.maps = names(&map::sites());
     }
 
     /// Changes the "Your text" of a found device.
@@ -721,12 +787,13 @@ impl App {
         let mut acts: Vec<Act> = Vec::new();
         let mut toggle_live = false;
         let mut same_site = false;
+        let mut picked = None;
         let mut fields = self.cfg.map_card_fields.clone();
         panel(ui.painter(), main);
         ui.scope_builder(egui::UiBuilder::new().max_rect(main.shrink(14.0)), |ui| {
             ui.horizontal(|ui| {
                 heading_beta(ui, map::NAME, SUBHEAD);
-                muted(ui, &w.editor.site.name);
+                picked = site_menu(ui, &mut w);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     done = close_button(ui);
                     ui.add_space(8.0);
@@ -784,6 +851,11 @@ impl App {
             if let Some(d) = found {
                 self.properties = Some(Properties::new(&d, &self.s, ctx));
             }
+        }
+        match picked {
+            Some(Pick::Map(stem)) => self.switch_map(&mut w, &stem),
+            Some(Pick::UseHere) => self.use_for_network(&mut w),
+            None => {}
         }
         if same_site {
             self.confirm_site(&mut w);
@@ -896,6 +968,49 @@ fn command_bar(
 }
 
 /// What can be put on the map by hand.
+/// What was chosen in the menu of maps.
+enum Pick {
+    Map(String),
+    UseHere,
+}
+
+/// The name of the map; opens the list of maps.
+fn site_menu(ui: &mut Ui, w: &mut MapWindow) -> Option<Pick> {
+    let mut pick = None;
+    let title = format!("{} \u{25be}", w.editor.site.name);
+    ui.menu_button(title, |ui| {
+        for (stem, name) in &w.maps {
+            let shown = w.stem.as_ref() == Some(stem);
+            if ui.selectable_label(shown, name).clicked() && !shown {
+                pick = Some(Pick::Map(stem.clone()));
+                ui.close();
+            }
+        }
+        if !w.maps.is_empty() {
+            ui.separator();
+        }
+        if ui.button("Rename this map...").clicked() {
+            w.ask = Some(Ask {
+                kind: AskKind::NameMap,
+                text: w.editor.site.name.clone(),
+                focus: true,
+            });
+            ui.close();
+        }
+        if w.elsewhere
+            && w.network.is_some()
+            && ui.button("Use this map for this network").clicked()
+        {
+            pick = Some(Pick::UseHere);
+            ui.close();
+        }
+    });
+    if w.elsewhere && w.network.is_some() {
+        muted(ui, "not this network");
+    }
+    pick
+}
+
 fn add_menu(ui: &mut Ui, w: &mut MapWindow) {
     let mut ask = None;
     for (label, kind) in [("Switch", Kind::Switch), ("Access point", Kind::Ap)] {
@@ -1031,6 +1146,7 @@ fn ask_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>)
     let (label, hint) = match &ask.kind {
         AskKind::NewHub(Kind::Ap) => ("Name of the access point", "such as Lounge"),
         AskKind::NewHub(_) => ("Name of the switch", "such as Office"),
+        AskKind::NameMap => ("Name of the map", "such as Home"),
         AskKind::Rename(_) => ("New name", "a name or note"),
         AskKind::Address(_) => (
             "Address of the switch",
@@ -1094,6 +1210,7 @@ fn ask_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>)
                 parent: Some(parent),
             }));
         }
+        AskKind::NameMap => acts.push(Act::Edit(Edit::RenameSite { name: text })),
         AskKind::Rename(id) => {
             let by_mac = id.mac_text().is_some();
             acts.push(if by_mac {
