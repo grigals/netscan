@@ -136,8 +136,8 @@ Decided. A **site** is one place the PC connects to, with its own map. It belong
 **Build order.**
 
 1. `feature/map/sites`: identify the network and open the matching map (done in this step).
-2. Devices remember the sites they were seen on; the list and map show the current one, with "All sites"; new-device marks and alerts are per site.
-3. Switch, rename, merge and "add this network to a site".
+2. Switch, rename and "use this map for this network" (done). Merging two maps is left.
+3. Devices remember the networks they were seen on; the list and map show the current site, with "All networks"; new-device marks, offline alerts and conflict checks are per network (done). A list saved before this joins the first network found.
 
 ## Identity and site
 

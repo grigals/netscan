@@ -383,6 +383,9 @@ pub const HISTORY: usize = 20;
 const ENOUGH: usize = 5;
 const STEADY_PERCENT: usize = 90;
 
+/// How many networks a device remembers.
+const MOST_NETWORKS: usize = 32;
+
 #[derive(Clone, Debug, Default)]
 pub struct Device {
     pub mac: Mac,
@@ -414,9 +417,22 @@ pub struct Device {
     pub ports: Vec<u16>,
     /// The port an SSH server answered on in this session.
     pub ssh: Option<u16>,
+    /// The networks it was seen on; see `map::site::Network::key`.
+    pub nets: Vec<String>,
 }
 
 impl Device {
+    /// Was it seen on this network? Without a network to ask about, every device counts.
+    pub fn on(&self, network: Option<&str>) -> bool {
+        network.is_none_or(|k| self.nets.iter().any(|n| n == k))
+    }
+
+    pub fn join(&mut self, network: &str) {
+        if !self.on(Some(network)) && self.nets.len() < MOST_NETWORKS {
+            self.nets.push(network.to_owned());
+        }
+    }
+
     pub fn key(&self) -> (Mac, u32) {
         (self.mac, self.ip)
     }
@@ -534,6 +550,8 @@ struct Saved {
     last: u64,
     count: u32,
     fresh: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    nets: Vec<String>,
 }
 
 pub fn dir() -> Option<PathBuf> {
@@ -805,6 +823,7 @@ pub fn load_devices() -> Vec<Device> {
                 problem: None,
                 ports: Vec::new(),
                 ssh: None,
+                nets: s.nets,
             })
         })
         .collect()
@@ -823,6 +842,7 @@ pub fn save_devices(list: &[Device]) -> std::io::Result<()> {
             last: d.last,
             count: d.count,
             fresh: d.fresh,
+            nets: d.nets.clone(),
         })
         .collect();
     write(

@@ -163,6 +163,19 @@ impl App {
                 self.built = None;
             }
         }
+        let (known, mut all) = {
+            let st = self.s.state();
+            (st.network.is_some(), st.all_networks)
+        };
+        if (known || all)
+            && ui
+                .checkbox(&mut all, "All networks")
+                .on_hover_text("List the devices of every network, not only this one")
+                .changed()
+        {
+            self.s.state().all_networks = all;
+            self.built = None;
+        }
         if self.show == Show::New && self.counts[Show::New as usize] > 0 {
             ui.add_space(6.0);
             if nav(ui, ic::SEEN, "Mark all as seen", Tail::Nothing, false, None) {

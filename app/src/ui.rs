@@ -172,7 +172,10 @@ pub fn visible(st: &State, cfg: &Config) -> Vec<Device> {
     let mut v: Vec<Device> = st
         .devices
         .iter()
-        .filter(|d| (lo..=hi).contains(&d.ip) && (d.active || !cfg.only_active))
+        .filter(|d| {
+            (st.all_networks || (lo..=hi).contains(&d.ip) && st.on_site(d))
+                && (d.active || !cfg.only_active)
+        })
         .cloned()
         .collect();
     v.sort_by(|a, b| {
