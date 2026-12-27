@@ -108,10 +108,41 @@ Rules the engine must enforce (in `MapEdit`, with tests):
 - **A node in the file but not currently seen** stays on the map, greyed. A "forget" action removes it.
 - **VLAN ids** outside 1..=4094 are rejected. Deleting a VLAN clears it from nodes after confirmation.
 
+## Sites and networks
+
+Decided. A **site** is one place the PC connects to, with its own map. It belongs to the whole app, not only Map Builder: the device list, the map, new-device marks and alerts follow the same current site.
+
+**Identifying the network.** The router's MAC address is the main clue and the IP network (`192.168.1.0/24`) backs it up. A site lists both in `match`.
+
+| Found | Result |
+|---|---|
+| Router MAC is listed by one site | That site, without asking |
+| Listed by several | The one that also lists the IP network, else ask |
+| A shared failover MAC (VRRP, HSRP) | That site only if the IP network matches too |
+| Only the IP network matches (router replaced, no MAC to read) | Ask "Is this Home?" |
+| A map that lists nothing yet (saved before sites) | Ask |
+| Nothing matches | A new site, named after the IP network until renamed |
+
+**Rules.**
+
+- **Never merge on a weak match.** The same IP range alone proves nothing. Asking never stops the scan.
+- **Easy by default.** Known networks switch on their own; unknown ones need no popup.
+- **Each scan and map is locked to its site.** When the network changes, the open map changes with it and never saves into another site.
+- **Wait for the router's MAC** before choosing; a slow router is not an unknown network.
+- **Visible and reversible:** the site name is shown, with switch, rename, merge and "All sites".
+- **New means new to this site.** The first scan of a site flags nothing.
+- Wi-Fi names may need location permission on newer Windows, so they are not relied on.
+
+**Build order.**
+
+1. `feature/map/sites`: identify the network and open the matching map (done in this step).
+2. Devices remember the sites they were seen on; the list and map show the current one, with "All sites"; new-device marks and alerts are per site.
+3. Switch, rename, merge and "add this network to a site".
+
 ## Identity and site
 
 - Discovered device key = normalised MAC.
-- **A map belongs to a site, not to a single subnet.** With VLANs one building has several subnets, and the scanner only sees its own. A site lists what selects it in `match_` (gateway MACs, subnets). When Map Builder opens, the app picks the site whose `match_` fits the current network, or offers to create one or add this network to an existing site. A laptop on a café network must not inherit the home map.
+- **A map belongs to a site, not to a single subnet.** With VLANs one building has several subnets, and the scanner only sees its own. A site lists what selects it in `match_` (gateway MACs, subnets). Which site is picked is set out in Sites and networks above. A laptop on a café network must not inherit the home map.
 - Files: `maps/<site-file>.json` beside the settings file. The file name is generated or sanitised, never built from raw user text (paths are checked).
 - **Random MACs** (locally administered bit set: second hex digit of the first byte is 2, 6, A or E) change per network or after a reset, so such a phone looks new. v1 offers a manual **Merge into…** (`alias_of`) and a hint on those devices. No automatic guessing.
 - One physical device may have several MACs (Wi-Fi + Ethernet). `alias_of` covers that too.

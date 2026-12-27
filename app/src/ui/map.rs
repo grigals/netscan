@@ -5,9 +5,11 @@ use super::*;
 use crate::map::layout::LINE_H;
 use crate::map::layout::{self, Layout};
 use crate::map::live::{Pinger, State};
+use crate::map::site::{self, Choice, Network};
 use crate::map::{
     self, Edit, Editor, Entry, Kind, Loaded, Merged, NodeId, Seen, Site, SiteFile, Vlan,
 };
+use crate::net::Mac;
 use std::collections::HashMap;
 
 /// Room kept around everything when the map is fitted to the window.
@@ -23,6 +25,10 @@ pub struct MapWindow {
     editor: Editor,
     /// Where the map is saved; none until the first edit of a new map, and none in the demo.
     file: Option<SiteFile>,
+    /// The network the map was opened for; it is saved as this map's on the next edit.
+    network: Option<Network>,
+    /// A saved map that may be this network's: its file name and its name, waiting for a yes.
+    question: Option<(String, String)>,
     /// Why the map shown is not the saved one, or what went wrong last.
     notice: String,
     pan: Vec2,
@@ -238,36 +244,67 @@ pub fn card_lines(e: &Entry, facts: Option<&Facts>, fields: &[String], below: us
 }
 
 impl MapWindow {
-    /// The map that was open last, else the first there is, else a new one.
-    fn open(cfg: &Config) -> Self {
-        let mut notice = String::new();
-        let stems: Vec<String> = std::iter::once(cfg.map_last_site.clone())
-            .chain(map::sites().into_iter().map(|(stem, _)| stem))
-            .filter(|s| !s.is_empty())
-            .collect();
-        for stem in stems {
-            let Some(file) = SiteFile::named(&stem) else {
-                continue;
-            };
-            match file.load() {
-                Loaded::Site(site) => return Self::with(site, Some(file), notice),
-                Loaded::Damaged => {
-                    notice = "A saved map could not be read. A copy was kept beside it.".to_owned();
+    /// The map of this network. Without a known network, the one that was open last.
+    /// Also gives the file name of the map that was opened, if it is a saved one.
+    fn open(
+        cfg: &Config,
+        network: Option<&Network>,
+        confirmed: Option<&(Network, String)>,
+    ) -> (Self, Option<String>) {
+        let mut sites = map::sites();
+        sites.sort_by_key(|(stem, _)| *stem != cfg.map_last_site);
+        let damaged = SiteFile::named(&cfg.map_last_site)
+            .is_some_and(|f| matches!(f.load(), Loaded::Damaged));
+        let notice = if damaged {
+            "A saved map could not be read. A copy was kept beside it.".to_owned()
+        } else {
+            String::new()
+        };
+        let choice = match network {
+            Some(n) => match site::choose(&sites, n) {
+                // Said yes before: don't ask again until the app is closed.
+                Choice::Ask(stem) if confirmed.is_some_and(|(c, s)| c == n && *s == stem) => {
+                    Choice::Known(stem)
                 }
-                Loaded::Missing => {}
-            }
+                choice => choice,
+            },
+            None => sites
+                .first()
+                .map_or(Choice::New, |(stem, _)| Choice::Known(stem.clone())),
+        };
+        if let Choice::Known(stem) = &choice
+            && let Some(file) = SiteFile::named(stem)
+            && let Loaded::Site(site) = file.load()
+        {
+            let mut w = Self::with(site, Some(file), notice);
+            w.network = network.cloned();
+            return (w, Some(stem.clone()));
         }
-        let site = Site {
-            name: "Home".to_owned(),
+        let name = match network {
+            Some(n) if !sites.is_empty() => n.name(),
+            _ => "Home".to_owned(),
+        };
+        let fresh = Site {
+            name,
             ..Site::default()
         };
-        Self::with(site, None, notice)
+        let mut w = Self::with(fresh, None, notice);
+        w.network = network.cloned();
+        if let Choice::Ask(stem) = choice {
+            w.question = sites
+                .into_iter()
+                .find(|(s, _)| *s == stem)
+                .map(|(s, site)| (s, site.name));
+        }
+        (w, None)
     }
 
     fn with(site: Site, file: Option<SiteFile>, notice: String) -> Self {
         Self {
             editor: Editor::new(site),
             file,
+            network: None,
+            question: None,
             notice,
             pan: Vec2::ZERO,
             zoom: 1.0,
@@ -356,7 +393,8 @@ fn place_edit(e: &Entry, parent: Option<NodeId>) -> Edit {
     }
 }
 
-fn seen_from(devices: &[Device]) -> Vec<Seen> {
+/// `router` is the current router's address: one remembered from another network is only a device here.
+fn seen_from(devices: &[Device], router: Option<Mac>) -> Vec<Seen> {
     devices
         .iter()
         .map(|d| Seen {
@@ -366,7 +404,7 @@ fn seen_from(devices: &[Device]) -> Vec<Seen> {
             friendly: d.user.clone(),
             fresh: d.fresh,
             online: d.active,
-            router: d.is_router,
+            router: d.is_router && router.is_none_or(|m| m == d.mac),
         })
         .collect()
 }
@@ -405,17 +443,45 @@ impl App {
     }
 
     pub(super) fn open_map(&mut self) {
-        let demo = self
-            .s
-            .demo
-            .then(|| MapWindow::demo(&self.s.state().devices));
-        let mut w = demo.unwrap_or_else(|| MapWindow::open(&self.cfg));
+        let mut w = if self.s.demo {
+            MapWindow::demo(&self.s.state().devices)
+        } else {
+            self.site_window()
+        };
         w.view = match self.cfg.map_view.as_str() {
             "down" => layout::Mode::Tree,
             "across" => layout::Mode::Across,
             _ => layout::Mode::Radial,
         };
         self.map = Some(w);
+    }
+
+    /// A window on the map of the network the PC is on now.
+    fn site_window(&mut self) -> MapWindow {
+        let network = self.s.state().network.clone();
+        let (w, stem) = MapWindow::open(&self.cfg, network.as_ref(), self.confirmed_site.as_ref());
+        if let Some(stem) = stem
+            && self.cfg.map_last_site != stem
+        {
+            self.cfg.map_last_site = stem;
+            self.push();
+        }
+        w
+    }
+
+    /// The person says the saved map in question is this network's.
+    fn confirm_site(&mut self, w: &mut MapWindow) {
+        let Some((stem, _)) = w.question.take() else {
+            return;
+        };
+        let Some(network) = w.network.clone() else {
+            return;
+        };
+        self.confirmed_site = Some((network, stem));
+        let view = w.view;
+        *w = self.site_window();
+        w.view = view;
+        self.save_map(w);
     }
 
     /// Writes the map after an edit. The first edit of a new map gives it its file.
@@ -430,8 +496,14 @@ impl App {
             self.cfg.map_last_site = stem;
             self.push();
         }
+        // An edit on a new map while the question is open answers it with no.
+        w.question = None;
+        let mut site = w.editor.site.clone();
+        if let Some(network) = &w.network {
+            site::claim(&mut site, network);
+        }
         if let Some(file) = &w.file
-            && file.save(&w.editor.site).is_err()
+            && file.save(&site).is_err()
         {
             w.notice = "The map could not be saved.".to_owned();
         }
@@ -559,9 +631,17 @@ impl App {
         let Some(mut w) = self.map.take() else {
             return;
         };
+        // On another network the map changes with it, so nothing is saved into the wrong one.
+        let network = self.s.state().network.clone();
+        if !self.s.demo && network.is_some() && network != w.network {
+            let view = w.view;
+            w = self.site_window();
+            w.view = view;
+        }
+        let router = w.network.as_ref().and_then(|n| n.router);
         let (devices, merged) = {
             let state = self.s.state();
-            let merged = map::merge(&w.editor.site, &seen_from(&state.devices));
+            let merged = map::merge(&w.editor.site, &seen_from(&state.devices, router));
             (state.devices.clone(), merged)
         };
         let facts: HashMap<NodeId, Facts> = devices
@@ -570,7 +650,7 @@ impl App {
             .chain(
                 devices
                     .iter()
-                    .filter(|d| d.is_router)
+                    .filter(|d| d.is_router && router.is_none_or(|m| m == d.mac))
                     .map(|d| (NodeId::router(), Facts::of(d))),
             )
             .collect();
@@ -640,6 +720,7 @@ impl App {
         let mut done = false;
         let mut acts: Vec<Act> = Vec::new();
         let mut toggle_live = false;
+        let mut same_site = false;
         let mut fields = self.cfg.map_card_fields.clone();
         panel(ui.painter(), main);
         ui.scope_builder(egui::UiBuilder::new().max_rect(main.shrink(14.0)), |ui| {
@@ -664,6 +745,7 @@ impl App {
             });
             ui.add_space(4.0);
             command_bar(ui, &mut w, &mut acts, &mut toggle_live, &mut fields);
+            same_site = site_question(ui, &mut w);
             breadcrumb(ui, &mut w, &merged);
             ui.add_space(6.0);
             let room = vec2(ui.available_width(), ui.available_height().max(120.0));
@@ -703,6 +785,9 @@ impl App {
                 self.properties = Some(Properties::new(&d, &self.s, ctx));
             }
         }
+        if same_site {
+            self.confirm_site(&mut w);
+        }
         self.apply_acts(&mut w, acts);
         if fields != self.cfg.map_card_fields {
             self.cfg.map_card_fields = fields;
@@ -721,6 +806,24 @@ impl App {
             self.map = Some(w);
         }
     }
+}
+
+/// Asks whether a saved map is this network's; true for yes.
+fn site_question(ui: &mut Ui, w: &mut MapWindow) -> bool {
+    let Some((_, name)) = &w.question else {
+        return false;
+    };
+    let words = format!("Is this the network of the map \u{201c}{name}\u{201d}?");
+    let (mut yes, mut no) = (false, false);
+    ui.horizontal(|ui| {
+        ui.label(words);
+        yes = button(ui, None, "Yes", Look::Primary).clicked();
+        no = button(ui, None, "No, new map", Look::Secondary).clicked();
+    });
+    if no {
+        w.question = None;
+    }
+    yes
 }
 
 /// Whatever the moment needs, floating over the top of the map so the map never moves for it.

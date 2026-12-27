@@ -1550,6 +1550,7 @@ pub fn merge(site: &Site, found: &[Seen]) -> Merged {
 
 pub mod layout;
 pub mod live;
+pub mod site;
 
 // ----------------------------------------------------------- sites, files
 
@@ -1594,16 +1595,6 @@ pub fn unique_stem(wanted: &str, taken: &[String]) -> String {
         );
     }
     stem
-}
-
-/// The site that one of `keys` (a gateway MAC or a network of this one) selects.
-#[cfg(test)]
-pub fn pick_site<'a>(sites: &'a [(String, Site)], keys: &[String]) -> Option<&'a str> {
-    let keys: Vec<String> = keys.iter().filter_map(|k| match_key(k)).collect();
-    sites
-        .iter()
-        .find(|(_, s)| s.matches.iter().any(|m| keys.contains(m)))
-        .map(|(stem, _)| stem.as_str())
 }
 
 pub enum Loaded {
@@ -2461,23 +2452,6 @@ mod tests {
         let site = Site::parse(&format!(r#"{{"nodes": [{}]}}"#, nodes.join(","))).unwrap();
         assert_eq!(site.nodes.len(), MOST_NODES);
         assert_eq!(site.quarantine.len(), 6);
-    }
-
-    #[test]
-    fn two_sites_do_not_share_a_map() {
-        let home =
-            Site::parse(r#"{"name": "Home", "match": ["aa:bb:cc:00:00:01", "192.168.1.0/24"]}"#)
-                .unwrap();
-        let cafe = Site::parse(r#"{"name": "Cafe", "match": ["10.9.0.0/16"]}"#).unwrap();
-        let list = vec![("home".to_owned(), home), ("cafe".to_owned(), cafe)];
-        let pick = |keys: &[&str]| {
-            let keys: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
-            pick_site(&list, &keys).map(str::to_owned)
-        };
-        assert_eq!(pick(&["AA-BB-CC-00-00-01"]).as_deref(), Some("home"));
-        assert_eq!(pick(&["192.168.1.99/24"]).as_deref(), Some("home"));
-        assert_eq!(pick(&["10.9.4.4/16"]).as_deref(), Some("cafe"));
-        assert_eq!(pick(&["172.16.0.0/12"]), None);
     }
 
     #[test]

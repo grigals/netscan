@@ -1,6 +1,7 @@
 //! The scanner. It runs beside the window, so the window never waits for it.
 
 use crate::journal::{Event, Journal};
+use crate::map::site::Network;
 use crate::net::{self, Adapter, Mac};
 use crate::problems::{self, Log};
 use crate::store::{self, Config, Device, Sample};
@@ -27,6 +28,8 @@ const NAME_WORKERS: usize = 64;
 pub struct State {
     pub devices: Vec<Device>,
     pub adapter: Option<Adapter>,
+    /// The network the PC is on; none until its router has answered.
+    pub network: Option<Network>,
     pub range: (u32, u32),
     pub scanning: bool,
     pub done: usize,
@@ -427,6 +430,7 @@ pub fn scan(s: &Arc<Shared>) {
         st.range = (lo, hi);
         st.error = error;
         let Some(adapter) = adapter.filter(|_| st.error.is_empty()) else {
+            st.network = None;
             drop(st);
             s.changed();
             return;
@@ -451,6 +455,10 @@ pub fn scan(s: &Arc<Shared>) {
     if let Some(text) = network {
         s.note(&Event::Network(text), None);
     }
+    // A router that has not answered yet is not an unknown network: wait for the next scan.
+    let router = adapter.gateway.and_then(|g| net::arp(g, &adapter));
+    s.state().network = (adapter.gateway.is_none() || router.is_some())
+        .then(|| Network::new(adapter.ip, adapter.prefix, router));
     s.changed();
     let start = Instant::now();
     if (lo..=hi).contains(&adapter.ip) {
