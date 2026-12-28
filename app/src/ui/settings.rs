@@ -15,7 +15,6 @@ pub enum Page {
     Appearance,
     List,
     Scanning,
-    Networks,
     Notifications,
     Watch,
     Commands,
@@ -30,7 +29,7 @@ pub enum Page {
 /// Page, icon, name, what it is for, and whether it is still hardly tested. The order is the
 /// one all grigals apps share: General, Appearance, the app's own pages, Shortcuts, Backup and
 /// files, Updates, About.
-const PAGES: [(Page, char, &str, &str, bool); 14] = [
+const PAGES: [(Page, char, &str, &str, bool); 13] = [
     (
         Page::General,
         ic::SETTINGS,
@@ -57,13 +56,6 @@ const PAGES: [(Page, char, &str, &str, bool); 14] = [
         ic::NETWORK,
         "Scanning",
         "Which network, and how often",
-        false,
-    ),
-    (
-        Page::Networks,
-        ic::ALL,
-        "Networks",
-        "Every network NetScan has seen",
         false,
     ),
     (
@@ -132,7 +124,7 @@ const PAGES: [(Page, char, &str, &str, bool); 14] = [
 ];
 
 /// The settings that can be looked for. The keys of the Shortcuts page come from `KEYS`.
-const TITLES: [(Page, &[&str]); 14] = [
+const TITLES: [(Page, &[&str]); 13] = [
     (
         Page::General,
         &[
@@ -175,9 +167,9 @@ const TITLES: [(Page, &[&str]); 14] = [
             "Scan when NetScan starts",
             "Keep scanning in the background",
             "Time between scans",
+            "Known networks",
         ],
     ),
-    (Page::Networks, &["Saved networks"]),
     (
         Page::Notifications,
         &[
@@ -522,7 +514,6 @@ impl App {
                                 Page::Appearance => self.appearance(ui, &mut set),
                                 Page::List => self.list_look(ui, cmds),
                                 Page::Scanning => self.scanning(ui, &mut set),
-                                Page::Networks => self.saved_list(ui, &mut set),
                                 Page::Notifications => self.notifications(ui, &mut set),
                                 Page::Watch => self.watch_list(ui, &mut set),
                                 Page::Commands => self.commands(ui, &mut set),
@@ -963,6 +954,8 @@ impl App {
                 );
             }
         });
+        section(ui, "Known networks");
+        d |= self.saved_list(ui, set);
         d
     }
 
@@ -978,7 +971,7 @@ impl App {
         let mut view = None;
         group(ui, |ui| {
             let count = format!("{} seen", set.networks.len());
-            row(ui, "Saved networks", &count, |_| {});
+            row(ui, "Networks seen", &count, |_| {});
             for (i, n) in set.networks.iter().enumerate() {
                 let title = if n.here {
                     format!("{}  (this network)", n.name)
@@ -986,13 +979,15 @@ impl App {
                     n.name.clone()
                 };
                 let about = about_network(n);
+                // A row in its own scope does not know that others stand above it.
+                divider(ui);
                 ui.push_id(i, |ui| match &mut set.asking {
                     Some(Asking::Name { at, text }) if *at == i => {
                         row(ui, &title, &about, |ui| {
-                            if ui.button("Cancel").clicked() {
+                            if button(ui, None, "Cancel", Look::Secondary).clicked() {
                                 done = Some(None);
                             }
-                            let save = ui.button("Save").clicked();
+                            let save = button(ui, Some(ic::SAVE), "Save", Look::Primary).clicked();
                             let field = ui.add(
                                 TextEdit::singleline(text)
                                     .desired_width(FIELD_WIDTH)
@@ -1008,25 +1003,25 @@ impl App {
                     Some(Asking::Forget { at }) if *at == i => {
                         let warning = "Removes its map and the devices seen only here";
                         row(ui, &title, warning, |ui| {
-                            if ui.button("Cancel").clicked() {
+                            if button(ui, None, "Cancel", Look::Secondary).clicked() {
                                 done = Some(None);
                             }
-                            if ui.button("Forget now").clicked() {
+                            if button(ui, Some(ic::DELETE), "Forget now", Look::Primary).clicked() {
                                 done = Some(Some(engine::forget_network(&self.s, n)));
                             }
                         });
                     }
                     _ => row(ui, &title, &about, |ui| {
-                        if ui.button("Forget...").clicked() {
+                        if button(ui, Some(ic::DELETE), "Forget...", Look::Secondary).clicked() {
                             set.asking = Some(Asking::Forget { at: i });
                         }
-                        if ui.button("Rename").clicked() {
+                        if button(ui, Some(ic::EDIT), "Rename", Look::Secondary).clicked() {
                             set.asking = Some(Asking::Name {
                                 at: i,
                                 text: n.name.clone(),
                             });
                         }
-                        if ui.button("View devices").clicked() {
+                        if button(ui, Some(ic::ALL), "View devices", Look::Secondary).clicked() {
                             view = Some(i);
                         }
                     }),
@@ -2131,8 +2126,10 @@ mod tests {
                     && (!titles.is_empty() || *page == Page::Keys)
             );
             for title in *titles {
+                let as_row = bare(&format!("(ui, \"{title}\","));
+                let as_heading = bare(&format!("section(ui, \"{title}\")"));
                 assert!(
-                    code.contains(&bare(&format!("(ui, \"{title}\","))),
+                    code.contains(&as_row) || code.contains(&as_heading),
                     "{title}"
                 );
             }

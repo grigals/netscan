@@ -423,7 +423,6 @@ impl App {
         match app.shot.as_ref().and_then(|s| s.open.as_deref()) {
             Some("options") => app.run(&cc.egui_ctx, Cmd::Options),
             Some("scanning") => app.open_settings(Page::Scanning),
-            Some("networks") => app.open_settings(Page::Networks),
             Some("notifications") => app.open_settings(Page::Notifications),
             Some("columns") => app.run(&cc.egui_ctx, Cmd::Columns),
             Some("find") => app.run(&cc.egui_ctx, Cmd::Find),
