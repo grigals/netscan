@@ -33,7 +33,7 @@ pub fn use_console() {
 
 /// Takes the "only one NetScan" mark; when another NetScan already holds it, that one's window
 /// is brought forward (it may be hidden in the tray) and this returns true.
-pub fn another_is_running() -> bool {
+pub fn another_is_running(bring_forward: bool) -> bool {
     use windows_sys::Win32::System::Threading::CreateMutexW;
     let name = w("Local\\NetScan.SingleInstance");
     // SAFETY: the name ends in a zero; the handle is kept open on purpose until the program
@@ -42,7 +42,7 @@ pub fn another_is_running() -> bool {
         let handle = CreateMutexW(null(), 0, name.as_ptr());
         !handle.is_null() && GetLastError() == ERROR_ALREADY_EXISTS
     };
-    if taken {
+    if taken && bring_forward {
         let title = w("NetScan");
         // SAFETY: the title ends in a zero; a window that is gone is refused.
         unsafe {
@@ -335,6 +335,55 @@ pub fn rgba_png(png: &[u8]) -> Option<eframe::egui::IconData> {
 
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_NAME: &str = "NetScan";
+/// Tells NetScan that Windows started it, not the user.
+pub const STARTUP_FLAG: &str = "--startup";
+
+fn startup_command(exe: &str) -> String {
+    format!("\"{exe}\" {STARTUP_FLAG}")
+}
+
+/// The program a start command runs, with or without quotes and arguments.
+#[cfg(any(feature = "installer", test))]
+fn program_in(command: &str) -> &str {
+    let command = command.trim();
+    match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(rest),
+        None => command,
+    }
+}
+
+/// Versions before `STARTUP_FLAG` registered the bare program; this adds the flag for them.
+pub fn update_startup_command() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let bare = format!("\"{}\"", exe.display());
+    if read_string(RUN, RUN_NAME).is_some_and(|c| c.eq_ignore_ascii_case(&bare)) {
+        start_with_windows(true);
+    }
+}
+
+/// A text of the current user's part of the registry.
+pub fn read_string(key: &str, name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    let mut text = [0u16; 1024];
+    let mut bytes = std::mem::size_of_val(&text) as u32;
+    // SAFETY: the buffer has the length given, and the names end in a zero.
+    let rc = unsafe {
+        let to = text.as_mut_ptr().cast();
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w(key).as_ptr(),
+            w(name).as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            to,
+            &mut bytes,
+        )
+    };
+    let end = text.iter().position(|c| *c == 0)?;
+    (rc == 0 && end > 0).then(|| String::from_utf16_lossy(&text[..end]))
+}
 
 /// Does Windows start NetScan when the user signs in?
 pub fn starts_with_windows() -> bool {
@@ -363,7 +412,7 @@ pub fn start_with_windows(on: bool) -> bool {
         let Ok(exe) = std::env::current_exe() else {
             return false;
         };
-        let text = w(&format!("\"{}\"", exe.display()));
+        let text = w(&startup_command(&exe.display().to_string()));
         let bytes = std::mem::size_of_val(&text[..]) as u32;
         // SAFETY: the texts end in a zero, and the length is that of the value in bytes.
         unsafe {
@@ -388,7 +437,7 @@ pub fn start_with_windows(on: bool) -> bool {
 /// The program Windows starts as NetScan, if any.
 #[cfg(feature = "installer")]
 pub fn started_with_windows() -> Option<std::path::PathBuf> {
-    read_string(RUN, RUN_NAME).map(|v| v.trim().trim_matches('"').into())
+    read_string(RUN, RUN_NAME).map(|v| program_in(&v).into())
 }
 
 // ---------------------------------------------------------------- setup
@@ -401,8 +450,7 @@ mod setup {
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyW, RegGetValueW,
-        RegSetKeyValueW,
+        HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RegDeleteKeyW, RegSetKeyValueW,
     };
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -411,27 +459,6 @@ mod setup {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
     };
-
-    /// A text of the current user's part of the registry.
-    pub fn read_string(key: &str, name: &str) -> Option<String> {
-        let mut text = [0u16; 1024];
-        let mut bytes = std::mem::size_of_val(&text) as u32;
-        // SAFETY: the buffer has the length given, and the names end in a zero.
-        let rc = unsafe {
-            let to = text.as_mut_ptr().cast();
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                w(key).as_ptr(),
-                w(name).as_ptr(),
-                RRF_RT_REG_SZ,
-                null_mut(),
-                to,
-                &mut bytes,
-            )
-        };
-        let end = text.iter().position(|c| *c == 0)?;
-        (rc == 0 && end > 0).then(|| String::from_utf16_lossy(&text[..end]))
-    }
 
     pub fn write_string(key: &str, name: &str, value: &str) {
         let text = w(value);
@@ -510,6 +537,8 @@ mod setup {
                         .as_ref()
                         == Some(&exe)
                 {
+                    // Closing alone may only hide it in the tray.
+                    PostMessageW(window, super::quit_message(), 0, 0);
                     PostMessageW(window, WM_CLOSE, 0, 0);
                     let left = until.saturating_duration_since(Instant::now()).as_millis() as u32;
                     all_gone &= WaitForSingleObject(process, left) == WAIT_OBJECT_0;
@@ -537,6 +566,8 @@ static MAIN: AtomicIsize = AtomicIsize::new(0);
 static DARK: AtomicBool = AtomicBool::new(false);
 static MINI_WISH: AtomicBool = AtomicBool::new(false);
 static WANTED: AtomicBool = AtomicBool::new(false);
+/// Set when the program is to end, so closing the window must not just hide it.
+static QUITTING: AtomicBool = AtomicBool::new(false);
 static MESSAGES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 
@@ -572,10 +603,30 @@ unsafe extern "system" fn keep_frame(
     if msg == WM_SETTINGCHANGE {
         match_frame();
     }
+    if msg == quit_message() {
+        quit();
+    }
     if msg == WM_DPICHANGED {
         sharp_icons(h);
     }
     result
+}
+
+/// The message with which another NetScan, such as the installer, says "really close".
+fn quit_message() -> u32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW;
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    // SAFETY: the name ends in a zero.
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(w("NetScan.Quit").as_ptr()) })
+}
+
+/// The next close of the main window ends the program.
+pub fn quit() {
+    QUITTING.store(true, Ordering::Relaxed);
+}
+
+pub fn quitting() -> bool {
+    QUITTING.load(Ordering::Relaxed)
 }
 
 /// What shows through the main window; false where Windows cannot (before 11 22H2).
@@ -763,6 +814,8 @@ pub fn hide_main() {
     if h != 0 {
         // SAFETY: takes no pointers; a window that is gone is refused.
         unsafe {
+            // Minimized first, so that nothing is painted while it is away.
+            ShowWindow(h as _, SW_MINIMIZE as _);
             ShowWindow(h as _, SW_HIDE as _);
         }
     }
@@ -867,6 +920,7 @@ fn menu(h: HWND) {
             }
             3 => {
                 show_main();
+                quit();
                 PostMessageW(
                     MAIN.load(Ordering::Relaxed) as _,
                     WM_CLOSE as _,
@@ -975,5 +1029,20 @@ mod tests {
         let icon = super::rgba_png(png).expect("an RGBA picture");
         assert_eq!((icon.width, icon.height), (256, 256));
         assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn the_start_command_names_the_program_and_says_windows_started_it() {
+        let exe = r"C:\Program Files\NetScan\NetScan.exe";
+        let command = startup_command(exe);
+        assert!(command.ends_with(STARTUP_FLAG));
+        assert_eq!(program_in(&command), exe);
+        assert_eq!(program_in(&format!("\"{exe}\"")), exe);
+        assert_eq!(program_in(exe), exe);
     }
 }
