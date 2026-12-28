@@ -225,18 +225,17 @@ impl App {
                 self.built = None;
             }
         }
-        let (known, mut all) = {
-            let st = self.s.state();
-            (st.network.is_some(), st.all_networks)
-        };
-        if (known || all)
-            && ui
-                .checkbox(&mut all, "All networks")
-                .on_hover_text("List the devices of every network, not only this one")
-                .changed()
-        {
-            self.s.state().all_networks = all;
-            self.built = None;
+        let viewing = self.s.state().viewing.as_ref().map(|v| v.name.clone());
+        if let Some(name) = viewing {
+            ui.add_space(6.0);
+            let hint = format!("Showing {name}");
+            if nav(ui, ic::BACK, "This network", Tail::Nothing, false, None) {
+                self.s.state().viewing = None;
+                self.built = None;
+            }
+            if !self.cfg.side_small {
+                muted(ui, &hint);
+            }
         }
         if self.show == Show::New && self.counts[Show::New as usize] > 0 {
             ui.add_space(6.0);

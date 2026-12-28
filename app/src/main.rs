@@ -13,6 +13,7 @@ mod net;
 mod networks;
 mod problems;
 mod route;
+mod saved;
 mod speedtest;
 mod ssh;
 mod store;
