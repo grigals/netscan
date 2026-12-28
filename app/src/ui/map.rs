@@ -483,11 +483,7 @@ impl App {
             || "New map".to_owned(),
             |n| {
                 let st = self.s.state();
-                let router = st.devices.iter().find(|d| n.router == Some(d.mac));
-                let called =
-                    router.map_or("", |d| if d.user.is_empty() { &d.name } else { &d.user });
-                let adapter = st.adapter.as_ref().map_or("", |a| a.name.as_str());
-                n.default_name(called, adapter)
+                n.default_name(st.adapter.as_ref().map_or("", |a| a.name.as_str()))
             },
         );
         let (w, stem) = MapWindow::open(

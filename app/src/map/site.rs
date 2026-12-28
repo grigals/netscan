@@ -23,20 +23,14 @@ impl Network {
         }
     }
 
-    /// What a new map of it is called until it is renamed: the router by the name it goes by,
-    /// else by its maker, else the adapter; with the range, which tells two alike apart.
-    pub fn default_name(&self, router_name: &str, adapter: &str) -> String {
-        let maker = self.router.as_ref().map_or("", net::vendor);
-        let what = if !router_name.trim().is_empty() {
-            router_name.trim().to_owned()
-        } else if !maker.is_empty() && !maker.starts_with('(') {
-            format!("{maker} router")
-        } else if !adapter.trim().is_empty() {
-            adapter.trim().to_owned()
-        } else {
-            "Network".to_owned()
-        };
-        format!("{what} ({})", self.subnet)
+    /// What a new map of it is called until it is renamed: the end of the router's address,
+    /// which tells two alike apart. Without a router, the adapter and the range.
+    pub fn default_name(&self, adapter: &str) -> String {
+        match (self.router, adapter.trim()) {
+            (Some([.., a, b, c]), _) => format!("Router {a:02X}-{b:02X}-{c:02X}"),
+            (None, "") => format!("Network ({})", self.subnet),
+            (None, adapter) => format!("{adapter} ({})", self.subnet),
+        }
     }
 
     /// How a device remembers having been here. A failover address needs the range beside it,
@@ -262,16 +256,10 @@ mod tests {
 
     #[test]
     fn a_new_map_is_named_after_the_router_or_else_the_adapter() {
-        let routed = at(1, Some([0x02, 0, 0, 0, 0, 1]));
-        assert_eq!(
-            routed.default_name("gateway.lan", "Wi-Fi"),
-            "gateway.lan (192.168.1.0/24)"
-        );
-        assert_eq!(routed.default_name("", "Wi-Fi"), "Wi-Fi (192.168.1.0/24)");
-        assert_eq!(
-            at(1, None).default_name(" ", ""),
-            "Network (192.168.1.0/24)"
-        );
+        let routed = at(1, Some([0x02, 0, 0, 0xab, 0x0c, 1]));
+        assert_eq!(routed.default_name("Wi-Fi"), "Router AB-0C-01");
+        assert_eq!(at(1, None).default_name("Wi-Fi"), "Wi-Fi (192.168.1.0/24)");
+        assert_eq!(at(1, None).default_name(" "), "Network (192.168.1.0/24)");
     }
 
     #[test]
