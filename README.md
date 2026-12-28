@@ -125,7 +125,8 @@ netscan.exe /scomma devices.csv
 
 NetScan looks for a new release once a day and only tells you. When you choose to
 update, the installer is downloaded, checked against its published SHA-256 sum and run, and
-NetScan starts again. In Settings > Updates you can switch the check off or include test versions.
+NetScan starts again. In Settings > Updates you can switch the check off, include test versions
+or go back to an earlier version.
 Updates come only from this repository's releases. A copy that was
 not installed opens the download page instead.
 

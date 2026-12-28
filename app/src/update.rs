@@ -29,6 +29,22 @@ pub enum Status {
     Failed(String),
 }
 
+/// The earlier releases that can be gone back to. Asked for only when the user wants the list.
+#[derive(Clone)]
+pub enum Older {
+    Unasked,
+    Asking,
+    Known(Vec<Earlier>),
+    Failed(String),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Earlier {
+    pub tag: String,
+    pub test: bool,
+}
+
+static OLDER: Mutex<Older> = Mutex::new(Older::Unasked);
 static STATUS: Mutex<Status> = Mutex::new(Status::Idle);
 static BUSY: AtomicBool = AtomicBool::new(false);
 /// Counts the changes of where updates come from.
@@ -163,18 +179,80 @@ pub fn check_now(ctx: eframe::egui::Context, source: Source) {
 /// Gets the newer version that was found.
 pub fn download_now(ctx: eframe::egui::Context, source: Source) {
     std::thread::spawn(move || {
-        work(&ctx, |tell| match newest(releases(&source)?, &source) {
-            Some(rel) => fetch(&rel, tell),
-            None => Ok(Status::UpToDate),
+        work(&ctx, |tell| {
+            match newest(releases(source.test_versions)?, &source) {
+                Some(rel) => fetch(&rel, tell),
+                None => Ok(Status::UpToDate),
+            }
         });
     });
 }
 
 fn check(ctx: &eframe::egui::Context, source: &Source) {
     work(ctx, |_| {
-        Ok(newest(releases(source)?, source)
+        Ok(newest(releases(source.test_versions)?, source)
             .map_or(Status::UpToDate, |rel| Status::Available(rel.tag_name)))
     });
+}
+
+pub fn older() -> Older {
+    OLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn set_older(older: Older) {
+    *OLDER.lock().unwrap_or_else(|e| e.into_inner()) = older;
+}
+
+pub fn list_older(ctx: eframe::egui::Context) {
+    set_older(Older::Asking);
+    std::thread::spawn(move || {
+        set_older(match releases(true) {
+            Ok(list) => Older::Known(earlier(list)),
+            Err(e) => Older::Failed(e),
+        });
+        ctx.request_repaint();
+    });
+}
+
+/// The releases before this program that have an installer to check and run, newest first.
+fn earlier(list: Vec<Release>) -> Vec<Earlier> {
+    let here = version(env!("CARGO_PKG_VERSION"));
+    let mut found: Vec<_> = list
+        .into_iter()
+        .filter(|r| !r.draft && version(&r.tag_name).is_some_and(|v| Some(v) < here))
+        .filter(|r| {
+            [setup_name(&r.tag_name).as_str(), SUMS]
+                .iter()
+                .all(|name| r.assets.iter().any(|a| a.name == *name))
+        })
+        .map(|r| Earlier {
+            tag: r.tag_name,
+            test: r.prerelease,
+        })
+        .collect();
+    found.sort_by_key(|r| std::cmp::Reverse(version(&r.tag)));
+    found
+}
+
+/// Gets the release the user picked, to be installed like an update.
+pub fn download_version(ctx: eframe::egui::Context, tag: String) {
+    std::thread::spawn(move || {
+        work(&ctx, |tell| {
+            let rel = releases(true)?
+                .into_iter()
+                .find(|r| !r.draft && r.tag_name == tag)
+                .ok_or(format!("{tag} is no longer published"))?;
+            fetch(&rel, tell)
+        });
+    });
+}
+
+pub fn version_page(tag: &str) -> String {
+    format!("{}/tag/{tag}", releases_page())
+}
+
+fn setup_name(tag: &str) -> String {
+    format!("NetScan-Setup-{}.exe", tag.trim_start_matches('v'))
 }
 
 /// The newest release that counts, if it is newer than this program.
@@ -205,7 +283,7 @@ fn work(ctx: &eframe::egui::Context, job: impl Fn(&dyn Fn(Status)) -> Result<Sta
 }
 
 fn fetch(rel: &Release, tell: &dyn Fn(Status)) -> Result<Status, String> {
-    let want = format!("NetScan-Setup-{}.exe", rel.tag_name.trim_start_matches('v'));
+    let want = setup_name(&rel.tag_name);
     let asset = |name: &str| {
         rel.assets
             .iter()
@@ -262,7 +340,7 @@ fn checksum(file: &Path) -> Option<String> {
 }
 
 #[cfg(not(feature = "self-update"))]
-fn releases(_source: &Source) -> Result<Vec<Release>, String> {
+fn releases(_all: bool) -> Result<Vec<Release>, String> {
     Err("this build does not update itself".into())
 }
 
@@ -289,13 +367,9 @@ fn agent() -> ureq::Agent {
 }
 
 #[cfg(feature = "self-update")]
-fn releases(source: &Source) -> Result<Vec<Release>, String> {
-    // The list has the test versions too.
-    let what = if source.test_versions {
-        "?per_page=20"
-    } else {
-        "/latest"
-    };
+fn releases(all: bool) -> Result<Vec<Release>, String> {
+    // The list has the test versions and the earlier releases too.
+    let what = if all { "?per_page=50" } else { "/latest" };
     let url = format!("https://api.github.com/repos/{REPO}/releases{what}");
     let text = match agent().get(&url).call() {
         Ok(mut r) => r.body_mut().read_to_string().map_err(|e| e.to_string())?,
@@ -428,6 +502,36 @@ mod tests {
     }
 
     #[test]
+    fn only_earlier_releases_with_an_installer_can_be_gone_back_to() {
+        let release = |tag: &str, draft: bool, files: &[&str]| {
+            let assets = files
+                .iter()
+                .map(|f| format!(r#"{{"name":"{f}","size":1,"browser_download_url":""}}"#))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(r#"{{"tag_name":"{tag}","draft":{draft},"assets":[{assets}]}}"#)
+        };
+        let full = |tag: &str, draft| release(tag, draft, &[&setup_name(tag), SUMS]);
+        let text = format!(
+            "[{}]",
+            [
+                full("v0.0.1", false),
+                full("v0.0.2", false),
+                full("v0.0.3", true),
+                release("v0.0.4", false, &[SUMS]),
+                full("v999.0.0", false),
+                full(concat!("v", env!("CARGO_PKG_VERSION")), false),
+            ]
+            .join(",")
+        );
+        let tags: Vec<_> = earlier(parse(&text).unwrap())
+            .into_iter()
+            .map(|r| r.tag)
+            .collect();
+        assert_eq!(tags, ["v0.0.2", "v0.0.1"]);
+    }
+
+    #[test]
     fn checksums_are_found_by_file_name() {
         let sum = "c2342e4f958ba6be98b278ed85f6d107cdda6f30de695ee0059276942d7704d4";
         let list = format!(
@@ -461,10 +565,7 @@ mod tests {
     #[ignore = "needs the internet"]
     #[cfg(feature = "self-update")]
     fn github_answers() {
-        let source = Source {
-            test_versions: false,
-        };
-        let r = releases(&source).unwrap().remove(0);
+        let r = releases(false).unwrap().remove(0);
         let a = r.assets.iter().find(|a| a.name == SUMS).unwrap();
         assert!(from_there(a));
         let f = std::env::temp_dir().join("netscan-update-test.txt");

@@ -229,7 +229,11 @@ const TITLES: [(Page, &[&str]); 14] = [
     ),
     (
         Page::Updates,
-        &["Check automatically", "Include test versions"],
+        &[
+            "Check automatically",
+            "Include test versions",
+            "Install another version",
+        ],
     ),
     (
         Page::About,
@@ -246,6 +250,7 @@ const TITLES: [(Page, &[&str]); 14] = [
 
 /// The size of a text field in a row, as in the other apps.
 const FIELD_WIDTH: f32 = 200.0;
+const OLDER_WIDTH: f32 = 140.0;
 
 /// What a key does, and the key; a line without a key starts a group.
 const KEYS: [(&str, &str); 20] = [
@@ -323,6 +328,8 @@ pub struct Settings {
     command_new: String,
     command_gone: String,
     watch: String,
+    /// The earlier version picked in the list.
+    older: String,
     pub(super) find: String,
     find_focus: bool,
     /// A colour is being chosen; it is saved when the pointer is let go.
@@ -368,6 +375,7 @@ impl App {
             command_new: self.cfg.command_new.clone(),
             command_gone: self.cfg.command_gone.clone(),
             watch: String::new(),
+            older: String::new(),
             find: String::new(),
             find_focus: false,
             colouring: false,
@@ -522,7 +530,7 @@ impl App {
                                 Page::Map => self.map_settings(ui),
                                 Page::Keys => shortcuts(ui),
                                 Page::Files => self.files(ui, &mut set),
-                                Page::Updates => self.updates(ui, cmds),
+                                Page::Updates => self.updates(ui, &mut set, cmds),
                                 Page::About => self.about_page(ui),
                             };
                             ui.add_space(20.0);
@@ -645,7 +653,7 @@ impl App {
         d
     }
 
-    fn updates(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) -> bool {
+    fn updates(&mut self, ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) -> bool {
         let mut d = false;
         ui.spacing_mut().item_spacing.y = 8.0;
         let can_install = update::can_install();
@@ -667,6 +675,12 @@ impl App {
                 &mut cfg.test_versions,
             )
         });
+        if cfg!(feature = "self-update") {
+            let (tests, live) = (cfg.test_versions, self.s.live);
+            group(ui, |ui| {
+                older_row(ui, &mut set.older, tests, can_install, live)
+            });
+        }
         muted(
             ui,
             "Every download is checked against its published checksum before it is installed. \
@@ -1794,6 +1808,62 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
         // The bytes arrive without anyone asking the window to redraw.
         ui.ctx().request_repaint_after(Duration::from_millis(100));
     }
+}
+
+/// Going back to an earlier release. The list is fetched only when it is opened.
+fn older_row(ui: &mut Ui, picked: &mut String, tests: bool, can_install: bool, live: bool) {
+    let older = update::older();
+    row(
+        ui,
+        "Install another version",
+        "Older ones lack later fixes and may ignore newer settings",
+        |ui| {
+            let (glyph, text) = if can_install {
+                (ic::DOWNLOAD, "Install")
+            } else {
+                (ic::OPEN, "Open page")
+            };
+            let chosen = !picked.is_empty();
+            let clicked = ui
+                .add_enabled_ui(chosen, |ui| {
+                    button(ui, Some(glyph), text, Look::Secondary).clicked()
+                })
+                .inner;
+            if clicked && can_install {
+                update::download_version(ui.ctx().clone(), picked.clone());
+            } else if clicked {
+                win::open(&update::version_page(picked));
+            }
+            let shown = if chosen { picked.as_str() } else { "Choose" };
+            let list = egui::ComboBox::from_id_salt("older")
+                .width(OLDER_WIDTH)
+                .selected_text(shown)
+                .show_ui(ui, |ui| match &older {
+                    update::Older::Unasked | update::Older::Asking => {
+                        ui.label("Looking\u{2026}");
+                    }
+                    update::Older::Failed(e) => {
+                        ui.label(e);
+                    }
+                    update::Older::Known(list) => {
+                        let mut any = false;
+                        for r in list.iter().filter(|r| tests || !r.test) {
+                            ui.selectable_value(picked, r.tag.clone(), &r.tag);
+                            any = true;
+                        }
+                        if !any {
+                            ui.label("No earlier version");
+                        }
+                    }
+                });
+            // Asked when it is opened, and again after a failure.
+            let ask = matches!(older, update::Older::Unasked) && list.inner.is_some()
+                || matches!(older, update::Older::Failed(_)) && list.response.clicked();
+            if ask && live {
+                update::list_older(ui.ctx().clone());
+            }
+        },
+    );
 }
 
 /// The box that looks for a setting; only its icon where the side list is small.
