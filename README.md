@@ -124,8 +124,8 @@ netscan.exe /scomma devices.csv
 ## Updates
 
 NetScan looks for a new release once a day and only tells you. When you choose to
-download it, the installer is checked against its published SHA-256 sum and runs when you
-close NetScan. In Settings > Updates you can switch the check off or include test versions.
+update, the installer is downloaded, checked against its published SHA-256 sum and run, and
+NetScan starts again. In Settings > Updates you can switch the check off or include test versions.
 Releases from another GitHub address are shown there but never installed. A copy that was
 not installed opens the download page instead.
 

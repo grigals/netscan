@@ -1,5 +1,5 @@
 //! Looks for a newer release on GitHub once a day. Only when asked to it downloads the
-//! installer, checks it, and runs it when the program closes.
+//! installer, checks it, closes the program and runs it.
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
