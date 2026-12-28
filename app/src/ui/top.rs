@@ -301,7 +301,7 @@ impl App {
             }
             ui.add_space(4.0);
             let more = icon_button(ui, true, ic::MORE, "More");
-            egui::Popup::menu(&more).show(|ui| self.more_menu(ui, cmds, snap.scanning));
+            egui::Popup::menu(&more).show(|ui| self.more_menu(ui, cmds));
             let tip = if self.cfg.compact {
                 "Roomy list (Ctrl+L)"
             } else {
@@ -342,10 +342,11 @@ impl App {
         });
     }
 
-    fn more_menu(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>, scanning: bool) {
+    fn more_menu(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         let any = !self.selected.is_empty();
         let rows = !self.rows.is_empty();
         ui.set_min_width(250.0);
+        tighten(ui);
         let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
             let r = ui.add_enabled(on, Button::new(text).shortcut_text(key));
             if r.clicked() {
@@ -355,9 +356,6 @@ impl App {
             // Where it went, so a mark can follow it.
             r.rect
         };
-        item(ui, !scanning, "Start scanning", "F5", Cmd::Start);
-        item(ui, scanning, "Stop scanning", "F8", Cmd::Stop);
-        ui.separator();
         item(ui, any, "Device details", "Enter", Cmd::Properties);
         let route = item(ui, true, "Trace route...", "", Cmd::Route);
         beta(ui.painter(), route.right_center() - vec2(6.0, 0.0));
@@ -377,50 +375,36 @@ impl App {
             .rows
             .iter()
             .any(|r| r.dev.fresh && self.selected.contains(&r.dev.key()));
-        item(ui, picked_new, "Mark selected as seen", "", Cmd::Seen);
         let issues = self
             .rows
             .iter()
             .any(|r| r.dev.problem.is_some() && self.selected.contains(&r.dev.key()));
-        item(ui, issues, "Accept issues of selected", "", Cmd::Accept);
-        item(
-            ui,
-            !self.cfg.accepted.is_empty(),
-            "Show accepted issues again",
-            "",
-            Cmd::UnacceptAll,
-        );
-        item(
-            ui,
-            self.counts[Show::New as usize] > 0,
-            "Mark new devices as seen",
-            "",
-            Cmd::AllSeen,
-        );
+        let accepted = !self.cfg.accepted.is_empty();
+        let new = self.counts[Show::New as usize] > 0;
         ui.separator();
-        item(ui, any, "Save selected...", "Ctrl+S", Cmd::Save);
-        item(ui, rows, "Save list...", "", Cmd::SaveAll);
-        item(ui, rows, "Report of the list", "", Cmd::Report);
-        item(ui, any, "Report of selected", "", Cmd::ReportSelected);
+        ui.menu_button("Seen and issues", |ui| {
+            tighten(ui);
+            item(ui, picked_new, "Mark selected as seen", "", Cmd::Seen);
+            item(ui, new, "Mark new devices as seen", "", Cmd::AllSeen);
+            item(ui, issues, "Accept issues of selected", "", Cmd::Accept);
+            item(
+                ui,
+                accepted,
+                "Show accepted issues again",
+                "",
+                Cmd::UnacceptAll,
+            );
+        });
+        ui.menu_button("Save and report", |ui| {
+            tighten(ui);
+            item(ui, any, "Save selected...", "Ctrl+S", Cmd::Save);
+            item(ui, rows, "Save list...", "", Cmd::SaveAll);
+            item(ui, rows, "Report of the list", "", Cmd::Report);
+            item(ui, any, "Report of selected", "", Cmd::ReportSelected);
+        });
         ui.separator();
         item(ui, true, "Choose columns...", "", Cmd::Columns);
-        item(ui, rows, "Fit columns", "Ctrl+E", Cmd::AutoSize);
-        item(
-            ui,
-            true,
-            if self.cfg.compact {
-                "Roomy list"
-            } else {
-                "Compact list"
-            },
-            "Ctrl+L",
-            Cmd::Compact,
-        );
-        item(ui, true, "Larger text", "Ctrl+Plus", Cmd::Bigger);
-        item(ui, true, "Smaller text", "Ctrl+Minus", Cmd::Smaller);
-        item(ui, true, "Usual text size", "Ctrl+0", Cmd::UsualSize);
         ui.separator();
-        item(ui, true, "Small or wide side list", "Ctrl+B", Cmd::Side);
         item(ui, true, "Mini monitor", "Ctrl+M", Cmd::Mini);
         item(ui, true, "Monitored devices", "", Cmd::Watch);
         item(ui, true, "Settings", "F9", Cmd::Options);
@@ -464,6 +448,17 @@ impl App {
         });
     }
 }
+
+/// Lower rows than elsewhere, so the long menu stays short.
+fn tighten(ui: &mut Ui) {
+    let spacing = ui.spacing_mut();
+    spacing.interact_size.y = MENU_ROW;
+    spacing.button_padding.y = 2.0;
+    spacing.item_spacing.y = 1.0;
+}
+
+/// The height of a row in the "More" menu.
+const MENU_ROW: f32 = 24.0;
 
 /// The frame at which `--dialog adapters` opens the adapter menu.
 const SHOW_MENU_AT: u32 = 100;
