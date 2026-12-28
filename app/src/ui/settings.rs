@@ -221,11 +221,7 @@ const TITLES: [(Page, &[&str]); 13] = [
     ),
     (
         Page::Updates,
-        &[
-            "Check automatically",
-            "Include test versions",
-            "GitHub address",
-        ],
+        &["Check automatically", "Include test versions"],
     ),
     (
         Page::About,
@@ -242,7 +238,6 @@ const TITLES: [(Page, &[&str]); 13] = [
 
 /// The size of a text field in a row, as in the other apps.
 const FIELD_WIDTH: f32 = 200.0;
-const FIELD_HEIGHT: f32 = 30.0;
 
 /// What a key does, and the key; a line without a key starts a group.
 const KEYS: [(&str, &str); 20] = [
@@ -320,8 +315,6 @@ pub struct Settings {
     command_new: String,
     command_gone: String,
     watch: String,
-    /// The GitHub address while it is typed.
-    repo: String,
     pub(super) find: String,
     find_focus: bool,
     /// A colour is being chosen; it is saved when the pointer is let go.
@@ -367,7 +360,6 @@ impl App {
             command_new: self.cfg.command_new.clone(),
             command_gone: self.cfg.command_gone.clone(),
             watch: String::new(),
-            repo: self.cfg.repository.clone(),
             find: String::new(),
             find_focus: false,
             colouring: false,
@@ -521,7 +513,7 @@ impl App {
                                 Page::Map => self.map_settings(ui),
                                 Page::Keys => shortcuts(ui),
                                 Page::Files => self.files(ui, &mut set),
-                                Page::Updates => self.updates(ui, &mut set, cmds),
+                                Page::Updates => self.updates(ui, cmds),
                                 Page::About => self.about_page(ui),
                             };
                             ui.add_space(20.0);
@@ -644,10 +636,10 @@ impl App {
         d
     }
 
-    fn updates(&mut self, ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) -> bool {
+    fn updates(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) -> bool {
         let mut d = false;
         ui.spacing_mut().item_spacing.y = 8.0;
-        let can_install = update::can_install(&update::Source::of(&self.cfg));
+        let can_install = update::can_install();
         card(ui, |ui| update_card(ui, can_install, cmds));
         let cfg = &mut self.cfg;
         group(ui, |ui| {
@@ -666,47 +658,6 @@ impl App {
                 &mut cfg.test_versions,
             )
         });
-        group(ui, |ui| {
-            row(
-                ui,
-                "GitHub address",
-                "Where releases are published, as owner/name",
-                |ui| {
-                    let clean = update::clean_repository(&set.repo);
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                    let (glyph, c) = if clean.is_some() {
-                        (ic::ONLINE, pal::green())
-                    } else {
-                        (ic::WARN, pal::dark_amber())
-                    };
-                    icon_at(ui.painter(), r.center(), glyph, 14.0, c);
-                    let field = TextEdit::singleline(&mut set.repo)
-                        .desired_width(FIELD_WIDTH)
-                        .min_size(vec2(FIELD_WIDTH, FIELD_HEIGHT))
-                        .hint_text(update::REPO);
-                    if ui.add(field).lost_focus() {
-                        if let Some(repo) = clean {
-                            d |= repo != cfg.repository;
-                            cfg.repository = repo;
-                        }
-                        set.repo = cfg.repository.clone();
-                    }
-                },
-            );
-        });
-        if !update::Source::of(cfg).may_install() {
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(
-                    pal::dark_amber(),
-                    "Updates from another address are shown, never installed.",
-                );
-                if ui.link("Use the usual one").clicked() {
-                    cfg.repository = update::REPO.to_owned();
-                    set.repo = cfg.repository.clone();
-                    d = true;
-                }
-            });
-        }
         muted(
             ui,
             "Every download is checked against its published checksum before it is installed. \
