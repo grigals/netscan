@@ -1612,7 +1612,7 @@ pub(super) fn update_view(status: &Status, can_install: bool) -> UpdateView {
             ic::DOWNLOAD,
             pal::accent(),
             format!("Downloading {v}"),
-            format!("You have {here}"),
+            "NetScan restarts to install it".to_owned(),
         ),
         Status::Ready(v, _) => (
             ic::ONLINE,
@@ -1629,7 +1629,7 @@ pub(super) fn update_view(status: &Status, can_install: bool) -> UpdateView {
     };
     let action = match status {
         Status::Available(_) if can_install => {
-            Some((ic::DOWNLOAD, "Download", Cmd::DownloadUpdate))
+            Some((ic::DOWNLOAD, "Update now", Cmd::DownloadUpdate))
         }
         Status::Available(_) => Some((ic::OPEN, "Open the download page", Cmd::DownloadUpdate)),
         Status::Ready(..) => Some((ic::SYNC, "Install now", Cmd::InstallUpdate)),

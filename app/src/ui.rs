@@ -1003,6 +1003,10 @@ impl eframe::App for App {
             self.note = "Settings read again from the file".to_owned();
         }
         self.mini_wishes(ctx);
+        // Asking for the download asked for the install too.
+        if matches!(update::status(), Status::Ready(..)) {
+            self.run(ctx, Cmd::InstallUpdate);
+        }
         // With the tray icon on, minimizing means going to the tray.
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
         if minimized && self.cfg.tray && !self.hidden {
