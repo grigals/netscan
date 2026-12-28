@@ -2,8 +2,10 @@
 
 use super::widgets::*;
 use super::*;
+use crate::engine;
 use crate::journal;
 use crate::networks::Finder;
+use crate::saved::Saved;
 use crate::speedtest;
 use crate::store::{Glass, NetworkSetup, Theme};
 
@@ -13,6 +15,7 @@ pub enum Page {
     Appearance,
     List,
     Scanning,
+    Networks,
     Notifications,
     Watch,
     Commands,
@@ -27,7 +30,7 @@ pub enum Page {
 /// Page, icon, name, what it is for, and whether it is still hardly tested. The order is the
 /// one all grigals apps share: General, Appearance, the app's own pages, Shortcuts, Backup and
 /// files, Updates, About.
-const PAGES: [(Page, char, &str, &str, bool); 13] = [
+const PAGES: [(Page, char, &str, &str, bool); 14] = [
     (
         Page::General,
         ic::SETTINGS,
@@ -54,6 +57,13 @@ const PAGES: [(Page, char, &str, &str, bool); 13] = [
         ic::NETWORK,
         "Scanning",
         "Which network, and how often",
+        false,
+    ),
+    (
+        Page::Networks,
+        ic::ALL,
+        "Networks",
+        "Every network NetScan has seen",
         false,
     ),
     (
@@ -122,7 +132,7 @@ const PAGES: [(Page, char, &str, &str, bool); 13] = [
 ];
 
 /// The settings that can be looked for. The keys of the Shortcuts page come from `KEYS`.
-const TITLES: [(Page, &[&str]); 13] = [
+const TITLES: [(Page, &[&str]); 14] = [
     (
         Page::General,
         &[
@@ -167,6 +177,7 @@ const TITLES: [(Page, &[&str]); 13] = [
             "Time between scans",
         ],
     ),
+    (Page::Networks, &["Saved networks"]),
     (
         Page::Notifications,
         &[
@@ -283,6 +294,22 @@ fn look_for(what: &str) -> Vec<(Page, &'static str)> {
         .collect()
 }
 
+/// The range, the size and when it was last seen.
+fn about_network(n: &Saved) -> String {
+    let mut parts = Vec::new();
+    if !n.range.is_empty() {
+        parts.push(n.range.clone());
+    }
+    parts.push(match n.devices {
+        1 => "1 device".to_owned(),
+        count => format!("{count} devices"),
+    });
+    if let Some((day, _)) = win::stamp(n.last).filter(|_| n.last > 0) {
+        parts.push(format!("last seen {day}"));
+    }
+    parts.join("  \u{00b7}  ")
+}
+
 /// Where a found network came from.
 fn found_how(n: &NetworkSetup) -> String {
     if n.from_routes {
@@ -317,6 +344,20 @@ pub struct Settings {
     clearing: bool,
     /// Looking for other networks, while it lasts.
     finder: Option<Finder>,
+    networks: Vec<Saved>,
+    /// The number of scans when the networks were listed; a later one lists them again.
+    listed: Option<u64>,
+    /// The network being renamed or about to be forgotten.
+    asking: Option<Asking>,
+    /// The last rename or forget did not work.
+    failed: bool,
+    /// Go back to the devices after this frame.
+    leave: bool,
+}
+
+enum Asking {
+    Name { at: usize, text: String },
+    Forget { at: usize },
 }
 
 impl App {
@@ -343,6 +384,11 @@ impl App {
             log_bytes: if self.s.live { journal::total() } else { 0 },
             clearing: false,
             finder: None,
+            networks: Vec::new(),
+            listed: None,
+            asking: None,
+            failed: false,
+            leave: false,
         };
         if set.from.trim().is_empty() || set.to.trim().is_empty() {
             let (lo, hi) = self.s.state().range;
@@ -476,6 +522,7 @@ impl App {
                                 Page::Appearance => self.appearance(ui, &mut set),
                                 Page::List => self.list_look(ui, cmds),
                                 Page::Scanning => self.scanning(ui, &mut set),
+                                Page::Networks => self.saved_list(ui, &mut set),
                                 Page::Notifications => self.notifications(ui, &mut set),
                                 Page::Watch => self.watch_list(ui, &mut set),
                                 Page::Commands => self.commands(ui, &mut set),
@@ -492,11 +539,13 @@ impl App {
             },
         );
         if was != set.page {
+            (set.listed, set.asking, set.failed) = (None, None, false);
             dirty |= self.take_commands(&set) | self.take_range(&mut set);
         }
         if dirty {
             self.apply();
         }
+        back |= set.leave;
         self.settings = Some(set);
         if back {
             self.close_settings();
@@ -915,6 +964,97 @@ impl App {
             }
         });
         d
+    }
+
+    /// Every network seen, to look at, name or forget.
+    fn saved_list(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
+        let scans = self.s.state().scans;
+        // Not while a row is being worked on: its place in the list must not change.
+        if set.listed != Some(scans) && set.asking.is_none() {
+            set.networks = engine::saved_networks(&self.s);
+            set.listed = Some(scans);
+        }
+        let mut done = None;
+        let mut view = None;
+        group(ui, |ui| {
+            let count = format!("{} seen", set.networks.len());
+            row(ui, "Saved networks", &count, |_| {});
+            for (i, n) in set.networks.iter().enumerate() {
+                let title = if n.here {
+                    format!("{}  (this network)", n.name)
+                } else {
+                    n.name.clone()
+                };
+                let about = about_network(n);
+                ui.push_id(i, |ui| match &mut set.asking {
+                    Some(Asking::Name { at, text }) if *at == i => {
+                        row(ui, &title, &about, |ui| {
+                            if ui.button("Cancel").clicked() {
+                                done = Some(None);
+                            }
+                            let save = ui.button("Save").clicked();
+                            let field = ui.add(
+                                TextEdit::singleline(text)
+                                    .desired_width(FIELD_WIDTH)
+                                    .hint_text("name"),
+                            );
+                            let enter =
+                                field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                            if (save || enter) && !text.trim().is_empty() {
+                                done = Some(Some(engine::rename_saved(&self.s, n, text)));
+                            }
+                        });
+                    }
+                    Some(Asking::Forget { at }) if *at == i => {
+                        let warning = "Removes its map and the devices seen only here";
+                        row(ui, &title, warning, |ui| {
+                            if ui.button("Cancel").clicked() {
+                                done = Some(None);
+                            }
+                            if ui.button("Forget now").clicked() {
+                                done = Some(Some(engine::forget_network(&self.s, n)));
+                            }
+                        });
+                    }
+                    _ => row(ui, &title, &about, |ui| {
+                        if ui.button("Forget...").clicked() {
+                            set.asking = Some(Asking::Forget { at: i });
+                        }
+                        if ui.button("Rename").clicked() {
+                            set.asking = Some(Asking::Name {
+                                at: i,
+                                text: n.name.clone(),
+                            });
+                        }
+                        if ui.button("View devices").clicked() {
+                            view = Some(i);
+                        }
+                    }),
+                });
+            }
+        });
+        if set.failed {
+            ui.colored_label(pal::red(), "That could not be saved.");
+        }
+        muted(
+            ui,
+            "A forgotten network comes back when this PC is on it again.",
+        );
+        if let Some(result) = done {
+            (set.asking, set.listed) = (None, None);
+            set.failed = result == Some(false);
+            // An open map would save the old one again.
+            self.map = None;
+            self.built = None;
+            ui.ctx().request_repaint();
+        }
+        if let Some(n) = view.and_then(|i| set.networks.get(i)) {
+            engine::view_network(&self.s, n);
+            self.built = None;
+            self.show = Show::All;
+            set.leave = true;
+        }
+        false
     }
 
     fn notifications(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {

@@ -5,6 +5,7 @@ use crate::map::site::{self, Choice, Network};
 use crate::map::{self, Edit, Loaded, Site, SiteFile};
 use crate::net::{self, Adapter, Mac};
 use crate::problems::{self, Log};
+use crate::saved::{self, Saved, Viewing};
 use crate::store::{self, Config, Device, Sample};
 use crate::win::Change;
 use std::collections::HashSet;
@@ -37,8 +38,8 @@ pub struct State {
     pub site_name: String,
     /// A saved map that may be this network's: its file name and its name.
     pub site_maybe: Option<(String, String)>,
-    /// The list shows the devices of every network.
-    pub all_networks: bool,
+    /// The list shows this saved network instead of the one the PC is on.
+    pub viewing: Option<Viewing>,
     /// The network the log of who answered belongs to.
     logged: Option<String>,
     pub range: (u32, u32),
@@ -480,6 +481,84 @@ pub fn refresh_site(s: &Shared) {
     (st.site, st.site_name, st.site_maybe) = (keys, name, maybe);
     drop(st);
     s.changed();
+}
+
+/// The saved networks, the one the PC is on first.
+pub fn saved_networks(s: &Shared) -> Vec<Saved> {
+    if s.demo {
+        return saved::demo();
+    }
+    let sites = map::sites();
+    let st = s.state();
+    let here = st.network.as_ref().map(Network::key);
+    saved::list(&st.devices, &sites, here.as_deref())
+}
+
+/// Shows the devices of one saved network in the list.
+pub fn view_network(s: &Shared, network: &Saved) {
+    s.state().viewing = (!network.here).then(|| Viewing {
+        name: network.name.clone(),
+        keys: network.keys.clone(),
+    });
+    s.changed();
+}
+
+/// Names a saved network, saving its map if it has none yet. False when it could not.
+pub fn rename_saved(s: &Shared, network: &Saved, name: &str) -> bool {
+    if !s.live {
+        return false;
+    }
+    if network.map.is_none() && network.here {
+        return rename_network(s, name);
+    }
+    let (file, mut site) = match &network.map {
+        Some(stem) => {
+            let file = SiteFile::named(stem);
+            let Some(Loaded::Site(site)) = file.as_ref().map(SiteFile::load) else {
+                return false;
+            };
+            (file, site)
+        }
+        None => {
+            let taken: Vec<String> = map::sites().into_iter().map(|(stem, _)| stem).collect();
+            let stem = map::unique_stem(&map::file_stem(name), &taken);
+            let site = Site {
+                matches: saved::matches_of(&network.keys),
+                ..Site::default()
+            };
+            (SiteFile::named(&stem), site)
+        }
+    };
+    let edit = Edit::RenameSite {
+        name: name.to_owned(),
+    };
+    if site.apply(edit).is_err() {
+        return false;
+    }
+    let done = file.is_some_and(|f| f.save(&site).is_ok());
+    refresh_site(s);
+    done
+}
+
+/// Removes a saved network: its map, and the devices seen nowhere else. False when the map
+/// could not be put away, and then nothing is removed.
+pub fn forget_network(s: &Shared, network: &Saved) -> bool {
+    if !s.live {
+        return false;
+    }
+    if let Some(stem) = &network.map
+        && !SiteFile::named(stem).is_some_and(|f| f.put_away().is_ok())
+    {
+        return false;
+    }
+    {
+        let mut st = s.state();
+        saved::forget(&mut st.devices, &network.keys);
+        st.viewing = None;
+    }
+    refresh_site(s);
+    s.save();
+    true
 }
 
 /// Gives the network the PC is on a name, saving its map if it has none yet. False when it could not.

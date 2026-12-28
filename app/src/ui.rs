@@ -175,8 +175,11 @@ pub fn visible(st: &State, cfg: &Config) -> Vec<Device> {
         .devices
         .iter()
         .filter(|d| {
-            (st.all_networks || (lo..=hi).contains(&d.ip) && st.on_site(d))
-                && (d.active || !cfg.only_active)
+            let here = match &st.viewing {
+                Some(v) => d.nets.iter().any(|n| v.keys.contains(n)),
+                None => (lo..=hi).contains(&d.ip) && st.on_site(d),
+            };
+            here && (d.active || !cfg.only_active)
         })
         .cloned()
         .collect();
@@ -420,6 +423,7 @@ impl App {
         match app.shot.as_ref().and_then(|s| s.open.as_deref()) {
             Some("options") => app.run(&cc.egui_ctx, Cmd::Options),
             Some("scanning") => app.open_settings(Page::Scanning),
+            Some("networks") => app.open_settings(Page::Networks),
             Some("notifications") => app.open_settings(Page::Notifications),
             Some("columns") => app.run(&cc.egui_ctx, Cmd::Columns),
             Some("find") => app.run(&cc.egui_ctx, Cmd::Find),

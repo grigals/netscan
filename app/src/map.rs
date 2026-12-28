@@ -1673,6 +1673,11 @@ impl SiteFile {
             .save(&self.path, site.to_text(), |t| Site::parse(t).is_some())
     }
 
+    /// Takes the map out of use. The file stays beside the others, under a name that isn't read.
+    pub fn put_away(&self) -> std::io::Result<()> {
+        std::fs::rename(&self.path, self.path.with_extension("forgotten.bak"))
+    }
+
     /// Keeps the file as it is before a reset, in one place that the next reset replaces.
     pub fn keep_before_reset(&self) {
         self.copy_to("reset.bak", true);
