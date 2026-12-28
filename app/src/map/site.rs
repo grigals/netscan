@@ -23,9 +23,20 @@ impl Network {
         }
     }
 
-    /// What a new map of it is called until it is renamed.
-    pub fn name(&self) -> String {
-        format!("Network {}", self.subnet)
+    /// What a new map of it is called until it is renamed: the router by the name it goes by,
+    /// else by its maker, else the adapter; with the range, which tells two alike apart.
+    pub fn default_name(&self, router_name: &str, adapter: &str) -> String {
+        let maker = self.router.as_ref().map_or("", net::vendor);
+        let what = if !router_name.trim().is_empty() {
+            router_name.trim().to_owned()
+        } else if !maker.is_empty() && !maker.starts_with('(') {
+            format!("{maker} router")
+        } else if !adapter.trim().is_empty() {
+            adapter.trim().to_owned()
+        } else {
+            "Network".to_owned()
+        };
+        format!("{what} ({})", self.subnet)
     }
 
     /// How a device remembers having been here. A failover address needs the range beside it,
@@ -247,6 +258,20 @@ mod tests {
         ];
         assert_eq!(assign(&mut sites, "office", &network), [0, 1]);
         assert_eq!(choose(&sites, &network), Choice::Known("office".into()));
+    }
+
+    #[test]
+    fn a_new_map_is_named_after_the_router_or_else_the_adapter() {
+        let routed = at(1, Some([0x02, 0, 0, 0, 0, 1]));
+        assert_eq!(
+            routed.default_name("gateway.lan", "Wi-Fi"),
+            "gateway.lan (192.168.1.0/24)"
+        );
+        assert_eq!(routed.default_name("", "Wi-Fi"), "Wi-Fi (192.168.1.0/24)");
+        assert_eq!(
+            at(1, None).default_name(" ", ""),
+            "Network (192.168.1.0/24)"
+        );
     }
 
     #[test]

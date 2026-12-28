@@ -258,6 +258,7 @@ impl MapWindow {
         cfg: &Config,
         network: Option<&Network>,
         confirmed: Option<&(Network, String)>,
+        new_name: String,
     ) -> (Self, Option<String>) {
         let mut sites = map::sites();
         sites.sort_by_key(|(stem, _)| *stem != cfg.map_last_site);
@@ -290,12 +291,8 @@ impl MapWindow {
             w.maps = names(&sites);
             return (w, Some(stem.clone()));
         }
-        let name = match network {
-            Some(n) if !sites.is_empty() => n.name(),
-            _ => "Home".to_owned(),
-        };
         let fresh = Site {
-            name,
+            name: new_name,
             ..Site::default()
         };
         let mut w = Self::with(fresh, None, notice);
@@ -482,7 +479,23 @@ impl App {
     /// A window on the map of the network the PC is on now.
     fn site_window(&mut self) -> MapWindow {
         let network = self.s.state().network.clone();
-        let (w, stem) = MapWindow::open(&self.cfg, network.as_ref(), self.confirmed_site.as_ref());
+        let new_name = network.as_ref().map_or_else(
+            || "New map".to_owned(),
+            |n| {
+                let st = self.s.state();
+                let router = st.devices.iter().find(|d| n.router == Some(d.mac));
+                let called =
+                    router.map_or("", |d| if d.user.is_empty() { &d.name } else { &d.user });
+                let adapter = st.adapter.as_ref().map_or("", |a| a.name.as_str());
+                n.default_name(called, adapter)
+            },
+        );
+        let (w, stem) = MapWindow::open(
+            &self.cfg,
+            network.as_ref(),
+            self.confirmed_site.as_ref(),
+            new_name,
+        );
         if let Some(stem) = stem
             && self.cfg.map_last_site != stem
         {
