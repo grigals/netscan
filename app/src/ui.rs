@@ -706,10 +706,10 @@ impl App {
                 engine::recheck(&self.s);
             }
             Cmd::CheckUpdate => update::check_now(ctx.clone(), update::Source::of(&self.cfg)),
-            Cmd::DownloadUpdate if update::can_install(&update::Source::of(&self.cfg)) => {
+            Cmd::DownloadUpdate if update::can_install() => {
                 update::download_now(ctx.clone(), update::Source::of(&self.cfg))
             }
-            Cmd::DownloadUpdate => win::open(&update::releases_page(&self.cfg.repository)),
+            Cmd::DownloadUpdate => win::open(&update::releases_page()),
             Cmd::InstallUpdate => {
                 update::relaunch();
                 ctx.send_viewport_cmd(ViewportCommand::Close);

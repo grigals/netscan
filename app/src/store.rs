@@ -146,8 +146,6 @@ pub struct Config {
     pub auto_update: bool,
     /// Also pre-releases.
     pub test_versions: bool,
-    /// Where updates come from, as owner/name on GitHub.
-    pub repository: String,
     /// Sounds and tray messages only for the devices in `watch`.
     pub watch_only: bool,
     /// Only when a device joins that was never seen before. With `watch_only`, both kinds.
@@ -242,7 +240,6 @@ impl Default for Config {
             start_in_tray: false,
             auto_update: true,
             test_versions: false,
-            repository: crate::update::REPO.to_owned(),
             watch_only: false,
             new_only: false,
             watch: Vec::new(),
@@ -746,8 +743,6 @@ fn tidy(mut c: Config) -> Config {
     c.watch = watch;
     c.tint = c.tint.min(100);
     c.size = c.size.clamp(*SIZES.start(), *SIZES.end());
-    c.repository = crate::update::clean_repository(&c.repository)
-        .unwrap_or_else(|| crate::update::REPO.to_owned());
     c.mini_at = c.mini_at.filter(|at| at.iter().all(|v| v.is_finite()));
     c.text_size = if c.text_size.is_finite() {
         c.text_size.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end())
@@ -893,26 +888,23 @@ mod tests {
         let c = tidy(c);
         assert!(!c.auto_update && c.glass == Glass::Acrylic && c.mini_at.is_none());
         assert_eq!((c.watch.len(), c.tint), (1, 100));
-        assert!(
-            c.size == 100
-                && c.status_bar
-                && !c.test_versions
-                && c.repository == crate::update::REPO
-        );
+        assert!(c.size == 100 && c.status_bar && !c.test_versions);
+    }
+
+    #[test]
+    fn a_saved_update_address_is_ignored() {
+        let c =
+            parse_config(r#"{"repository": "someone/netscan", "test_versions": true}"#).unwrap();
+        let saved = serde_json::to_string(&c).unwrap();
+        assert!(c.test_versions && !saved.contains("someone"));
     }
 
     #[test]
     fn values_out_of_range_are_brought_back() {
-        let c = tidy(
-            parse_config(r#"{"size": 900, "repository": "https://example.com/a/b/../c", "speed_minutes": 1}"#).unwrap(),
-        );
+        let c = tidy(parse_config(r#"{"size": 900, "speed_minutes": 1}"#).unwrap());
         assert_eq!(
-            (c.size, c.repository.as_str(), c.speed_minutes),
-            (
-                *SIZES.end(),
-                crate::update::REPO,
-                *crate::speedtest::MINUTES.start()
-            )
+            (c.size, c.speed_minutes),
+            (*SIZES.end(), *crate::speedtest::MINUTES.start())
         );
     }
 
