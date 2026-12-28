@@ -128,6 +128,10 @@ pub struct App {
     find: String,
     note: String,
     hidden: bool,
+    /// Windows started NetScan, so the tray icon shows whatever the settings say.
+    at_startup: bool,
+    /// The window still has to go to the tray it starts in.
+    start_hidden: bool,
     /// The look has changed and is applied with the next frame.
     repaint_look: bool,
     /// Whether Windows is light or dark.
@@ -350,6 +354,7 @@ impl App {
         shot: Option<PathBuf>,
         open: Option<String>,
         typed: Option<String>,
+        at_startup: bool,
     ) -> Self {
         look(&cc.egui_ctx);
         let _ = s.ctx.set(cc.egui_ctx.clone());
@@ -360,11 +365,13 @@ impl App {
         let cfg = s.config().clone();
         use_look(&cc.egui_ctx, &cfg, shot.is_some());
         let (tell, edited) = mpsc::channel();
+        let start_hidden = shot.is_none() && (at_startup || (cfg.tray && cfg.start_in_tray));
         if shot.is_none() {
             win::start_tray(&s);
-            win::tray_show(cfg.tray);
-            if cfg.tray && cfg.start_in_tray {
-                // A minimized window goes to the tray (see `logic`), and the tray icon brings it back.
+            win::tray_show(cfg.tray || at_startup);
+            win::update_startup_command();
+            if start_hidden {
+                // Once minimized it goes to the tray (see `logic`), and the tray icon brings it back.
                 cc.egui_ctx
                     .send_viewport_cmd(ViewportCommand::Minimized(true));
             }
@@ -404,6 +411,8 @@ impl App {
             find: typed.unwrap_or_default(),
             note: String::new(),
             hidden: false,
+            at_startup,
+            start_hidden,
             zoom: 1.0,
             wheel: 0.0,
             mini: None,
@@ -487,7 +496,7 @@ impl App {
         self.repaint_look = true;
         if self.s.live {
             let _ = store::save_config(&self.cfg);
-            win::tray_show(self.cfg.tray);
+            win::tray_show(self.cfg.tray || self.at_startup);
         }
     }
 
@@ -712,9 +721,13 @@ impl App {
             Cmd::DownloadUpdate => win::open(&update::releases_page(&self.cfg.repository)),
             Cmd::InstallUpdate => {
                 update::relaunch();
+                win::quit();
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
-            Cmd::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Cmd::Exit => {
+                win::quit();
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
         }
     }
 
@@ -1021,12 +1034,14 @@ impl eframe::App for App {
         if matches!(update::status(), Status::Ready(..)) {
             self.run(ctx, Cmd::InstallUpdate);
         }
-        // With the tray icon on, minimizing means going to the tray.
-        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
-        if minimized && self.cfg.tray && !self.hidden {
+        if ctx.input(|i| i.viewport().close_requested()) && self.cfg.tray && !win::quitting() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             win::hide_main();
         }
-        self.hidden = minimized;
+        self.hidden = ctx.input(|i| i.viewport().minimized == Some(true));
+        if self.hidden && std::mem::take(&mut self.start_hidden) {
+            win::hide_main();
+        }
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {

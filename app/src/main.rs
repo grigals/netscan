@@ -83,9 +83,10 @@ fn main() -> eframe::Result {
     }
     // Made-up devices, for pictures and for the CPU and memory probe: no network scan, nothing saved.
     let demo = args.iter().any(|a| a == "--demo");
+    let at_startup = args.iter().any(|a| a == win::STARTUP_FLAG);
     // One window per user: a second start brings the first forward instead. Pictures and the
     // demo are exempt so they can run beside a real one.
-    if !demo && shot.is_none() && win::another_is_running() {
+    if !demo && shot.is_none() && win::another_is_running(!at_startup) {
         return Ok(());
     }
     let theme = if args.iter().any(|a| a == "--dark") {
@@ -131,7 +132,10 @@ fn main() -> eframe::Result {
     let result = eframe::run_native(
         "NetScan",
         options,
-        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, shared, shot, open, typed)))),
+        Box::new(move |cc| {
+            let app = ui::App::new(cc, shared, shot, open, typed, at_startup);
+            Ok(Box::new(app))
+        }),
     );
     win::tray_remove();
     keep.save();

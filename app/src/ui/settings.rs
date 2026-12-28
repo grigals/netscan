@@ -135,11 +135,7 @@ const PAGES: [(Page, char, &str, &str, bool); 14] = [
 const TITLES: [(Page, &[&str]); 14] = [
     (
         Page::General,
-        &[
-            "Start with Windows",
-            "Icon in the tray",
-            "Start in the tray",
-        ],
+        &["Start with Windows", "Close to tray", "Start in the tray"],
     ),
     (
         Page::Appearance,
@@ -560,7 +556,7 @@ impl App {
             if toggle_row(
                 ui,
                 "Start with Windows",
-                "When you sign in",
+                "When you sign in, straight to the tray",
                 &mut set.starts_with_windows,
             ) && live
             {
@@ -572,8 +568,8 @@ impl App {
         group(ui, |ui| {
             d |= toggle_row(
                 ui,
-                "Icon in the tray",
-                "Minimizing then hides the window there",
+                "Close to tray",
+                "Closing the window keeps NetScan running by the clock",
                 &mut self.cfg.tray,
             );
         });
@@ -582,7 +578,7 @@ impl App {
             let hint = if tray {
                 "Only the tray icon shows; click it to open NetScan"
             } else {
-                "Needs the icon in the tray"
+                "Needs Close to tray"
             };
             ui.add_enabled_ui(tray, |ui| {
                 d |= toggle_row(ui, "Start in the tray", hint, &mut self.cfg.start_in_tray)
