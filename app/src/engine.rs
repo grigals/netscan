@@ -1,8 +1,8 @@
 //! The scanner. It runs beside the window, so the window never waits for it.
 
 use crate::journal::{Event, Journal};
-use crate::map;
-use crate::map::site::{self, Network};
+use crate::map::site::{self, Choice, Network};
+use crate::map::{self, Edit, Loaded, Site, SiteFile};
 use crate::net::{self, Adapter, Mac};
 use crate::problems::{self, Log};
 use crate::store::{self, Config, Device, Sample};
@@ -33,6 +33,10 @@ pub struct State {
     pub network: Option<Network>,
     /// The device keys of the site the PC is at; empty while the network is not identified.
     pub site: Vec<String>,
+    /// What the network the PC is on is called, in the whole app; empty while it is not identified.
+    pub site_name: String,
+    /// A saved map that may be this network's: its file name and its name.
+    pub site_maybe: Option<(String, String)>,
     /// The list shows the devices of every network.
     pub all_networks: bool,
     /// The network the log of who answered belongs to.
@@ -296,6 +300,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
     let st = State {
         devices,
         adapter: Some(adapter),
+        site_name: "Home".into(),
         range,
         scans: 20,
         total: 254,
@@ -446,10 +451,84 @@ pub fn recheck(s: &Shared) {
 
 /// Works out again which networks make up the site, after the maps changed.
 pub fn refresh_site(s: &Shared) {
-    let network = s.state().network.clone();
-    let keys = network.map_or_else(Vec::new, |n| site::members(&map::sites(), &n));
-    s.state().site = keys;
+    let (network, adapter) = {
+        let st = s.state();
+        let adapter = st
+            .adapter
+            .as_ref()
+            .map_or(String::new(), |a| a.name.clone());
+        (st.network.clone(), adapter)
+    };
+    let (mut keys, mut name, mut maybe) = (Vec::new(), String::new(), None);
+    if let Some(network) = network {
+        let sites = map::sites();
+        let named = |stem: &str| {
+            let site = sites.iter().find(|(s, _)| s == stem);
+            site.map_or(String::new(), |(_, site)| site.name.clone())
+        };
+        keys = site::members(&sites, &network);
+        match site::choose(&sites, &network) {
+            Choice::Known(stem) => name = named(&stem),
+            Choice::Ask(stem) => maybe = Some((stem.clone(), named(&stem))),
+            Choice::New => {}
+        }
+        if name.is_empty() {
+            name = network.default_name(&adapter);
+        }
+    }
+    let mut st = s.state();
+    (st.site, st.site_name, st.site_maybe) = (keys, name, maybe);
+    drop(st);
     s.changed();
+}
+
+/// Gives the network the PC is on a name, saving its map if it has none yet. False when it could not.
+pub fn rename_network(s: &Shared, name: &str) -> bool {
+    let Some(network) = s.state().network.clone() else {
+        return false;
+    };
+    let sites = map::sites();
+    let (file, mut site) = match site::choose(&sites, &network) {
+        Choice::Known(stem) => {
+            let file = SiteFile::named(&stem);
+            // Read first: a file is only written over when its last text is known.
+            let Some(Loaded::Site(site)) = file.as_ref().map(SiteFile::load) else {
+                return false;
+            };
+            (file, site)
+        }
+        _ => {
+            let taken: Vec<String> = sites.into_iter().map(|(stem, _)| stem).collect();
+            let stem = map::unique_stem(&map::file_stem(name), &taken);
+            (SiteFile::named(&stem), Site::default())
+        }
+    };
+    let edit = Edit::RenameSite {
+        name: name.to_owned(),
+    };
+    if site.apply(edit).is_err() {
+        return false;
+    }
+    site::claim(&mut site, &network);
+    let saved = file.is_some_and(|f| f.save(&site).is_ok());
+    refresh_site(s);
+    saved
+}
+
+/// Makes a saved map the one of the network the PC is on. False when it could not.
+pub fn join_network(s: &Shared, stem: &str) -> bool {
+    let Some(network) = s.state().network.clone() else {
+        return false;
+    };
+    let mut sites = map::sites();
+    let mut saved = true;
+    for i in site::assign(&mut sites, stem, &network) {
+        let (name, changed) = &sites[i];
+        saved &= SiteFile::named(name)
+            .is_some_and(|f| matches!(f.load(), Loaded::Site(_)) && f.save(changed).is_ok());
+    }
+    refresh_site(s);
+    saved
 }
 
 /// One complete scan, on the calling thread.
@@ -478,6 +557,8 @@ pub fn scan(s: &Arc<Shared>) {
         let Some(adapter) = adapter.filter(|_| st.error.is_empty()) else {
             st.network = None;
             st.site.clear();
+            st.site_name.clear();
+            st.site_maybe = None;
             drop(st);
             s.changed();
             return;

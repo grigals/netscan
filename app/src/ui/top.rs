@@ -85,6 +85,9 @@ impl App {
                 cmds.push(Cmd::Options);
             }
             ui.add_space(8.0);
+            if self.rename_box(ui) {
+                return;
+            }
             let picker = network(ui, &snap.network);
             // `--dialog adapters` opens the menu for the picture of a check.
             let pictured = self
@@ -111,6 +114,64 @@ impl App {
         }
     }
 
+    /// The network's name being typed, in place of the picker; false when it is not.
+    fn rename_box(&mut self, ui: &mut Ui) -> bool {
+        let Some((text, focus)) = &mut self.renaming else {
+            return false;
+        };
+        let field = ui.add(
+            TextEdit::singleline(text)
+                .desired_width(ui.available_width())
+                .hint_text("Name of this network"),
+        );
+        if std::mem::take(focus) {
+            field.request_focus();
+        }
+        if field.lost_focus() {
+            // Enter keeps it; Esc or a click elsewhere leaves the name as it was.
+            let enter = ui.input(|i| i.key_pressed(Key::Enter));
+            let name = text.trim().to_owned();
+            self.renaming = None;
+            if enter && !name.is_empty() && !self.s.demo {
+                if engine::rename_network(&self.s, &name) {
+                    self.reload_map();
+                } else {
+                    self.note = "The name could not be saved.".to_owned();
+                }
+            }
+        }
+        true
+    }
+
+    /// The network's own entries in the picker: its name, and a saved map that may be its.
+    fn name_menu(&mut self, ui: &mut Ui) {
+        let (name, maybe) = {
+            let st = self.s.state();
+            (st.site_name.clone(), st.site_maybe.clone())
+        };
+        if name.is_empty() {
+            return;
+        }
+        ui.separator();
+        if ui.button("Rename this network...").clicked() {
+            self.renaming = Some((name, true));
+            ui.close();
+        }
+        if let Some((stem, known)) = maybe
+            && ui
+                .button(format!("This is \u{201c}{known}\u{201d}"))
+                .on_hover_text("Use the saved map and devices of that network here")
+                .clicked()
+        {
+            if engine::join_network(&self.s, &stem) {
+                self.reload_map();
+            } else {
+                self.note = "The map could not be saved.".to_owned();
+            }
+            ui.close();
+        }
+    }
+
     /// Picks the scanned network, the same choice as in Settings.
     fn adapter_menu(&mut self, ui: &mut Ui) {
         ui.set_min_width(250.0);
@@ -123,6 +184,7 @@ impl App {
                 ui.close();
             }
         }
+        self.name_menu(ui);
         ui.separator();
         if ui
             .button("Change IP address...")
