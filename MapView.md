@@ -129,6 +129,7 @@ Decided. A **site** is one place the PC connects to, with its own map. It belong
 - **Easy by default.** Known networks switch on their own; unknown ones need no popup.
 - **Each scan and map is locked to its site.** When the network changes, the open map changes with it and never saves into another site.
 - **Wait for the router's MAC** before choosing; a slow router is not an unknown network.
+- **One name everywhere.** The site name is the network's name in the whole app: it is shown and renamed where the adapter is picked, and the map title is the same name.
 - **Visible and reversible:** the site name is shown, with switch, rename, merge and "All sites".
 - **New means new to this site.** The first scan of a site flags nothing.
 - Wi-Fi names may need location permission on newer Windows, so they are not relied on.

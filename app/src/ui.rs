@@ -115,6 +115,8 @@ pub struct App {
     properties: Option<Properties>,
     route: Option<route::RouteWindow>,
     map: Option<map::MapWindow>,
+    /// The network's name being typed in the corner; true until the box has the keyboard.
+    renaming: Option<(String, bool)>,
     /// The last "yes, that map is this network's", so it isn't asked again.
     confirmed_site: Option<(crate::map::site::Network, String)>,
     ssh: Option<ssh::SshAsk>,
@@ -389,6 +391,7 @@ impl App {
             properties: None,
             route: None,
             map: None,
+            renaming: None,
             confirmed_site: None,
             ssh: None,
             settings: None,
@@ -826,6 +829,7 @@ impl App {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
         };
         if hit(Modifiers::NONE, Key::Escape)
+            && self.renaming.take().is_none()
             && self.ssh.take().is_none()
             && self.route.take().is_none()
             && !self.leave_map()
@@ -972,8 +976,14 @@ fn snap(st: &State) -> Snap {
                 .as_secs_f32()
                 .ceil() as u64
         }),
+        // Two spaces part the two lines of the corner.
         network: st.adapter.as_ref().map_or(String::new(), |a| {
-            format!("{}  {}/{}", a.name, net::ip_str(a.ip), a.prefix)
+            let address = format!("{}/{}", net::ip_str(a.ip), a.prefix);
+            if st.site_name.is_empty() {
+                format!("{}  {address}", a.name)
+            } else {
+                format!("{}  {} \u{b7} {address}", st.site_name, a.name)
+            }
         }),
     }
 }

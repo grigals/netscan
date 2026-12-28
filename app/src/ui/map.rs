@@ -476,16 +476,23 @@ impl App {
         self.map = Some(w);
     }
 
+    /// The map that is open reads the saved maps again, after they changed outside it.
+    pub(super) fn reload_map(&mut self) {
+        if let Some(view) = self.map.as_ref().map(|w| w.view) {
+            let mut w = self.site_window();
+            w.view = view;
+            self.map = Some(w);
+        }
+    }
+
     /// A window on the map of the network the PC is on now.
     fn site_window(&mut self) -> MapWindow {
         let network = self.s.state().network.clone();
-        let new_name = network.as_ref().map_or_else(
-            || "New map".to_owned(),
-            |n| {
-                let st = self.s.state();
-                n.default_name(st.adapter.as_ref().map_or("", |a| a.name.as_str()))
-            },
-        );
+        // The name the rest of the app shows for this network.
+        let mut new_name = self.s.state().site_name.clone();
+        if new_name.is_empty() {
+            new_name = "New map".to_owned();
+        }
         let (w, stem) = MapWindow::open(
             &self.cfg,
             network.as_ref(),
@@ -523,20 +530,12 @@ impl App {
 
     /// Makes the map on screen the one of the network the PC is on.
     fn use_for_network(&mut self, w: &mut MapWindow) {
-        let (Some(stem), Some(network)) = (w.stem.clone(), w.network.clone()) else {
+        let (Some(stem), true) = (w.stem.clone(), w.network.is_some()) else {
             return;
         };
-        let mut sites = map::sites();
-        let mut failed = false;
-        for i in site::assign(&mut sites, &stem, &network) {
-            let (name, changed) = &sites[i];
-            // Read first: a file is only written over when its last text is known.
-            failed |= SiteFile::named(name)
-                .is_none_or(|f| !matches!(f.load(), Loaded::Site(_)) || f.save(changed).is_err());
-        }
+        let saved = engine::join_network(&self.s, &stem);
         self.switch_map(w, &stem);
-        engine::refresh_site(&self.s);
-        if failed {
+        if !saved {
             w.notice = "The map could not be saved.".to_owned();
         } else {
             self.cfg.map_last_site = stem;
