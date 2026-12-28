@@ -23,9 +23,14 @@ impl Network {
         }
     }
 
-    /// What a new map of it is called until it is renamed.
-    pub fn name(&self) -> String {
-        format!("Network {}", self.subnet)
+    /// What a new map of it is called until it is renamed: the end of the router's address,
+    /// which tells two alike apart. Without a router, the adapter and the range.
+    pub fn default_name(&self, adapter: &str) -> String {
+        match (self.router, adapter.trim()) {
+            (Some([.., a, b, c]), _) => format!("Router {a:02X}-{b:02X}-{c:02X}"),
+            (None, "") => format!("Network ({})", self.subnet),
+            (None, adapter) => format!("{adapter} ({})", self.subnet),
+        }
     }
 
     /// How a device remembers having been here. A failover address needs the range beside it,
@@ -247,6 +252,14 @@ mod tests {
         ];
         assert_eq!(assign(&mut sites, "office", &network), [0, 1]);
         assert_eq!(choose(&sites, &network), Choice::Known("office".into()));
+    }
+
+    #[test]
+    fn a_new_map_is_named_after_the_router_or_else_the_adapter() {
+        let routed = at(1, Some([0x02, 0, 0, 0xab, 0x0c, 1]));
+        assert_eq!(routed.default_name("Wi-Fi"), "Router AB-0C-01");
+        assert_eq!(at(1, None).default_name("Wi-Fi"), "Wi-Fi (192.168.1.0/24)");
+        assert_eq!(at(1, None).default_name(" "), "Network (192.168.1.0/24)");
     }
 
     #[test]
