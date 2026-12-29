@@ -51,8 +51,7 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Live ping:** double-click a device for a graph with average, best, worst, jitter and lost answers
 - **Trace route** (beta): every router on the way to a device or any address, with loss and
   times per router, refreshed each second like MTR
-- **Open on a device:** its web page in your browser, or an SSH session where the device
-  answers on SSH
+- **Open on a device:** its web page in your browser, or an SSH session in a terminal
 - **Alerts:** sounds and tray messages, or your own commands (beta), when a device appears or leaves
 - **Monitored devices:** star the devices you care about, and get alerts only for those
 - **Tags:** label devices with your own coloured tags, several per device, from the right-click

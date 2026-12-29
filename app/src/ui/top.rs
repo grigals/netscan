@@ -369,11 +369,7 @@ impl App {
         item(ui, any, "Copy selected", "Ctrl+C", Cmd::Copy);
         item(ui, rows, "Select all", "Ctrl+A", Cmd::SelectAll);
         item(ui, any, "Deselect all", "Ctrl+D", Cmd::SelectNone);
-        let ssh = self
-            .rows
-            .iter()
-            .any(|r| r.dev.active && r.dev.ssh.is_some() && self.selected.contains(&r.dev.key()));
-        item(ui, ssh, "Connect with SSH...", "", Cmd::Ssh);
+        item(ui, any, "Connect with SSH", "", Cmd::Ssh);
         item(ui, any, "Wake up selected", "", Cmd::Wake);
         item(ui, any, "Forget disconnected", "", Cmd::Forget);
         let picked_new = self
