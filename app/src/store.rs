@@ -160,8 +160,6 @@ pub struct Config {
     pub tags: Vec<crate::tags::Tag>,
     /// Issues the user knows about and leaves as they are.
     pub accepted: Vec<crate::problems::Accepted>,
-    /// The user name each device was last opened with over SSH.
-    pub ssh_users: Vec<crate::ssh::SshUser>,
     pub command_new: String,
     pub command_gone: String,
     /// The activity log: written at all, and for which devices.
@@ -253,7 +251,6 @@ impl Default for Config {
             watch: Vec::new(),
             tags: Vec::new(),
             accepted: Vec::new(),
-            ssh_users: Vec::new(),
             command_new: String::new(),
             command_gone: String::new(),
             log_on: true,
@@ -720,10 +717,6 @@ fn tidy(mut c: Config) -> Config {
     c.networks
         .retain(|n| crate::networks::parse_network(&n.network).is_some());
     c.networks.truncate(crate::networks::MOST_KEPT);
-    // A name edited in by hand still has to be one the SSH client can't misread.
-    c.ssh_users.retain(|u| {
-        !u.user.is_empty() && crate::ssh::valid_user(&u.user) && net::parse_mac(&u.mac).is_some()
-    });
     // Every column exactly once, whatever the file says.
     let mut seen = Vec::new();
     c.columns.retain(|s| {

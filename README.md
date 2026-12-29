@@ -51,8 +51,7 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Live ping:** double-click a device for a graph with average, best, worst, jitter and lost answers
 - **Trace route** (beta): every router on the way to a device or any address, with loss and
   times per router, refreshed each second like MTR
-- **Open on a device:** its web page in your browser, or an SSH session where the device
-  answers on SSH
+- **Open on a device:** its web page in your browser, or an SSH session in a terminal
 - **Alerts:** sounds and tray messages, or your own commands (beta), when a device appears or leaves
 - **Monitored devices:** star the devices you care about, and get alerts only for those
 - **Tags:** label devices with your own coloured tags, several per device, from the right-click
@@ -65,7 +64,7 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Activity log:** devices joining, leaving and moving, one text file a day, kept as long as you choose
 - **Other networks:** can list further networks your router is on; scanning them is not there yet
 - **Mini monitor**: a small window in a corner with the live ping of the devices you monitor
-- **Wake-on-LAN** (beta): right-click a device and choose Wake Up to send it a magic packet
+- **Wake-on-LAN:** right-click a device and choose Wake-on-LAN to send it a magic packet
 - **Looks at home on Windows:** light and dark, your accent colour, and Acrylic or Mica glass (Windows 11 22H2 or newer)
 - **Your columns:** drag a heading to move its column, right-click it to hide or show columns
 - **Export:** text, CSV, tab-separated, HTML, XML or JSON

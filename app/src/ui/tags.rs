@@ -182,7 +182,75 @@ pub(super) struct NewTag {
     focus: bool,
 }
 
+/// A tag that is given or taken with a click: filled when the device carries it.
+fn choice(ui: &mut Ui, tag: &Tag, on: bool) -> bool {
+    let color = pal::hex(&tag.color);
+    let (mark, text, fill, edge) = if on {
+        (
+            '\u{d7}',
+            ink(color),
+            pal::alpha(color, 50),
+            pal::alpha(color, 170),
+        )
+    } else {
+        ('+', pal::muted(), Color32::TRANSPARENT, pal::line())
+    };
+    let label = RichText::new(format!("{mark} {}", tag.name))
+        .font(chip_font())
+        .color(text);
+    let button = Button::new(label).fill(fill).stroke(Stroke::new(1.0, edge));
+    let hit = ui.add(button);
+    hit.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, tag.name.as_str())
+    });
+    let tip = if on {
+        "Click to take it away"
+    } else {
+        "Click to add it"
+    };
+    hit.on_hover_text(tip).clicked()
+}
+
 impl App {
+    /// The tags of one device: all there are, to click on and off, and a field for a new one.
+    pub(super) fn device_tags(&mut self, ui: &mut Ui, mac: &Mac, name: &mut String) {
+        ui.label(RichText::new("Tags").color(pal::muted()));
+        let mut picked = None;
+        ui.horizontal_wrapped(|ui| {
+            for (i, tag) in self.cfg.tags.iter().enumerate() {
+                if choice(ui, tag, tags::carries(tag, mac)) {
+                    picked = Some(i);
+                }
+            }
+        });
+        let mut add = false;
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                TextEdit::singleline(name)
+                    .desired_width(190.0)
+                    .char_limit(tags::NAME_LONGEST)
+                    .hint_text("a new tag"),
+            );
+            let ready = tags::clean_name(name).is_some();
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            add = ui.add_enabled(ready, Button::new("Add tag")).clicked() || enter && ready;
+        });
+        if let Some(tag) = picked.and_then(|i| self.cfg.tags.get_mut(i)) {
+            tags::toggle(tag, &[*mac]);
+            self.push();
+        }
+        if add {
+            let color = next_color(&self.cfg.tags);
+            if let Some(at) = tags::add(&mut self.cfg.tags, name, &color) {
+                tags::give(&mut self.cfg.tags[at], &[*mac]);
+                name.clear();
+                self.push();
+            } else {
+                self.note = format!("No more than {} tags", tags::MOST_TAGS);
+            }
+        }
+    }
+
     /// Asks for a name and a colour for a tag of the picked devices.
     pub(super) fn ask_new_tag(&mut self) {
         let macs: Vec<Mac> = self.picked().iter().map(|d| d.mac).collect();

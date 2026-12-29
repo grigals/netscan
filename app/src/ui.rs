@@ -29,7 +29,6 @@ mod route;
 mod settings;
 #[cfg(feature = "installer")]
 pub mod setup;
-mod ssh;
 mod table;
 mod tags;
 mod top;
@@ -124,7 +123,6 @@ pub struct App {
     renaming: Option<(String, bool)>,
     /// The last "yes, that map is this network's", so it isn't asked again.
     confirmed_site: Option<(crate::map::site::Network, String)>,
-    ssh: Option<ssh::SshAsk>,
     new_tag: Option<tags::NewTag>,
     settings: Option<Settings>,
     show: Show,
@@ -413,7 +411,6 @@ impl App {
             map: None,
             renaming: None,
             confirmed_site: None,
-            ssh: None,
             new_tag: None,
             settings: None,
             show: Show::All,
@@ -490,10 +487,6 @@ impl App {
                 }
             }
             Some("route") => app.open_route(&cc.egui_ctx, net::parse_ip("203.0.113.9")),
-            Some("ssh") => {
-                let list = app.s.state().devices.clone();
-                app.ask_ssh_first(&list);
-            }
             _ => {}
         }
         app
@@ -663,7 +656,7 @@ impl App {
                     win::open(&format!("http://{}/", net::ip_str(d.ip)));
                 }
             }
-            Cmd::Ssh => self.ask_ssh(),
+            Cmd::Ssh => self.open_ssh(),
             Cmd::Wake => self.wake(),
             Cmd::Forget => {
                 let gone = std::mem::take(&mut self.selected);
@@ -789,6 +782,23 @@ impl App {
         }
     }
 
+    /// Opens a terminal with SSH to the first picked device.
+    fn open_ssh(&mut self) {
+        let Some(d) = self.picked().into_iter().next() else {
+            return;
+        };
+        // The port a server was found on, else the usual one.
+        let port = d.ssh.unwrap_or(net::SSH_PORTS[0]);
+        let opened = if self.s.demo {
+            Ok(())
+        } else {
+            crate::ssh::open(d.ip, port)
+        };
+        if let Err(e) = opened {
+            self.note = e.text().to_owned();
+        }
+    }
+
     /// Sends a Wake-on-LAN packet to each selected device.
     fn wake(&mut self) {
         let list = self.picked();
@@ -860,7 +870,6 @@ impl App {
             || self.settings.is_some()
             || self.route.is_some()
             || self.map.is_some()
-            || self.ssh.is_some()
             || self.new_tag.is_some();
         let hit = |m: Modifiers, k: Key| {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
@@ -868,7 +877,6 @@ impl App {
         if hit(Modifiers::NONE, Key::Escape)
             && self.renaming.take().is_none()
             && self.new_tag.take().is_none()
-            && self.ssh.take().is_none()
             && self.route.take().is_none()
             && !self.leave_map()
         {
@@ -962,7 +970,6 @@ impl App {
     fn dialogs(&mut self, ctx: &egui::Context) {
         self.properties_dialog(ctx);
         self.route_dialog(ctx);
-        self.ssh_dialog(ctx);
         self.new_tag_dialog(ctx);
     }
 
