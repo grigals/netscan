@@ -239,7 +239,14 @@ impl App {
         }
         if self.show == Show::New && self.counts[Show::New as usize] > 0 {
             ui.add_space(6.0);
-            if nav(ui, ic::SEEN, "Mark all as seen", Tail::Nothing, false, None) {
+            if nav(
+                ui,
+                ic::SEEN,
+                "Mark all as known",
+                Tail::Nothing,
+                false,
+                None,
+            ) {
                 cmds.push(Cmd::AllSeen);
             }
         }
@@ -367,8 +374,7 @@ impl App {
             .iter()
             .any(|r| r.dev.active && r.dev.ssh.is_some() && self.selected.contains(&r.dev.key()));
         item(ui, ssh, "Connect with SSH...", "", Cmd::Ssh);
-        let wake = item(ui, any, "Wake up selected", "", Cmd::Wake);
-        beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));
+        item(ui, any, "Wake up selected", "", Cmd::Wake);
         item(ui, any, "Forget disconnected", "", Cmd::Forget);
         let picked_new = self
             .rows
@@ -381,10 +387,10 @@ impl App {
         let accepted = !self.cfg.accepted.is_empty();
         let new = self.counts[Show::New as usize] > 0;
         ui.separator();
-        ui.menu_button("Seen and issues", |ui| {
+        ui.menu_button("Known and issues", |ui| {
             tighten(ui);
-            item(ui, picked_new, "Mark selected as seen", "", Cmd::Seen);
-            item(ui, new, "Mark new devices as seen", "", Cmd::AllSeen);
+            item(ui, picked_new, "Mark selected as known", "", Cmd::Seen);
+            item(ui, new, "Mark new devices as known", "", Cmd::AllSeen);
             item(ui, issues, "Accept issues of selected", "", Cmd::Accept);
             item(
                 ui,
