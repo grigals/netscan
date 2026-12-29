@@ -43,8 +43,6 @@ pub struct MapWindow {
     zoom: f32,
     /// Fit to the window with the next frame.
     fit: bool,
-    /// The map changed shape: fit again if that left a card out of sight.
-    reshaped: bool,
     selected: Option<NodeId>,
     /// What is typed in the search box over the list of devices.
     search: String,
@@ -353,7 +351,6 @@ impl MapWindow {
             pan: Vec2::ZERO,
             zoom: 1.0,
             fit: true,
-            reshaped: false,
             selected: None,
             search: String::new(),
             details: None,
@@ -730,7 +727,6 @@ impl App {
             }
         }
         if changed {
-            w.reshaped = true;
             self.save_map(w);
         }
     }
@@ -1910,16 +1906,6 @@ fn canvas(
         StrokeKind::Inside,
     );
 
-    if std::mem::take(&mut w.reshaped) {
-        let now = View {
-            origin: rect.center() + w.pan,
-            z: w.zoom,
-        };
-        w.fit |= !placed
-            .cards
-            .iter()
-            .all(|c| rect.contains_rect(view_rect(&now, c)));
-    }
     if w.fit && !placed.cards.is_empty() {
         let b = placed.bounds;
         let (bw, bh) = (
