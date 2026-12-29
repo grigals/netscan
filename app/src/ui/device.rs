@@ -119,6 +119,8 @@ fn summary(v: &[Option<u32>]) -> Summary {
 pub struct Properties {
     key: RowKey,
     user: String,
+    /// The name of a tag being made.
+    new_tag: String,
     live: Live,
 }
 
@@ -137,6 +139,7 @@ impl Properties {
         Properties {
             key: d.key(),
             user: d.user.clone(),
+            new_tag: String::new(),
             live,
         }
     }
@@ -260,6 +263,8 @@ impl App {
                                 }
                             });
                         });
+                        ui.add_space(8.0);
+                        card(ui, |ui| self.device_tags(ui, &dev.mac, &mut p.new_tag));
                     });
             });
         if watch {
