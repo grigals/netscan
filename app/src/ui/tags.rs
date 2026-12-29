@@ -187,7 +187,7 @@ fn choice(ui: &mut Ui, tag: &Tag, on: bool) -> bool {
     let color = pal::hex(&tag.color);
     let (mark, text, fill, edge) = if on {
         (
-            '\u{2713}',
+            '\u{d7}',
             ink(color),
             pal::alpha(color, 50),
             pal::alpha(color, 170),
