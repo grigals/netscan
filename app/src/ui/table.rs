@@ -267,7 +267,7 @@ impl App {
                  open ports and devices that move show up here."
             } else if self.show == Show::New && self.find.trim().is_empty() {
                 "No new devices. One that was never seen before shows up here until you open it \
-                 or mark it as seen."
+                 or mark it as known."
             } else if self.show != Show::All || !self.find.trim().is_empty() {
                 "Nothing matches."
             } else if self.s.state().scanning {
@@ -643,10 +643,10 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mu
     widgets::beta(ui.painter(), route.right_center() - vec2(6.0, 0.0));
     item(ui, active, "Open In Web Browser", "", Cmd::Browser);
     item(ui, ssh, "Connect With SSH...", "", Cmd::Ssh);
-    let wake = item(ui, true, "Wake Up (Wake-on-LAN)", "", Cmd::Wake);
-    widgets::beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));
+    item(ui, true, "Wake Up", "", Cmd::Wake);
     ui.separator();
     tags::menu(ui, tag_items, cmds);
+    copy_menu(ui, cmds);
     let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
         if ui
             .add_enabled(on, Button::new(text).shortcut_text(key))
@@ -657,9 +657,6 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mu
         }
     };
     ui.separator();
-    item(ui, true, "Copy IP Address", "", Cmd::CopyIp);
-    item(ui, true, "Copy MAC Address", "", Cmd::CopyMac);
-    item(ui, true, "Copy Selected Items", "Ctrl+C", Cmd::Copy);
     item(ui, true, "Save Selected Items...", "Ctrl+S", Cmd::Save);
     item(
         ui,
@@ -692,8 +689,8 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mu
         Cmd::WatchIp,
     );
     ui.separator();
-    item(ui, fresh, "Mark as Seen", "", Cmd::Seen);
-    item(ui, any_new, "Mark All New as Seen", "", Cmd::AllSeen);
+    item(ui, fresh, "Mark as Known", "", Cmd::Seen);
+    item(ui, any_new, "Mark All New as Known", "", Cmd::AllSeen);
     if let Some(kind) = issue {
         ui.separator();
         let text = format!("Accept Issue: {}", kind.title());
@@ -701,6 +698,23 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mu
     }
     ui.separator();
     item(ui, !active, "Forget This Device", "", Cmd::Forget);
+}
+
+/// The Copy submenu of the list.
+fn copy_menu(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
+    ui.menu_button("Copy", |ui| {
+        ui.set_min_width(200.0);
+        for (text, key, c) in [
+            ("IP Address", "", Cmd::CopyIp),
+            ("MAC Address", "", Cmd::CopyMac),
+            ("Selected Items", "Ctrl+C", Cmd::Copy),
+        ] {
+            if ui.add(Button::new(text).shortcut_text(key)).clicked() {
+                cmds.push(c);
+                ui.close();
+            }
+        }
+    });
 }
 
 /// One line of text in a cell, cut with "..." when it doesn't fit.

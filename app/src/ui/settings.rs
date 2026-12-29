@@ -1425,7 +1425,7 @@ impl App {
                     d |= toggle_row(
                         ui,
                         "New devices",
-                        "Until they are opened or marked as seen",
+                        "Until they are opened or marked as known",
                         &mut self.cfg.log_new,
                     );
                     row(
