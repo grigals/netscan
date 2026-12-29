@@ -1,5 +1,5 @@
 //! Looks for a newer release on GitHub once a day. Only when asked to it downloads the
-//! installer, checks it, and runs it when the program closes.
+//! installer, checks it, closes the program and runs it.
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,22 @@ pub enum Status {
     Failed(String),
 }
 
+/// The earlier releases that can be gone back to. Asked for only when the user wants the list.
+#[derive(Clone)]
+pub enum Older {
+    Unasked,
+    Asking,
+    Known(Vec<Earlier>),
+    Failed(String),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Earlier {
+    pub tag: String,
+    pub test: bool,
+}
+
+static OLDER: Mutex<Older> = Mutex::new(Older::Unasked);
 static STATUS: Mutex<Status> = Mutex::new(Status::Idle);
 static BUSY: AtomicBool = AtomicBool::new(false);
 /// Counts the changes of where updates come from.
@@ -47,48 +63,24 @@ pub fn progress() -> f32 {
     (ARRIVED.load(Ordering::Relaxed) as f64 / expected as f64).clamp(0.0, 1.0) as f32
 }
 
-/// Where updates come from, and which ones count.
+/// Which releases count. They always come from `REPO`: an address that could be edited could
+/// point the program at someone else's installer.
 #[derive(Clone, PartialEq)]
 pub struct Source {
-    pub repo: String,
     pub test_versions: bool,
 }
 
 impl Source {
     pub fn of(cfg: &crate::store::Config) -> Self {
         Source {
-            repo: cfg.repository.clone(),
             test_versions: cfg.test_versions,
         }
-    }
-
-    /// A matching checksum only proves the file is the one published beside it, not that the
-    /// publisher is us, so releases from another address are shown but never installed.
-    pub fn may_install(&self) -> bool {
-        self.repo.eq_ignore_ascii_case(REPO)
     }
 }
 
 /// Can the newer version be downloaded and installed here, rather than only shown?
-pub fn can_install(source: &Source) -> bool {
-    installed() && source.may_install()
-}
-
-/// Accepts "owner/name" and a pasted GitHub address; gives owner/name.
-pub fn clean_repository(text: &str) -> Option<String> {
-    const LONGEST: usize = 100;
-    let text = text.trim().trim_end_matches('/');
-    let text = text.strip_prefix("https://").unwrap_or(text);
-    let text = text.strip_prefix("github.com/").unwrap_or(text);
-    let (owner, name) = text.strip_suffix(".git").unwrap_or(text).split_once('/')?;
-    let good = |part: &str| {
-        (1..=LONGEST).contains(&part.len())
-            && !part.starts_with('.')
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-    };
-    (good(owner) && good(name)).then(|| format!("{owner}/{name}"))
+pub fn can_install() -> bool {
+    installed()
 }
 
 #[derive(Deserialize)]
@@ -113,8 +105,8 @@ pub fn status() -> Status {
     STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-pub fn releases_page(repo: &str) -> String {
-    format!("https://github.com/{repo}/releases")
+pub fn releases_page() -> String {
+    format!("https://github.com/{REPO}/releases")
 }
 
 /// Major, minor, patch, then whether it is final and the number of the test version:
@@ -187,18 +179,80 @@ pub fn check_now(ctx: eframe::egui::Context, source: Source) {
 /// Gets the newer version that was found.
 pub fn download_now(ctx: eframe::egui::Context, source: Source) {
     std::thread::spawn(move || {
-        work(&ctx, |tell| match newest(releases(&source)?, &source) {
-            Some(rel) => fetch(&rel, &source, tell),
-            None => Ok(Status::UpToDate),
+        work(&ctx, |tell| {
+            match newest(releases(source.test_versions)?, &source) {
+                Some(rel) => fetch(&rel, tell),
+                None => Ok(Status::UpToDate),
+            }
         });
     });
 }
 
 fn check(ctx: &eframe::egui::Context, source: &Source) {
     work(ctx, |_| {
-        Ok(newest(releases(source)?, source)
+        Ok(newest(releases(source.test_versions)?, source)
             .map_or(Status::UpToDate, |rel| Status::Available(rel.tag_name)))
     });
+}
+
+pub fn older() -> Older {
+    OLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn set_older(older: Older) {
+    *OLDER.lock().unwrap_or_else(|e| e.into_inner()) = older;
+}
+
+pub fn list_older(ctx: eframe::egui::Context) {
+    set_older(Older::Asking);
+    std::thread::spawn(move || {
+        set_older(match releases(true) {
+            Ok(list) => Older::Known(earlier(list)),
+            Err(e) => Older::Failed(e),
+        });
+        ctx.request_repaint();
+    });
+}
+
+/// The releases before this program that have an installer to check and run, newest first.
+fn earlier(list: Vec<Release>) -> Vec<Earlier> {
+    let here = version(env!("CARGO_PKG_VERSION"));
+    let mut found: Vec<_> = list
+        .into_iter()
+        .filter(|r| !r.draft && version(&r.tag_name).is_some_and(|v| Some(v) < here))
+        .filter(|r| {
+            [setup_name(&r.tag_name).as_str(), SUMS]
+                .iter()
+                .all(|name| r.assets.iter().any(|a| a.name == *name))
+        })
+        .map(|r| Earlier {
+            tag: r.tag_name,
+            test: r.prerelease,
+        })
+        .collect();
+    found.sort_by_key(|r| std::cmp::Reverse(version(&r.tag)));
+    found
+}
+
+/// Gets the release the user picked, to be installed like an update.
+pub fn download_version(ctx: eframe::egui::Context, tag: String) {
+    std::thread::spawn(move || {
+        work(&ctx, |tell| {
+            let rel = releases(true)?
+                .into_iter()
+                .find(|r| !r.draft && r.tag_name == tag)
+                .ok_or(format!("{tag} is no longer published"))?;
+            fetch(&rel, tell)
+        });
+    });
+}
+
+pub fn version_page(tag: &str) -> String {
+    format!("{}/tag/{tag}", releases_page())
+}
+
+fn setup_name(tag: &str) -> String {
+    format!("NetScan-Setup-{}.exe", tag.trim_start_matches('v'))
 }
 
 /// The newest release that counts, if it is newer than this program.
@@ -228,11 +282,8 @@ fn work(ctx: &eframe::egui::Context, job: impl Fn(&dyn Fn(Status)) -> Result<Sta
     BUSY.store(false, Ordering::Release);
 }
 
-fn fetch(rel: &Release, source: &Source, tell: &dyn Fn(Status)) -> Result<Status, String> {
-    if !source.may_install() {
-        return Err("updates from another address are only shown, not installed".into());
-    }
-    let want = format!("NetScan-Setup-{}.exe", rel.tag_name.trim_start_matches('v'));
+fn fetch(rel: &Release, tell: &dyn Fn(Status)) -> Result<Status, String> {
+    let want = setup_name(&rel.tag_name);
     let asset = |name: &str| {
         rel.assets
             .iter()
@@ -240,7 +291,7 @@ fn fetch(rel: &Release, source: &Source, tell: &dyn Fn(Status)) -> Result<Status
             .ok_or(format!("the release has no {name}"))
     };
     let (setup, sums) = (asset(&want)?, asset(SUMS)?);
-    if !(from_there(setup, source) && from_there(sums, source)) {
+    if !(from_there(setup) && from_there(sums)) {
         return Err("the release points somewhere else".into());
     }
     tell(Status::Downloading(rel.tag_name.clone()));
@@ -265,8 +316,8 @@ fn fetch(rel: &Release, source: &Source, tell: &dyn Fn(Status)) -> Result<Status
 }
 
 /// Is the file kept where the release is?
-fn from_there(asset: &Asset, source: &Source) -> bool {
-    let home = format!("https://github.com/{}/releases/download/", source.repo);
+fn from_there(asset: &Asset) -> bool {
+    let home = format!("https://github.com/{REPO}/releases/download/");
     asset
         .browser_download_url
         .get(..home.len())
@@ -289,7 +340,7 @@ fn checksum(file: &Path) -> Option<String> {
 }
 
 #[cfg(not(feature = "self-update"))]
-fn releases(_source: &Source) -> Result<Vec<Release>, String> {
+fn releases(_all: bool) -> Result<Vec<Release>, String> {
     Err("this build does not update itself".into())
 }
 
@@ -316,21 +367,14 @@ fn agent() -> ureq::Agent {
 }
 
 #[cfg(feature = "self-update")]
-fn releases(source: &Source) -> Result<Vec<Release>, String> {
-    // The list has the test versions too.
-    let what = if source.test_versions {
-        "?per_page=20"
-    } else {
-        "/latest"
-    };
-    let url = format!(
-        "https://api.github.com/repos/{}/releases{what}",
-        source.repo
-    );
+fn releases(all: bool) -> Result<Vec<Release>, String> {
+    // The list has the test versions and the earlier releases too.
+    let what = if all { "?per_page=50" } else { "/latest" };
+    let url = format!("https://api.github.com/repos/{REPO}/releases{what}");
     let text = match agent().get(&url).call() {
         Ok(mut r) => r.body_mut().read_to_string().map_err(|e| e.to_string())?,
         Err(ureq::Error::StatusCode(404)) => {
-            return Err("no releases were found at that GitHub address".into());
+            return Err("no releases were found on GitHub".into());
         }
         Err(e) => return Err(e.to_string()),
     };
@@ -420,42 +464,11 @@ mod tests {
     }
 
     #[test]
-    fn a_github_address_is_owner_and_name() {
-        for good in [
-            "grigals/netscan",
-            " https://github.com/grigals/netscan/ ",
-            "github.com/grigals/netscan.git",
-        ] {
-            assert_eq!(clean_repository(good).as_deref(), Some("grigals/netscan"));
-        }
-        for bad in [
-            "",
-            "netscan",
-            "a/b/c",
-            "a/../b",
-            "https://example.com/a/b",
-            "http://github.com/a/b",
-            "a/b?x",
-            "a b/c",
-            "a/..",
-        ] {
-            assert_eq!(clean_repository(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
     fn test_versions_count_only_when_asked_for() {
         let text = r#"[{"tag_name":"v999.2.0","draft":true,"assets":[]},{"tag_name":"v999.1.0","prerelease":true,"assets":[]},
             {"tag_name":"v999.0.0","assets":[]},{"tag_name":"v0.0.1","assets":[]}]"#;
         let pick = |test_versions| {
-            newest(
-                parse(text).unwrap(),
-                &Source {
-                    repo: REPO.into(),
-                    test_versions,
-                },
-            )
-            .map(|r| r.tag_name)
+            newest(parse(text).unwrap(), &Source { test_versions }).map(|r| r.tag_name)
         };
         assert_eq!(
             (pick(false).as_deref(), pick(true).as_deref()),
@@ -470,16 +483,12 @@ mod tests {
 
     #[test]
     fn files_from_elsewhere_are_refused() {
-        let source = Source {
-            repo: "grigals/netscan".into(),
-            test_versions: false,
-        };
         let text = |url: &str| {
             format!(
                 r#"{{"tag_name":"v1.0.0","assets":[{{"name":"a","size":1,"browser_download_url":"{url}"}}]}}"#
             )
         };
-        let ok = |url: &str| from_there(&parse(&text(url)).unwrap()[0].assets[0], &source);
+        let ok = |url: &str| from_there(&parse(&text(url)).unwrap()[0].assets[0]);
         assert!(ok(
             "https://github.com/Grigals/NetScan/releases/download/v1.0.0/a"
         ));
@@ -493,24 +502,33 @@ mod tests {
     }
 
     #[test]
-    fn updates_from_another_address_are_only_shown() {
-        let from = |repo: &str| Source {
-            repo: repo.into(),
-            test_versions: false,
+    fn only_earlier_releases_with_an_installer_can_be_gone_back_to() {
+        let release = |tag: &str, draft: bool, files: &[&str]| {
+            let assets = files
+                .iter()
+                .map(|f| format!(r#"{{"name":"{f}","size":1,"browser_download_url":""}}"#))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(r#"{{"tag_name":"{tag}","draft":{draft},"assets":[{assets}]}}"#)
         };
-        assert!(from(REPO).may_install() && from("Grigals/NetScan").may_install());
-        assert!(!from("someone/netscan").may_install());
-        let rel = parse(r#"{"tag_name":"v999.0.0","assets":[]}"#)
-            .unwrap()
-            .remove(0);
-        let err = fetch(&rel, &from("someone/netscan"), &|_| {
-            panic!("nothing may be downloaded")
-        })
-        .err();
-        assert_eq!(
-            err.as_deref(),
-            Some("updates from another address are only shown, not installed")
+        let full = |tag: &str, draft| release(tag, draft, &[&setup_name(tag), SUMS]);
+        let text = format!(
+            "[{}]",
+            [
+                full("v0.0.1", false),
+                full("v0.0.2", false),
+                full("v0.0.3", true),
+                release("v0.0.4", false, &[SUMS]),
+                full("v999.0.0", false),
+                full(concat!("v", env!("CARGO_PKG_VERSION")), false),
+            ]
+            .join(",")
         );
+        let tags: Vec<_> = earlier(parse(&text).unwrap())
+            .into_iter()
+            .map(|r| r.tag)
+            .collect();
+        assert_eq!(tags, ["v0.0.2", "v0.0.1"]);
     }
 
     #[test]
@@ -547,17 +565,9 @@ mod tests {
     #[ignore = "needs the internet"]
     #[cfg(feature = "self-update")]
     fn github_answers() {
-        let source = Source {
-            repo: "cli/cli".into(),
-            test_versions: false,
-        };
-        let r = releases(&source).unwrap().remove(0);
-        let a = r
-            .assets
-            .iter()
-            .find(|a| a.name.ends_with("checksums.txt"))
-            .unwrap();
-        assert!(from_there(a, &source));
+        let r = releases(false).unwrap().remove(0);
+        let a = r.assets.iter().find(|a| a.name == SUMS).unwrap();
+        assert!(from_there(a));
         let f = std::env::temp_dir().join("netscan-update-test.txt");
         download(a, &f).unwrap();
         assert_eq!(std::fs::metadata(&f).unwrap().len(), a.size);

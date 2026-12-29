@@ -1,10 +1,13 @@
 //! The scanner. It runs beside the window, so the window never waits for it.
 
 use crate::journal::{Event, Journal};
-use crate::map::site::Network;
+use crate::map::site::{self, Choice, Network};
+use crate::map::{self, Edit, Loaded, Site, SiteFile};
 use crate::net::{self, Adapter, Mac};
 use crate::problems::{self, Log};
+use crate::saved::{self, Saved, Viewing};
 use crate::store::{self, Config, Device, Sample};
+use crate::tags::Tag;
 use crate::win::Change;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -30,6 +33,16 @@ pub struct State {
     pub adapter: Option<Adapter>,
     /// The network the PC is on; none until its router has answered.
     pub network: Option<Network>,
+    /// The device keys of the site the PC is at; empty while the network is not identified.
+    pub site: Vec<String>,
+    /// What the network the PC is on is called, in the whole app; empty while it is not identified.
+    pub site_name: String,
+    /// A saved map that may be this network's: its file name and its name.
+    pub site_maybe: Option<(String, String)>,
+    /// The list shows this saved network instead of the one the PC is on.
+    pub viewing: Option<Viewing>,
+    /// The network the log of who answered belongs to.
+    logged: Option<String>,
     pub range: (u32, u32),
     pub scanning: bool,
     pub done: usize,
@@ -65,6 +78,36 @@ pub struct Shared {
     orders: Mutex<Sender<Order>>,
     names: Mutex<Sender<(Mac, u32, u32)>>,
     pub journal: Mutex<Journal>,
+}
+
+impl State {
+    /// Belongs to where the PC is now.
+    pub fn on_site(&self, d: &Device) -> bool {
+        self.site.is_empty() || d.nets.iter().any(|n| self.site.contains(n))
+    }
+
+    /// The network the PC is on is now known: what that means for the devices.
+    fn arrive(&mut self, network: &Network) {
+        let key = network.key();
+        // A list saved before networks were noted belongs to the first one found.
+        if self.devices.iter().all(|d| d.nets.is_empty()) {
+            let (lo, hi) = self.range;
+            for d in self
+                .devices
+                .iter_mut()
+                .filter(|d| (lo..=hi).contains(&d.ip))
+            {
+                d.join(&key);
+            }
+        }
+        // The first look at a network finds nothing "new".
+        self.baseline = self.devices.iter().any(|d| d.on(Some(&key)));
+        if self.logged.as_ref() != Some(&key) {
+            // Another network's answers would look like a changed router.
+            self.log = Log::default();
+            self.logged = Some(key);
+        }
+    }
 }
 
 impl Shared {
@@ -230,6 +273,8 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
             ports: Vec::new(),
             // The router and the little server take SSH, so the menu can be shown.
             ssh: matches!(host, 1 | 20).then_some(net::SSH_PORTS[0]),
+            nets: Vec::new(),
+            tags: Vec::new(),
         };
         for k in 0..store::HISTORY as u32 {
             d.push_sample(if misses >> k & 1 == 1 {
@@ -247,6 +292,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
         .take(2)
         .map(|d| net::mac_str(&d.mac))
         .collect();
+    let sample_tags: Vec<Mac> = devices.iter().map(|d| d.mac).collect();
     let adapter = Adapter {
         name: "Ethernet".into(),
         ip: base + 10,
@@ -258,6 +304,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
     let st = State {
         devices,
         adapter: Some(adapter),
+        site_name: "Home".into(),
         range,
         scans: 20,
         total: 254,
@@ -266,7 +313,11 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
     };
     Arc::new(Shared {
         state: Mutex::new(st),
-        config: Mutex::new(Config { watch, ..config }),
+        config: Mutex::new(Config {
+            watch,
+            tags: demo_tags(&sample_tags),
+            ..config
+        }),
         generation: AtomicU64::new(1),
         stop: AtomicBool::new(false),
         ctx: OnceLock::new(),
@@ -276,6 +327,30 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
         names: Mutex::new(names),
         journal: Mutex::default(),
     })
+}
+
+/// Made-up tags for pictures, on the devices with these places in the sample.
+fn demo_tags(macs: &[Mac]) -> Vec<Tag> {
+    let made: [(&str, &str, &[usize]); 3] = [
+        ("server", "#3CCB9B", &[0, 2]),
+        ("iot", "#F2A65A", &[2, 5, 7]),
+        ("family", "#9B7BFF", &[3, 4]),
+    ];
+    made.into_iter()
+        .map(|(name, color, places)| {
+            let mut tag = Tag {
+                name: name.to_owned(),
+                color: color.to_owned(),
+                devices: Vec::new(),
+            };
+            let on: Vec<Mac> = places
+                .iter()
+                .filter_map(|i| macs.get(*i).copied())
+                .collect();
+            crate::tags::give(&mut tag, &on);
+            tag
+        })
+        .collect()
 }
 
 /// Two made-up problems, so pictures of the list show some.
@@ -406,6 +481,166 @@ pub fn recheck(s: &Shared) {
     s.changed();
 }
 
+/// Works out again which networks make up the site, after the maps changed.
+pub fn refresh_site(s: &Shared) {
+    let (network, adapter) = {
+        let st = s.state();
+        let adapter = st
+            .adapter
+            .as_ref()
+            .map_or(String::new(), |a| a.name.clone());
+        (st.network.clone(), adapter)
+    };
+    let (mut keys, mut name, mut maybe) = (Vec::new(), String::new(), None);
+    if let Some(network) = network {
+        let sites = map::sites();
+        let named = |stem: &str| {
+            let site = sites.iter().find(|(s, _)| s == stem);
+            site.map_or(String::new(), |(_, site)| site.name.clone())
+        };
+        keys = site::members(&sites, &network);
+        match site::choose(&sites, &network) {
+            Choice::Known(stem) => name = named(&stem),
+            Choice::Ask(stem) => maybe = Some((stem.clone(), named(&stem))),
+            Choice::New => {}
+        }
+        if name.is_empty() {
+            name = network.default_name(&adapter);
+        }
+    }
+    let mut st = s.state();
+    (st.site, st.site_name, st.site_maybe) = (keys, name, maybe);
+    drop(st);
+    s.changed();
+}
+
+/// The saved networks, the one the PC is on first.
+pub fn saved_networks(s: &Shared) -> Vec<Saved> {
+    if s.demo {
+        return saved::demo();
+    }
+    let sites = map::sites();
+    let st = s.state();
+    let here = st.network.as_ref().map(Network::key);
+    saved::list(&st.devices, &sites, here.as_deref())
+}
+
+/// Shows the devices of one saved network in the list.
+pub fn view_network(s: &Shared, network: &Saved) {
+    s.state().viewing = (!network.here).then(|| Viewing {
+        name: network.name.clone(),
+        keys: network.keys.clone(),
+    });
+    s.changed();
+}
+
+/// Names a saved network, saving its map if it has none yet. False when it could not.
+pub fn rename_saved(s: &Shared, network: &Saved, name: &str) -> bool {
+    if !s.live {
+        return false;
+    }
+    if network.map.is_none() && network.here {
+        return rename_network(s, name);
+    }
+    let (file, mut site) = match &network.map {
+        Some(stem) => {
+            let file = SiteFile::named(stem);
+            let Some(Loaded::Site(site)) = file.as_ref().map(SiteFile::load) else {
+                return false;
+            };
+            (file, site)
+        }
+        None => {
+            let taken: Vec<String> = map::sites().into_iter().map(|(stem, _)| stem).collect();
+            let stem = map::unique_stem(&map::file_stem(name), &taken);
+            let site = Site {
+                matches: saved::matches_of(&network.keys),
+                ..Site::default()
+            };
+            (SiteFile::named(&stem), site)
+        }
+    };
+    let edit = Edit::RenameSite {
+        name: name.to_owned(),
+    };
+    if site.apply(edit).is_err() {
+        return false;
+    }
+    let done = file.is_some_and(|f| f.save(&site).is_ok());
+    refresh_site(s);
+    done
+}
+
+/// Removes a saved network: its map, and the devices seen nowhere else. False when the map
+/// could not be put away, and then nothing is removed.
+pub fn forget_network(s: &Shared, network: &Saved) -> bool {
+    if !s.live {
+        return false;
+    }
+    if let Some(stem) = &network.map
+        && !SiteFile::named(stem).is_some_and(|f| f.put_away().is_ok())
+    {
+        return false;
+    }
+    {
+        let mut st = s.state();
+        saved::forget(&mut st.devices, &network.keys);
+        st.viewing = None;
+    }
+    refresh_site(s);
+    s.save();
+    true
+}
+
+/// Gives the network the PC is on a name, saving its map if it has none yet. False when it could not.
+pub fn rename_network(s: &Shared, name: &str) -> bool {
+    let Some(network) = s.state().network.clone() else {
+        return false;
+    };
+    let sites = map::sites();
+    let (file, mut site) = match site::choose(&sites, &network) {
+        Choice::Known(stem) => {
+            let file = SiteFile::named(&stem);
+            // Read first: a file is only written over when its last text is known.
+            let Some(Loaded::Site(site)) = file.as_ref().map(SiteFile::load) else {
+                return false;
+            };
+            (file, site)
+        }
+        _ => {
+            let taken: Vec<String> = sites.into_iter().map(|(stem, _)| stem).collect();
+            let stem = map::unique_stem(&map::file_stem(name), &taken);
+            (SiteFile::named(&stem), Site::default())
+        }
+    };
+    let edit = Edit::RenameSite {
+        name: name.to_owned(),
+    };
+    if site.apply(edit).is_err() {
+        return false;
+    }
+    site::claim(&mut site, &network);
+    let saved = file.is_some_and(|f| f.save(&site).is_ok());
+    refresh_site(s);
+    saved
+}
+
+/// Makes a saved map the one of the network the PC is on. False when it could not.
+pub fn join_network(s: &Shared, stem: &str) -> bool {
+    let Some(network) = s.state().network.clone() else {
+        return false;
+    };
+    let mut sites = map::sites();
+    let mut saved = true;
+    for i in site::assign(&mut sites, stem, &network) {
+        let (name, changed) = &sites[i];
+        saved &= SiteFile::named(name)
+            .is_some_and(|f| matches!(f.load(), Loaded::Site(_)) && f.save(changed).is_ok());
+    }
+    refresh_site(s);
+    saved
+}
+
 /// One complete scan, on the calling thread.
 pub fn scan(s: &Arc<Shared>) {
     let cfg = s.config().clone();
@@ -431,6 +666,9 @@ pub fn scan(s: &Arc<Shared>) {
         st.error = error;
         let Some(adapter) = adapter.filter(|_| st.error.is_empty()) else {
             st.network = None;
+            st.site.clear();
+            st.site_name.clear();
+            st.site_maybe = None;
             drop(st);
             s.changed();
             return;
@@ -457,8 +695,17 @@ pub fn scan(s: &Arc<Shared>) {
     }
     // A router that has not answered yet is not an unknown network: wait for the next scan.
     let router = adapter.gateway.and_then(|g| net::arp(g, &adapter));
-    s.state().network = (adapter.gateway.is_none() || router.is_some())
+    let here = (adapter.gateway.is_none() || router.is_some())
         .then(|| Network::new(adapter.ip, adapter.prefix, router));
+    {
+        let mut st = s.state();
+        if let Some(network) = &here {
+            st.arrive(network);
+        }
+        st.network = here.clone();
+    }
+    refresh_site(s);
+    let key = here.map(|n| n.key());
     s.changed();
     let start = Instant::now();
     if (lo..=hi).contains(&adapter.ip) {
@@ -501,9 +748,15 @@ pub fn scan(s: &Arc<Shared>) {
             }
         }
         if !stopped {
-            record(&mut st.devices, n, (lo, hi), adapter.gateway);
+            record(
+                &mut st.devices,
+                n,
+                (lo, hi),
+                adapter.gateway,
+                key.as_deref(),
+            );
             for d in st.devices.iter_mut().filter(|d| d.active && d.seen != n) {
-                let here = (lo..=hi).contains(&d.ip);
+                let here = (lo..=hi).contains(&d.ip) && d.on(key.as_deref());
                 // Phones doze and Wi-Fi drops packets: a few silent scans aren't a goodbye.
                 if here && d.missed < GONE_AFTER {
                     continue;
@@ -608,10 +861,15 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
             .filter(|d| d.mac == mac)
             .map(|d| d.last)
             .max();
+        let key = st.network.as_ref().map(Network::key);
+        // New means new to this network.
+        let here_before = st
+            .devices
+            .iter()
+            .any(|d| d.mac == mac && d.on(key.as_deref()));
         let i = match st.devices.iter().position(|d| d.mac == mac && d.ip == ip) {
             Some(i) => i,
             None => {
-                let moved = st.devices.iter().any(|d| d.mac == mac);
                 st.devices.push(Device {
                     mac,
                     ip,
@@ -633,15 +891,19 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
                     problem: None,
                     ports: Vec::new(),
                     ssh: None,
+                    nets: Vec::new(),
+                    tags: Vec::new(),
                 });
-                let i = st.devices.len() - 1;
-                if st.baseline && !moved && mac != adapter.mac {
-                    st.devices[i].fresh = true;
-                    new = Some(i);
-                }
-                i
+                st.devices.len() - 1
             }
         };
+        if st.baseline && !here_before && mac != adapter.mac {
+            st.devices[i].fresh = true;
+            new = Some(i);
+        }
+        if let Some(key) = &key {
+            st.devices[i].join(key);
+        }
         st.log.answered(n, ip, mac);
         let d = &mut st.devices[i];
         if d.seen != n {
@@ -711,15 +973,26 @@ fn unheard(
 }
 
 /// Notes how each device seen in this session did in a finished scan.
-fn record(list: &mut [Device], n: u64, (lo, hi): (u32, u32), gateway: Option<u32>) {
+fn record(
+    list: &mut [Device],
+    n: u64,
+    (lo, hi): (u32, u32),
+    gateway: Option<u32>,
+    network: Option<&str>,
+) {
     // When even the router was silent the trouble is most likely here, so that scan
     // says nothing about the others. A router that stays away stops counting as active.
     let blind = list.iter().any(|d| {
-        Some(d.ip) == gateway && (lo..=hi).contains(&d.ip) && d.active && d.seen > 0 && d.seen != n
+        Some(d.ip) == gateway
+            && d.on(network)
+            && (lo..=hi).contains(&d.ip)
+            && d.active
+            && d.seen > 0
+            && d.seen != n
     });
     for d in list
         .iter_mut()
-        .filter(|d| d.seen > 0 && (lo..=hi).contains(&d.ip))
+        .filter(|d| d.seen > 0 && (lo..=hi).contains(&d.ip) && d.on(network))
     {
         let here = d.seen == n;
         if !here {
@@ -766,7 +1039,12 @@ fn merge_moved(list: &mut Vec<Device>, n: u64) -> Vec<(Mac, u32, u32)> {
     while i < list.len() {
         let old = &list[i];
         let target = if old.seen != n {
-            list.iter().position(|d| d.mac == old.mac && d.seen == n)
+            // The same hardware on another network is not a move.
+            list.iter().position(|d| {
+                d.mac == old.mac
+                    && d.seen == n
+                    && (old.nets.is_empty() || old.nets.iter().any(|k| d.on(Some(k))))
+            })
         } else {
             None
         };
@@ -778,6 +1056,9 @@ fn merge_moved(list: &mut Vec<Device>, n: u64) -> Vec<(Mac, u32, u32)> {
         let d = &mut list[if t > i { t - 1 } else { t }];
         moves.push((d.mac, old.ip, d.ip));
         d.first = d.first.min(old.first);
+        for k in &old.nets {
+            d.join(k);
+        }
         d.fresh |= old.fresh;
         d.count = d.count.saturating_add(old.count);
         if d.history.is_empty() {
@@ -854,6 +1135,7 @@ mod tests {
             name: String::new(),
             info: String::new(),
             user: user.into(),
+            tags: Vec::new(),
             first: 10 + ip as u64,
             last: 20,
             count,
@@ -869,6 +1151,7 @@ mod tests {
             problem: None,
             ports: Vec::new(),
             ssh: None,
+            nets: Vec::new(),
         }
     }
 
@@ -908,7 +1191,7 @@ mod tests {
                 v[1].seen = n;
                 v[1].missed = 0;
             }
-            record(&mut v, n, (1, 9), None);
+            record(&mut v, n, (1, 9), None, None);
             assert_eq!(v[1].unstable(), n >= 5);
         }
         assert_eq!(
@@ -920,7 +1203,7 @@ mod tests {
             (Some(50), 1, None)
         );
         for n in 11..=60 {
-            record(&mut v, n, (1, 9), None);
+            record(&mut v, n, (1, 9), None, None);
         }
         assert_eq!(
             (v[1].history.len(), v[1].reliability(), v[1].missed),
@@ -931,14 +1214,14 @@ mod tests {
     #[test]
     fn scans_without_the_router_do_not_count() {
         let mut v = vec![dev(1, 1, 1, ""), dev(2, 1, 1, "")];
-        record(&mut v, 2, (1, 9), Some(1));
+        record(&mut v, 2, (1, 9), Some(1), None);
         assert!(v.iter().all(|d| d.history.is_empty() && d.missed == 1));
         v[0].active = false; // gone for good: the others count again
-        record(&mut v, 3, (1, 9), Some(1));
+        record(&mut v, 3, (1, 9), Some(1), None);
         assert_eq!(v[1].history, [Sample::Miss]);
         // Not seen in this session: no score at all.
         let mut old = [dev(3, 0, 1, "")];
-        record(&mut old, 3, (1, 9), None);
+        record(&mut old, 3, (1, 9), None, None);
         assert_eq!(old[0].reliability(), None);
     }
 
@@ -946,7 +1229,7 @@ mod tests {
     fn new_columns_sit_after_the_maker() {
         let c: Vec<_> = store::default_columns().iter().map(|c| c.col).collect();
         assert_eq!(
-            c[3..7],
+            c[4..8],
             [
                 store::Col::Company,
                 store::Col::Ping,
@@ -1005,5 +1288,33 @@ mod tests {
         };
         let (_, (lo, hi), e) = plan(&c);
         assert!(lo > hi && !e.is_empty());
+    }
+
+    #[test]
+    fn the_same_device_on_another_network_is_not_a_move() {
+        let at = |ip: u32, seen: u64, net: &str| {
+            let mut d = start_demo().state().devices[1].clone();
+            (d.ip, d.seen) = (ip, seen);
+            d.nets = vec![net.to_owned()];
+            d
+        };
+        let mut list = vec![at(1, 0, "home"), at(2, 3, "cafe")];
+        assert!(merge_moved(&mut list, 3).is_empty());
+        assert_eq!(list.len(), 2);
+        record(&mut list, 4, (0, 9), None, Some("cafe"));
+        assert_eq!((list[0].missed, list[1].missed), (0, 1));
+    }
+
+    #[test]
+    fn a_list_saved_before_networks_joins_the_first_one_found() {
+        let s = start_demo();
+        let mut st = s.state();
+        let network = Network::new(st.devices[0].ip, 24, None);
+        st.arrive(&network);
+        let key = network.key();
+        assert!(st.devices.iter().all(|d| d.on(Some(&key))));
+        let other = Network::new(0x0a00_0001, 8, None);
+        st.arrive(&other);
+        assert!(!st.baseline);
     }
 }

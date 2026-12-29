@@ -2,10 +2,13 @@
 
 use super::widgets::*;
 use super::*;
+use crate::engine;
 use crate::journal;
 use crate::networks::Finder;
+use crate::saved::Saved;
 use crate::speedtest;
 use crate::store::{Glass, NetworkSetup, Theme};
+use crate::tags;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -15,6 +18,7 @@ pub enum Page {
     Scanning,
     Notifications,
     Watch,
+    Tags,
     Commands,
     Log,
     Map,
@@ -27,7 +31,7 @@ pub enum Page {
 /// Page, icon, name, what it is for, and whether it is still hardly tested. The order is the
 /// one all grigals apps share: General, Appearance, the app's own pages, Shortcuts, Backup and
 /// files, Updates, About.
-const PAGES: [(Page, char, &str, &str, bool); 13] = [
+const PAGES: [(Page, char, &str, &str, bool); 14] = [
     (
         Page::General,
         ic::SETTINGS,
@@ -68,6 +72,13 @@ const PAGES: [(Page, char, &str, &str, bool); 13] = [
         ic::STAR,
         "Monitored devices",
         "The devices you care about",
+        false,
+    ),
+    (
+        Page::Tags,
+        ic::TAG,
+        "Tags",
+        "Your own labels for devices",
         false,
     ),
     (
@@ -122,14 +133,10 @@ const PAGES: [(Page, char, &str, &str, bool); 13] = [
 ];
 
 /// The settings that can be looked for. The keys of the Shortcuts page come from `KEYS`.
-const TITLES: [(Page, &[&str]); 13] = [
+const TITLES: [(Page, &[&str]); 14] = [
     (
         Page::General,
-        &[
-            "Start with Windows",
-            "Icon in the tray",
-            "Start in the tray",
-        ],
+        &["Start with Windows", "Close to tray", "Start in the tray"],
     ),
     (
         Page::Appearance,
@@ -165,6 +172,7 @@ const TITLES: [(Page, &[&str]); 13] = [
             "Scan when NetScan starts",
             "Keep scanning in the background",
             "Time between scans",
+            "Known networks",
         ],
     ),
     (
@@ -180,6 +188,7 @@ const TITLES: [(Page, &[&str]); 13] = [
         Page::Watch,
         &["Alert me about monitored devices", "IP or MAC address"],
     ),
+    (Page::Tags, &["Add a tag"]),
     (
         Page::Commands,
         &["A new device appears", "A device disconnects"],
@@ -207,6 +216,7 @@ const TITLES: [(Page, &[&str]); 13] = [
         &[
             "Colour cards by VLAN",
             "Show devices that are away",
+            "Show tags on cards",
             "Ask every",
             "Down after",
         ],
@@ -221,7 +231,7 @@ const TITLES: [(Page, &[&str]); 13] = [
         &[
             "Check automatically",
             "Include test versions",
-            "GitHub address",
+            "Install another version",
         ],
     ),
     (
@@ -239,14 +249,15 @@ const TITLES: [(Page, &[&str]); 13] = [
 
 /// The size of a text field in a row, as in the other apps.
 const FIELD_WIDTH: f32 = 200.0;
-const FIELD_HEIGHT: f32 = 30.0;
+const OLDER_WIDTH: f32 = 140.0;
 
 /// What a key does, and the key; a line without a key starts a group.
-const KEYS: [(&str, &str); 20] = [
+const KEYS: [(&str, &str); 21] = [
     ("Devices", ""),
     ("Scan / stop", "F5 / F8"),
     ("Open a device", "Enter, F2 or Alt+Enter"),
     ("Monitor a device", "Ctrl+T"),
+    ("Tag the selected devices", "Ctrl+G"),
     ("Select all / none", "Ctrl+A / Ctrl+D"),
     ("Copy whole rows", "Ctrl+C"),
     ("Save the selected devices", "Ctrl+S"),
@@ -283,6 +294,22 @@ fn look_for(what: &str) -> Vec<(Page, &'static str)> {
         .collect()
 }
 
+/// The range, the size and when it was last seen.
+fn about_network(n: &Saved) -> String {
+    let mut parts = Vec::new();
+    if !n.range.is_empty() {
+        parts.push(n.range.clone());
+    }
+    parts.push(match n.devices {
+        1 => "1 device".to_owned(),
+        count => format!("{count} devices"),
+    });
+    if let Some((day, _)) = win::stamp(n.last).filter(|_| n.last > 0) {
+        parts.push(format!("last seen {day}"));
+    }
+    parts.join("  \u{00b7}  ")
+}
+
 /// Where a found network came from.
 fn found_how(n: &NetworkSetup) -> String {
     if n.from_routes {
@@ -301,8 +328,14 @@ pub struct Settings {
     command_new: String,
     command_gone: String,
     watch: String,
-    /// The GitHub address while it is typed.
-    repo: String,
+    /// The name of a tag being added.
+    new_tag: String,
+    /// The tag being renamed, and what is typed so far.
+    tag_name: Option<(usize, String)>,
+    /// Delete was clicked once on this tag and waits to be confirmed.
+    deleting_tag: Option<usize>,
+    /// The earlier version picked in the list.
+    older: String,
     pub(super) find: String,
     find_focus: bool,
     /// A colour is being chosen; it is saved when the pointer is let go.
@@ -317,6 +350,20 @@ pub struct Settings {
     clearing: bool,
     /// Looking for other networks, while it lasts.
     finder: Option<Finder>,
+    networks: Vec<Saved>,
+    /// The number of scans when the networks were listed; a later one lists them again.
+    listed: Option<u64>,
+    /// The network being renamed or about to be forgotten.
+    asking: Option<Asking>,
+    /// The last rename or forget did not work.
+    failed: bool,
+    /// Go back to the devices after this frame.
+    leave: bool,
+}
+
+enum Asking {
+    Name { at: usize, text: String },
+    Forget { at: usize },
 }
 
 impl App {
@@ -334,7 +381,10 @@ impl App {
             command_new: self.cfg.command_new.clone(),
             command_gone: self.cfg.command_gone.clone(),
             watch: String::new(),
-            repo: self.cfg.repository.clone(),
+            new_tag: String::new(),
+            tag_name: None,
+            deleting_tag: None,
+            older: String::new(),
             find: String::new(),
             find_focus: false,
             colouring: false,
@@ -343,6 +393,11 @@ impl App {
             log_bytes: if self.s.live { journal::total() } else { 0 },
             clearing: false,
             finder: None,
+            networks: Vec::new(),
+            listed: None,
+            asking: None,
+            failed: false,
+            leave: false,
         };
         if set.from.trim().is_empty() || set.to.trim().is_empty() {
             let (lo, hi) = self.s.state().range;
@@ -363,7 +418,8 @@ impl App {
     /// Leaving the page also takes over text that is still being typed.
     pub(super) fn close_settings(&mut self) {
         if let Some(mut set) = self.settings.take() {
-            let dirty = self.take_commands(&set) | self.take_range(&mut set);
+            let dirty =
+                self.take_commands(&set) | self.take_range(&mut set) | self.take_tag_name(&mut set);
             if dirty {
                 self.apply();
             }
@@ -478,6 +534,7 @@ impl App {
                                 Page::Scanning => self.scanning(ui, &mut set),
                                 Page::Notifications => self.notifications(ui, &mut set),
                                 Page::Watch => self.watch_list(ui, &mut set),
+                                Page::Tags => self.tag_list(ui, &mut set),
                                 Page::Commands => self.commands(ui, &mut set),
                                 Page::Log => self.activity_log(ui, &mut set),
                                 Page::Map => self.map_settings(ui),
@@ -492,11 +549,15 @@ impl App {
             },
         );
         if was != set.page {
-            dirty |= self.take_commands(&set) | self.take_range(&mut set);
+            (set.listed, set.asking, set.failed) = (None, None, false);
+            set.deleting_tag = None;
+            dirty |=
+                self.take_commands(&set) | self.take_range(&mut set) | self.take_tag_name(&mut set);
         }
         if dirty {
             self.apply();
         }
+        back |= set.leave;
         self.settings = Some(set);
         if back {
             self.close_settings();
@@ -511,7 +572,7 @@ impl App {
             if toggle_row(
                 ui,
                 "Start with Windows",
-                "When you sign in",
+                "When you sign in, straight to the tray",
                 &mut set.starts_with_windows,
             ) && live
             {
@@ -523,8 +584,8 @@ impl App {
         group(ui, |ui| {
             d |= toggle_row(
                 ui,
-                "Icon in the tray",
-                "Minimizing then hides the window there",
+                "Close to tray",
+                "Closing the window keeps NetScan running by the clock",
                 &mut self.cfg.tray,
             );
         });
@@ -533,7 +594,7 @@ impl App {
             let hint = if tray {
                 "Only the tray icon shows; click it to open NetScan"
             } else {
-                "Needs the icon in the tray"
+                "Needs Close to tray"
             };
             ui.add_enabled_ui(tray, |ui| {
                 d |= toggle_row(ui, "Start in the tray", hint, &mut self.cfg.start_in_tray)
@@ -607,7 +668,7 @@ impl App {
     fn updates(&mut self, ui: &mut Ui, set: &mut Settings, cmds: &mut Vec<Cmd>) -> bool {
         let mut d = false;
         ui.spacing_mut().item_spacing.y = 8.0;
-        let can_install = update::can_install(&update::Source::of(&self.cfg));
+        let can_install = update::can_install();
         card(ui, |ui| update_card(ui, can_install, cmds));
         let cfg = &mut self.cfg;
         group(ui, |ui| {
@@ -626,45 +687,10 @@ impl App {
                 &mut cfg.test_versions,
             )
         });
-        group(ui, |ui| {
-            row(
-                ui,
-                "GitHub address",
-                "Where releases are published, as owner/name",
-                |ui| {
-                    let clean = update::clean_repository(&set.repo);
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                    let (glyph, c) = if clean.is_some() {
-                        (ic::ONLINE, pal::green())
-                    } else {
-                        (ic::WARN, pal::dark_amber())
-                    };
-                    icon_at(ui.painter(), r.center(), glyph, 14.0, c);
-                    let field = TextEdit::singleline(&mut set.repo)
-                        .desired_width(FIELD_WIDTH)
-                        .min_size(vec2(FIELD_WIDTH, FIELD_HEIGHT))
-                        .hint_text(update::REPO);
-                    if ui.add(field).lost_focus() {
-                        if let Some(repo) = clean {
-                            d |= repo != cfg.repository;
-                            cfg.repository = repo;
-                        }
-                        set.repo = cfg.repository.clone();
-                    }
-                },
-            );
-        });
-        if !update::Source::of(cfg).may_install() {
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(
-                    pal::dark_amber(),
-                    "Updates from another address are shown, never installed.",
-                );
-                if ui.link("Use the usual one").clicked() {
-                    cfg.repository = update::REPO.to_owned();
-                    set.repo = cfg.repository.clone();
-                    d = true;
-                }
+        if cfg!(feature = "self-update") {
+            let (tests, live) = (cfg.test_versions, self.s.live);
+            group(ui, |ui| {
+                older_row(ui, &mut set.older, tests, can_install, live)
             });
         }
         muted(
@@ -914,7 +940,102 @@ impl App {
                 );
             }
         });
+        section(ui, "Known networks");
+        d |= self.saved_list(ui, set);
         d
+    }
+
+    /// Every network seen, to look at, name or forget.
+    fn saved_list(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
+        let scans = self.s.state().scans;
+        // Not while a row is being worked on: its place in the list must not change.
+        if set.listed != Some(scans) && set.asking.is_none() {
+            set.networks = engine::saved_networks(&self.s);
+            set.listed = Some(scans);
+        }
+        let mut done = None;
+        let mut view = None;
+        group(ui, |ui| {
+            let count = format!("{} seen", set.networks.len());
+            row(ui, "Networks seen", &count, |_| {});
+            for (i, n) in set.networks.iter().enumerate() {
+                let title = if n.here {
+                    format!("{}  (this network)", n.name)
+                } else {
+                    n.name.clone()
+                };
+                let about = about_network(n);
+                // A row in its own scope does not know that others stand above it.
+                divider(ui);
+                ui.push_id(i, |ui| match &mut set.asking {
+                    Some(Asking::Name { at, text }) if *at == i => {
+                        row(ui, &title, &about, |ui| {
+                            if button(ui, None, "Cancel", Look::Secondary).clicked() {
+                                done = Some(None);
+                            }
+                            let save = button(ui, Some(ic::SAVE), "Save", Look::Primary).clicked();
+                            let field = ui.add(
+                                TextEdit::singleline(text)
+                                    .desired_width(FIELD_WIDTH)
+                                    .hint_text("name"),
+                            );
+                            let enter =
+                                field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                            if (save || enter) && !text.trim().is_empty() {
+                                done = Some(Some(engine::rename_saved(&self.s, n, text)));
+                            }
+                        });
+                    }
+                    Some(Asking::Forget { at }) if *at == i => {
+                        let warning = "Removes its map and the devices seen only here";
+                        row(ui, &title, warning, |ui| {
+                            if button(ui, None, "Cancel", Look::Secondary).clicked() {
+                                done = Some(None);
+                            }
+                            if button(ui, Some(ic::DELETE), "Forget now", Look::Primary).clicked() {
+                                done = Some(Some(engine::forget_network(&self.s, n)));
+                            }
+                        });
+                    }
+                    _ => row(ui, &title, &about, |ui| {
+                        if button(ui, Some(ic::DELETE), "Forget...", Look::Secondary).clicked() {
+                            set.asking = Some(Asking::Forget { at: i });
+                        }
+                        if button(ui, Some(ic::EDIT), "Rename", Look::Secondary).clicked() {
+                            set.asking = Some(Asking::Name {
+                                at: i,
+                                text: n.name.clone(),
+                            });
+                        }
+                        if button(ui, Some(ic::ALL), "View devices", Look::Secondary).clicked() {
+                            view = Some(i);
+                        }
+                    }),
+                });
+            }
+        });
+        if set.failed {
+            ui.colored_label(pal::red(), "That could not be saved.");
+        }
+        muted(
+            ui,
+            "A forgotten network comes back when this PC is on it again.",
+        );
+        if let Some(result) = done {
+            (set.asking, set.listed) = (None, None);
+            set.failed = result == Some(false);
+            // An open map would save the old one again.
+            self.map = None;
+            self.built = None;
+            ui.ctx().request_repaint();
+        }
+        if let Some(n) = view.and_then(|i| set.networks.get(i)) {
+            engine::view_network(&self.s, n);
+            self.built = None;
+            self.show = Show::All;
+            set.leave = true;
+        }
+        false
     }
 
     fn notifications(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
@@ -1081,6 +1202,111 @@ impl App {
         d
     }
 
+    /// Takes the typed name, unless it is empty or another tag has it.
+    fn take_tag_name(&mut self, set: &mut Settings) -> bool {
+        let Some((at, name)) = set.tag_name.take() else {
+            return false;
+        };
+        let before = self.cfg.tags.get(at).map(|t| t.name.clone());
+        tags::rename(&mut self.cfg.tags, at, &name)
+            && before != self.cfg.tags.get(at).map(|t| t.name.clone())
+    }
+
+    fn tag_list(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
+        let mut d = false;
+        muted(
+            ui,
+            "Right-click devices in the list and choose Tags to give or take them.",
+        );
+        ui.add_space(8.0);
+        group(ui, |ui| {
+            row(ui, "Add a tag", "", |ui| {
+                let name = tags::clean_name(&set.new_tag);
+                let add = ui.add_enabled(name.is_some(), Button::new("Add")).clicked();
+                let r = ui.add(
+                    TextEdit::singleline(&mut set.new_tag)
+                        .desired_width(170.0)
+                        .char_limit(tags::NAME_LONGEST)
+                        .hint_text("such as server or iot"),
+                );
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                if add || enter && name.is_some() {
+                    let color = super::tags::next_color(&self.cfg.tags);
+                    d |= tags::add(&mut self.cfg.tags, &set.new_tag, &color).is_some();
+                    set.new_tag.clear();
+                }
+            });
+        });
+        section(ui, "Your tags");
+        let mut delete = None;
+        let mut leaving = false;
+        group(ui, |ui| {
+            if self.cfg.tags.is_empty() {
+                row(ui, "Nothing yet", "", |_| {});
+            }
+            for i in 0..self.cfg.tags.len() {
+                let tag = &self.cfg.tags[i];
+                let typed = set.tag_name.as_ref().filter(|(at, _)| *at == i);
+                let mut name = typed.map_or_else(|| tag.name.clone(), |(_, t)| t.clone());
+                let taken = tags::position(&self.cfg.tags, name.trim()).is_some_and(|o| o != i);
+                let hint = match tag.devices.len() {
+                    _ if taken => "Another tag has this name".to_owned(),
+                    1 => "1 device".to_owned(),
+                    n => format!("{n} devices"),
+                };
+                let title = tag.name.clone();
+                ui.push_id(("tag", i), |ui| {
+                    row(ui, &title, &hint, |ui| {
+                        let sure = set.deleting_tag == Some(i);
+                        let label = if sure { "Really delete" } else { "Delete" };
+                        if ui.button(label).clicked() {
+                            if sure {
+                                delete = Some(i);
+                            } else {
+                                set.deleting_tag = Some(i);
+                            }
+                        }
+                        let r = ui
+                            .add(
+                                TextEdit::singleline(&mut name)
+                                    .desired_width(150.0)
+                                    .char_limit(tags::NAME_LONGEST),
+                            )
+                            .on_hover_text("Rename");
+                        r.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::TextInput,
+                                true,
+                                "Name of the tag",
+                            )
+                        });
+                        if r.changed() {
+                            set.tag_name = Some((i, name.clone()));
+                        }
+                        leaving |= r.lost_focus();
+                        let (picked, other) =
+                            super::tags::color_choice(ui, &mut self.cfg.tags[i].color);
+                        d |= picked;
+                        set.colouring |= other;
+                    });
+                });
+            }
+        });
+        if leaving {
+            d |= self.take_tag_name(set);
+        }
+        if let Some(i) = delete {
+            self.cfg.tags.remove(i);
+            (set.tag_name, set.deleting_tag) = (None, None);
+            d = true;
+        }
+        if set.colouring && !ui.input(|i| i.pointer.any_down()) {
+            set.colouring = false;
+            d = true;
+        }
+        d
+    }
+
     fn commands(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         let mut left = false;
         group(ui, |ui| {
@@ -1129,6 +1355,12 @@ impl App {
                 "Show devices that are away",
                 "Faded, so the map keeps its shape",
                 &mut self.cfg.map_show_unseen,
+            );
+            d |= toggle_row(
+                ui,
+                "Show tags on cards",
+                "The tags of a device, in their colours",
+                &mut self.cfg.map_show_tags,
             );
         });
         section(ui, "Live ping");
@@ -1612,7 +1844,7 @@ pub(super) fn update_view(status: &Status, can_install: bool) -> UpdateView {
             ic::DOWNLOAD,
             pal::accent(),
             format!("Downloading {v}"),
-            format!("You have {here}"),
+            "NetScan restarts to install it".to_owned(),
         ),
         Status::Ready(v, _) => (
             ic::ONLINE,
@@ -1629,7 +1861,7 @@ pub(super) fn update_view(status: &Status, can_install: bool) -> UpdateView {
     };
     let action = match status {
         Status::Available(_) if can_install => {
-            Some((ic::DOWNLOAD, "Download", Cmd::DownloadUpdate))
+            Some((ic::DOWNLOAD, "Update now", Cmd::DownloadUpdate))
         }
         Status::Available(_) => Some((ic::OPEN, "Open the download page", Cmd::DownloadUpdate)),
         Status::Ready(..) => Some((ic::SYNC, "Install now", Cmd::InstallUpdate)),
@@ -1703,6 +1935,62 @@ fn update_card(ui: &mut Ui, can_install: bool, cmds: &mut Vec<Cmd>) {
         // The bytes arrive without anyone asking the window to redraw.
         ui.ctx().request_repaint_after(Duration::from_millis(100));
     }
+}
+
+/// Going back to an earlier release. The list is fetched only when it is opened.
+fn older_row(ui: &mut Ui, picked: &mut String, tests: bool, can_install: bool, live: bool) {
+    let older = update::older();
+    row(
+        ui,
+        "Install another version",
+        "Older ones lack later fixes and may ignore newer settings",
+        |ui| {
+            let (glyph, text) = if can_install {
+                (ic::DOWNLOAD, "Install")
+            } else {
+                (ic::OPEN, "Open page")
+            };
+            let chosen = !picked.is_empty();
+            let clicked = ui
+                .add_enabled_ui(chosen, |ui| {
+                    button(ui, Some(glyph), text, Look::Secondary).clicked()
+                })
+                .inner;
+            if clicked && can_install {
+                update::download_version(ui.ctx().clone(), picked.clone());
+            } else if clicked {
+                win::open(&update::version_page(picked));
+            }
+            let shown = if chosen { picked.as_str() } else { "Choose" };
+            let list = egui::ComboBox::from_id_salt("older")
+                .width(OLDER_WIDTH)
+                .selected_text(shown)
+                .show_ui(ui, |ui| match &older {
+                    update::Older::Unasked | update::Older::Asking => {
+                        ui.label("Looking\u{2026}");
+                    }
+                    update::Older::Failed(e) => {
+                        ui.label(e);
+                    }
+                    update::Older::Known(list) => {
+                        let mut any = false;
+                        for r in list.iter().filter(|r| tests || !r.test) {
+                            ui.selectable_value(picked, r.tag.clone(), &r.tag);
+                            any = true;
+                        }
+                        if !any {
+                            ui.label("No earlier version");
+                        }
+                    }
+                });
+            // Asked when it is opened, and again after a failure.
+            let ask = matches!(older, update::Older::Unasked) && list.inner.is_some()
+                || matches!(older, update::Older::Failed(_)) && list.response.clicked();
+            if ask && live {
+                update::list_older(ui.ctx().clone());
+            }
+        },
+    );
 }
 
 /// The box that looks for a setting; only its icon where the side list is small.
@@ -1991,8 +2279,10 @@ mod tests {
                     && (!titles.is_empty() || *page == Page::Keys)
             );
             for title in *titles {
+                let as_row = bare(&format!("(ui, \"{title}\","));
+                let as_heading = bare(&format!("section(ui, \"{title}\")"));
                 assert!(
-                    code.contains(&bare(&format!("(ui, \"{title}\","))),
+                    code.contains(&as_row) || code.contains(&as_heading),
                     "{title}"
                 );
             }

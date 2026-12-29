@@ -85,6 +85,9 @@ impl App {
                 cmds.push(Cmd::Options);
             }
             ui.add_space(8.0);
+            if self.rename_box(ui) {
+                return;
+            }
             let picker = network(ui, &snap.network);
             // `--dialog adapters` opens the menu for the picture of a check.
             let pictured = self
@@ -111,6 +114,64 @@ impl App {
         }
     }
 
+    /// The network's name being typed, in place of the picker; false when it is not.
+    fn rename_box(&mut self, ui: &mut Ui) -> bool {
+        let Some((text, focus)) = &mut self.renaming else {
+            return false;
+        };
+        let field = ui.add(
+            TextEdit::singleline(text)
+                .desired_width(ui.available_width())
+                .hint_text("Name of this network"),
+        );
+        if std::mem::take(focus) {
+            field.request_focus();
+        }
+        if field.lost_focus() {
+            // Enter keeps it; Esc or a click elsewhere leaves the name as it was.
+            let enter = ui.input(|i| i.key_pressed(Key::Enter));
+            let name = text.trim().to_owned();
+            self.renaming = None;
+            if enter && !name.is_empty() && !self.s.demo {
+                if engine::rename_network(&self.s, &name) {
+                    self.reload_map();
+                } else {
+                    self.note = "The name could not be saved.".to_owned();
+                }
+            }
+        }
+        true
+    }
+
+    /// The network's own entries in the picker: its name, and a saved map that may be its.
+    fn name_menu(&mut self, ui: &mut Ui) {
+        let (name, maybe) = {
+            let st = self.s.state();
+            (st.site_name.clone(), st.site_maybe.clone())
+        };
+        if name.is_empty() {
+            return;
+        }
+        ui.separator();
+        if ui.button("Rename this network...").clicked() {
+            self.renaming = Some((name, true));
+            ui.close();
+        }
+        if let Some((stem, known)) = maybe
+            && ui
+                .button(format!("This is \u{201c}{known}\u{201d}"))
+                .on_hover_text("Use the saved map and devices of that network here")
+                .clicked()
+        {
+            if engine::join_network(&self.s, &stem) {
+                self.reload_map();
+            } else {
+                self.note = "The map could not be saved.".to_owned();
+            }
+            ui.close();
+        }
+    }
+
     /// Picks the scanned network, the same choice as in Settings.
     fn adapter_menu(&mut self, ui: &mut Ui) {
         ui.set_min_width(250.0);
@@ -123,6 +184,7 @@ impl App {
                 ui.close();
             }
         }
+        self.name_menu(ui);
         ui.separator();
         if ui
             .button("Change IP address...")
@@ -161,6 +223,18 @@ impl App {
                 self.map = None;
                 self.show = show;
                 self.built = None;
+            }
+        }
+        let viewing = self.s.state().viewing.as_ref().map(|v| v.name.clone());
+        if let Some(name) = viewing {
+            ui.add_space(6.0);
+            let hint = format!("Showing {name}");
+            if nav(ui, ic::BACK, "This network", Tail::Nothing, false, None) {
+                self.s.state().viewing = None;
+                self.built = None;
+            }
+            if !self.cfg.side_small {
+                muted(ui, &hint);
             }
         }
         if self.show == Show::New && self.counts[Show::New as usize] > 0 {
@@ -226,7 +300,7 @@ impl App {
             }
             ui.add_space(4.0);
             let more = icon_button(ui, true, ic::MORE, "More");
-            egui::Popup::menu(&more).show(|ui| self.more_menu(ui, cmds, snap.scanning));
+            egui::Popup::menu(&more).show(|ui| self.more_menu(ui, cmds));
             let tip = if self.cfg.compact {
                 "Roomy list (Ctrl+L)"
             } else {
@@ -267,10 +341,11 @@ impl App {
         });
     }
 
-    fn more_menu(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>, scanning: bool) {
+    fn more_menu(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         let any = !self.selected.is_empty();
         let rows = !self.rows.is_empty();
         ui.set_min_width(250.0);
+        tighten(ui);
         let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
             let r = ui.add_enabled(on, Button::new(text).shortcut_text(key));
             if r.clicked() {
@@ -280,9 +355,6 @@ impl App {
             // Where it went, so a mark can follow it.
             r.rect
         };
-        item(ui, !scanning, "Start scanning", "F5", Cmd::Start);
-        item(ui, scanning, "Stop scanning", "F8", Cmd::Stop);
-        ui.separator();
         item(ui, any, "Device details", "Enter", Cmd::Properties);
         let route = item(ui, true, "Trace route...", "", Cmd::Route);
         beta(ui.painter(), route.right_center() - vec2(6.0, 0.0));
@@ -302,50 +374,36 @@ impl App {
             .rows
             .iter()
             .any(|r| r.dev.fresh && self.selected.contains(&r.dev.key()));
-        item(ui, picked_new, "Mark selected as seen", "", Cmd::Seen);
         let issues = self
             .rows
             .iter()
             .any(|r| r.dev.problem.is_some() && self.selected.contains(&r.dev.key()));
-        item(ui, issues, "Accept issues of selected", "", Cmd::Accept);
-        item(
-            ui,
-            !self.cfg.accepted.is_empty(),
-            "Show accepted issues again",
-            "",
-            Cmd::UnacceptAll,
-        );
-        item(
-            ui,
-            self.counts[Show::New as usize] > 0,
-            "Mark new devices as seen",
-            "",
-            Cmd::AllSeen,
-        );
+        let accepted = !self.cfg.accepted.is_empty();
+        let new = self.counts[Show::New as usize] > 0;
         ui.separator();
-        item(ui, any, "Save selected...", "Ctrl+S", Cmd::Save);
-        item(ui, rows, "Save list...", "", Cmd::SaveAll);
-        item(ui, rows, "Report of the list", "", Cmd::Report);
-        item(ui, any, "Report of selected", "", Cmd::ReportSelected);
+        ui.menu_button("Seen and issues", |ui| {
+            tighten(ui);
+            item(ui, picked_new, "Mark selected as seen", "", Cmd::Seen);
+            item(ui, new, "Mark new devices as seen", "", Cmd::AllSeen);
+            item(ui, issues, "Accept issues of selected", "", Cmd::Accept);
+            item(
+                ui,
+                accepted,
+                "Show accepted issues again",
+                "",
+                Cmd::UnacceptAll,
+            );
+        });
+        ui.menu_button("Save and report", |ui| {
+            tighten(ui);
+            item(ui, any, "Save selected...", "Ctrl+S", Cmd::Save);
+            item(ui, rows, "Save list...", "", Cmd::SaveAll);
+            item(ui, rows, "Report of the list", "", Cmd::Report);
+            item(ui, any, "Report of selected", "", Cmd::ReportSelected);
+        });
         ui.separator();
         item(ui, true, "Choose columns...", "", Cmd::Columns);
-        item(ui, rows, "Fit columns", "Ctrl+E", Cmd::AutoSize);
-        item(
-            ui,
-            true,
-            if self.cfg.compact {
-                "Roomy list"
-            } else {
-                "Compact list"
-            },
-            "Ctrl+L",
-            Cmd::Compact,
-        );
-        item(ui, true, "Larger text", "Ctrl+Plus", Cmd::Bigger);
-        item(ui, true, "Smaller text", "Ctrl+Minus", Cmd::Smaller);
-        item(ui, true, "Usual text size", "Ctrl+0", Cmd::UsualSize);
         ui.separator();
-        item(ui, true, "Small or wide side list", "Ctrl+B", Cmd::Side);
         item(ui, true, "Mini monitor", "Ctrl+M", Cmd::Mini);
         item(ui, true, "Monitored devices", "", Cmd::Watch);
         item(ui, true, "Settings", "F9", Cmd::Options);
@@ -389,6 +447,17 @@ impl App {
         });
     }
 }
+
+/// Lower rows than elsewhere, so the long menu stays short.
+fn tighten(ui: &mut Ui) {
+    let spacing = ui.spacing_mut();
+    spacing.interact_size.y = MENU_ROW;
+    spacing.button_padding.y = 2.0;
+    spacing.item_spacing.y = 1.0;
+}
+
+/// The height of a row in the "More" menu.
+const MENU_ROW: f32 = 24.0;
 
 /// The frame at which `--dialog adapters` opens the adapter menu.
 const SHOW_MENU_AT: u32 = 100;

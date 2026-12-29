@@ -21,11 +21,12 @@ pub enum Col {
     Ping,
     Reliability,
     History,
+    Tags,
 }
 
 impl Col {
     /// In the order of the enum: a column's number is its place here.
-    pub const ALL: [Col; 13] = [
+    pub const ALL: [Col; 14] = [
         Col::Ip,
         Col::Name,
         Col::Mac,
@@ -39,6 +40,7 @@ impl Col {
         Col::Ping,
         Col::Reliability,
         Col::History,
+        Col::Tags,
     ];
 
     pub fn title(self) -> &'static str {
@@ -56,6 +58,7 @@ impl Col {
             Col::Ping => "Ping",
             Col::Reliability => "Reliability",
             Col::History => "History",
+            Col::Tags => "Tags",
         }
     }
 
@@ -73,6 +76,7 @@ impl Col {
             Col::Ping => 64.0,
             Col::Reliability => 80.0,
             Col::History => 98.0,
+            Col::Tags => 150.0,
         }
     }
 }
@@ -146,14 +150,14 @@ pub struct Config {
     pub auto_update: bool,
     /// Also pre-releases.
     pub test_versions: bool,
-    /// Where updates come from, as owner/name on GitHub.
-    pub repository: String,
     /// Sounds and tray messages only for the devices in `watch`.
     pub watch_only: bool,
     /// Only when a device joins that was never seen before. With `watch_only`, both kinds.
     pub new_only: bool,
     /// MAC or IP addresses.
     pub watch: Vec<String>,
+    /// The user's own tags and the devices that carry them.
+    pub tags: Vec<crate::tags::Tag>,
     /// Issues the user knows about and leaves as they are.
     pub accepted: Vec<crate::problems::Accepted>,
     /// The user name each device was last opened with over SSH.
@@ -191,6 +195,8 @@ pub struct Config {
     pub map_group_vlans: bool,
     /// Map Builder: devices not seen right now stay on the map, greyed.
     pub map_show_unseen: bool,
+    /// Map Builder: cards show the tags of their device.
+    pub map_show_tags: bool,
     /// File name (without .json) of the site shown last.
     pub map_last_site: String,
     /// How the map was laid out last: `star`, `down` or `across`.
@@ -242,10 +248,10 @@ impl Default for Config {
             start_in_tray: false,
             auto_update: true,
             test_versions: false,
-            repository: crate::update::REPO.to_owned(),
             watch_only: false,
             new_only: false,
             watch: Vec::new(),
+            tags: Vec::new(),
             accepted: Vec::new(),
             ssh_users: Vec::new(),
             command_new: String::new(),
@@ -268,6 +274,7 @@ impl Default for Config {
             map_color_vlans: true,
             map_group_vlans: false,
             map_show_unseen: true,
+            map_show_tags: true,
             map_last_site: String::new(),
             map_view: "star".to_owned(),
             grid_lines: false,
@@ -324,8 +331,15 @@ pub fn show_column(cols: &mut [ColumnSetup], at: usize, on: bool) -> bool {
 pub fn default_columns() -> Vec<ColumnSetup> {
     let mut order = Col::ALL.to_vec();
     // The connection is shown right after the maker.
-    let tail = order.split_off(Col::Ping as usize);
-    order.splice(Col::Info as usize..Col::Info as usize, tail);
+    let mut tail = order.split_off(Col::Ping as usize);
+    // Tags belong next to the name.
+    tail.retain(|c| *c != Col::Tags);
+    order.insert(Col::Name as usize + 1, Col::Tags);
+    let info = order
+        .iter()
+        .position(|c| *c == Col::Info)
+        .unwrap_or(order.len());
+    order.splice(info..info, tail);
     order
         .into_iter()
         .map(|col| ColumnSetup {
@@ -383,6 +397,9 @@ pub const HISTORY: usize = 20;
 const ENOUGH: usize = 5;
 const STEADY_PERCENT: usize = 90;
 
+/// How many networks a device remembers.
+const MOST_NETWORKS: usize = 32;
+
 #[derive(Clone, Debug, Default)]
 pub struct Device {
     pub mac: Mac,
@@ -414,9 +431,24 @@ pub struct Device {
     pub ports: Vec<u16>,
     /// The port an SSH server answered on in this session.
     pub ssh: Option<u16>,
+    /// The networks it was seen on; see `map::site::Network::key`.
+    pub nets: Vec<String>,
+    /// Names of its tags, filled in for the list from the settings.
+    pub tags: Vec<String>,
 }
 
 impl Device {
+    /// Was it seen on this network? Without a network to ask about, every device counts.
+    pub fn on(&self, network: Option<&str>) -> bool {
+        network.is_none_or(|k| self.nets.iter().any(|n| n == k))
+    }
+
+    pub fn join(&mut self, network: &str) {
+        if !self.on(Some(network)) && self.nets.len() < MOST_NETWORKS {
+            self.nets.push(network.to_owned());
+        }
+    }
+
     pub fn key(&self) -> (Mac, u32) {
         (self.mac, self.ip)
     }
@@ -518,6 +550,7 @@ impl Device {
                 .iter()
                 .map(|s| if *s == Sample::Miss { '.' } else { '#' })
                 .collect(),
+            Col::Tags => self.tags.join(", "),
         }
     }
 }
@@ -534,6 +567,8 @@ struct Saved {
     last: u64,
     count: u32,
     fresh: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    nets: Vec<String>,
 }
 
 pub fn dir() -> Option<PathBuf> {
@@ -726,10 +761,9 @@ fn tidy(mut c: Config) -> Config {
         }
     }
     c.watch = watch;
+    crate::tags::tidy(&mut c.tags);
     c.tint = c.tint.min(100);
     c.size = c.size.clamp(*SIZES.start(), *SIZES.end());
-    c.repository = crate::update::clean_repository(&c.repository)
-        .unwrap_or_else(|| crate::update::REPO.to_owned());
     c.mini_at = c.mini_at.filter(|at| at.iter().all(|v| v.is_finite()));
     c.text_size = if c.text_size.is_finite() {
         c.text_size.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end())
@@ -805,6 +839,8 @@ pub fn load_devices() -> Vec<Device> {
                 problem: None,
                 ports: Vec::new(),
                 ssh: None,
+                nets: s.nets,
+                tags: Vec::new(),
             })
         })
         .collect()
@@ -823,6 +859,7 @@ pub fn save_devices(list: &[Device]) -> std::io::Result<()> {
             last: d.last,
             count: d.count,
             fresh: d.fresh,
+            nets: d.nets.clone(),
         })
         .collect();
     write(
@@ -873,26 +910,23 @@ mod tests {
         let c = tidy(c);
         assert!(!c.auto_update && c.glass == Glass::Acrylic && c.mini_at.is_none());
         assert_eq!((c.watch.len(), c.tint), (1, 100));
-        assert!(
-            c.size == 100
-                && c.status_bar
-                && !c.test_versions
-                && c.repository == crate::update::REPO
-        );
+        assert!(c.size == 100 && c.status_bar && !c.test_versions);
+    }
+
+    #[test]
+    fn a_saved_update_address_is_ignored() {
+        let c =
+            parse_config(r#"{"repository": "someone/netscan", "test_versions": true}"#).unwrap();
+        let saved = serde_json::to_string(&c).unwrap();
+        assert!(c.test_versions && !saved.contains("someone"));
     }
 
     #[test]
     fn values_out_of_range_are_brought_back() {
-        let c = tidy(
-            parse_config(r#"{"size": 900, "repository": "https://example.com/a/b/../c", "speed_minutes": 1}"#).unwrap(),
-        );
+        let c = tidy(parse_config(r#"{"size": 900, "speed_minutes": 1}"#).unwrap());
         assert_eq!(
-            (c.size, c.repository.as_str(), c.speed_minutes),
-            (
-                *SIZES.end(),
-                crate::update::REPO,
-                *crate::speedtest::MINUTES.start()
-            )
+            (c.size, c.speed_minutes),
+            (*SIZES.end(), *crate::speedtest::MINUTES.start())
         );
     }
 

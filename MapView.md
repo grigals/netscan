@@ -129,6 +129,7 @@ Decided. A **site** is one place the PC connects to, with its own map. It belong
 - **Easy by default.** Known networks switch on their own; unknown ones need no popup.
 - **Each scan and map is locked to its site.** When the network changes, the open map changes with it and never saves into another site.
 - **Wait for the router's MAC** before choosing; a slow router is not an unknown network.
+- **One name everywhere.** The site name is the network's name in the whole app: it is shown and renamed where the adapter is picked, and the map title is the same name.
 - **Visible and reversible:** the site name is shown, with switch, rename, merge and "All sites".
 - **New means new to this site.** The first scan of a site flags nothing.
 - Wi-Fi names may need location permission on newer Windows, so they are not relied on.
@@ -136,8 +137,8 @@ Decided. A **site** is one place the PC connects to, with its own map. It belong
 **Build order.**
 
 1. `feature/map/sites`: identify the network and open the matching map (done in this step).
-2. Devices remember the sites they were seen on; the list and map show the current one, with "All sites"; new-device marks and alerts are per site.
-3. Switch, rename, merge and "add this network to a site".
+2. Switch, rename and "use this map for this network" (done). Merging two maps is left.
+3. Devices remember the networks they were seen on; the list and map show the current site, with "All networks"; new-device marks, offline alerts and conflict checks are per network (done). A list saved before this joins the first network found.
 
 ## Identity and site
 

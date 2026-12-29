@@ -774,6 +774,10 @@ pub struct Link {
 /// Everything the user can change, one command each. Rules are checked here, in one place.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Edit {
+    /// What the whole map is called.
+    RenameSite {
+        name: String,
+    },
     AddHub {
         name: String,
         kind: Kind,
@@ -905,6 +909,10 @@ impl Site {
     /// The id of what was made, for an edit that makes something.
     pub fn apply(&mut self, edit: Edit) -> Result<Option<NodeId>, EditError> {
         match edit {
+            Edit::RenameSite { name } => {
+                self.name = clean_opt(Some(name), NAME_CHARS).ok_or(EditError::BadName)?;
+                Ok(None)
+            }
             Edit::AddHub { name, kind, parent } => {
                 if !kind.is_hub() {
                     return Err(EditError::NotAHub);
@@ -1663,6 +1671,11 @@ impl SiteFile {
     pub fn save(&self, site: &Site) -> std::io::Result<()> {
         self.file
             .save(&self.path, site.to_text(), |t| Site::parse(t).is_some())
+    }
+
+    /// Takes the map out of use. The file stays beside the others, under a name that isn't read.
+    pub fn put_away(&self) -> std::io::Result<()> {
+        std::fs::rename(&self.path, self.path.with_extension("forgotten.bak"))
     }
 
     /// Keeps the file as it is before a reset, in one place that the next reset replaces.
@@ -2452,6 +2465,16 @@ mod tests {
         let site = Site::parse(&format!(r#"{{"nodes": [{}]}}"#, nodes.join(","))).unwrap();
         assert_eq!(site.nodes.len(), MOST_NODES);
         assert_eq!(site.quarantine.len(), 6);
+    }
+
+    #[test]
+    fn a_map_can_be_renamed_but_not_to_nothing() {
+        let mut site = Site::default();
+        let name = |n: &str| Edit::RenameSite { name: n.into() };
+        assert!(site.apply(name("  Office  ")).is_ok());
+        assert_eq!(site.name, "Office");
+        assert!(site.apply(name("   ")).is_err());
+        assert_eq!(site.name, "Office");
     }
 
     #[test]

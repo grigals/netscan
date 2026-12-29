@@ -23,9 +23,24 @@ impl Network {
         }
     }
 
-    /// What a new map of it is called until it is renamed.
-    pub fn name(&self) -> String {
-        format!("Network {}", self.subnet)
+    /// What a new map of it is called until it is renamed: the end of the router's address,
+    /// which tells two alike apart. Without a router, the adapter and the range.
+    pub fn default_name(&self, adapter: &str) -> String {
+        match (self.router, adapter.trim()) {
+            (Some([.., a, b, c]), _) => format!("Router {a:02X}-{b:02X}-{c:02X}"),
+            (None, "") => format!("Network ({})", self.subnet),
+            (None, adapter) => format!("{adapter} ({})", self.subnet),
+        }
+    }
+
+    /// How a device remembers having been here. A failover address needs the range beside it,
+    /// and without a router there is only the range.
+    pub fn key(&self) -> String {
+        match (self.router_key(), self.router) {
+            (Some(k), Some(m)) if shared_address(m) => format!("{k}@{}", self.subnet),
+            (Some(k), _) => k,
+            _ => self.subnet.clone(),
+        }
     }
 
     fn router_key(&self) -> Option<String> {
@@ -82,6 +97,38 @@ pub fn choose(sites: &[(String, Site)], network: &Network) -> Choice {
         .map_or(Choice::New, |(stem, _)| Choice::Ask(stem.clone()))
 }
 
+/// The device keys that belong to the site `network` is part of.
+pub fn members(sites: &[(String, Site)], network: &Network) -> Vec<String> {
+    let mut keys = match choose(sites, network) {
+        Choice::Known(stem) => sites
+            .iter()
+            .find(|(s, _)| *s == stem)
+            .map(|(_, site)| keys_of(site))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let own = network.key();
+    if !keys.contains(&own) {
+        keys.push(own);
+    }
+    keys
+}
+
+/// The device keys a map stands for. A range listed beside a router says nothing on its own.
+pub fn keys_of(site: &Site) -> Vec<String> {
+    let (ranges, routers): (Vec<&String>, Vec<&String>) =
+        site.matches.iter().partition(|m| m.contains('/'));
+    if routers.is_empty() {
+        return ranges.into_iter().cloned().collect();
+    }
+    let mut keys = Vec::new();
+    for router in routers {
+        keys.push(router.clone());
+        keys.extend(ranges.iter().map(|r| format!("{router}@{r}")));
+    }
+    keys
+}
+
 /// Notes that `site` is the map of `network`.
 pub fn claim(site: &mut Site, network: &Network) {
     for key in network
@@ -93,6 +140,27 @@ pub fn claim(site: &mut Site, network: &Network) {
             site.matches.push(key);
         }
     }
+}
+
+/// Makes `stem` the one map of `network`. Gives the places in `sites` that changed.
+pub fn assign(sites: &mut [(String, Site)], stem: &str, network: &Network) -> Vec<usize> {
+    // The range alone repeats from place to place, so other maps only lose it without a router.
+    let key = network
+        .router_key()
+        .unwrap_or_else(|| network.subnet.clone());
+    let mut changed = Vec::new();
+    for (i, (name, site)) in sites.iter_mut().enumerate() {
+        let before = site.matches.clone();
+        if name == stem {
+            claim(site, network);
+        } else {
+            site.matches.retain(|m| *m != key);
+        }
+        if site.matches != before {
+            changed.push(i);
+        }
+    }
+    changed
 }
 
 #[cfg(test)]
@@ -161,6 +229,37 @@ mod tests {
             choose(&sites, &at(1, Some(HOME))),
             Choice::Ask("home".into())
         );
+    }
+
+    #[test]
+    fn a_site_takes_the_devices_of_its_own_networks_only() {
+        let sites = [
+            saved("home", &[at(1, Some(HOME)), at(5, Some(OTHER))]),
+            saved("cafe", &[at(1, Some(VRRP))]),
+        ];
+        let home = members(&sites, &at(1, Some(HOME)));
+        assert!(home.contains(&at(5, Some(OTHER)).key()));
+        assert!(!home.contains(&at(1, Some(VRRP)).key()));
+        assert!(!home.contains(&at(1, None).key()));
+    }
+
+    #[test]
+    fn a_network_can_be_moved_to_another_map() {
+        let network = at(1, Some(HOME));
+        let mut sites = [
+            saved("home", std::slice::from_ref(&network)),
+            saved("office", &[at(9, Some(OTHER))]),
+        ];
+        assert_eq!(assign(&mut sites, "office", &network), [0, 1]);
+        assert_eq!(choose(&sites, &network), Choice::Known("office".into()));
+    }
+
+    #[test]
+    fn a_new_map_is_named_after_the_router_or_else_the_adapter() {
+        let routed = at(1, Some([0x02, 0, 0, 0xab, 0x0c, 1]));
+        assert_eq!(routed.default_name("Wi-Fi"), "Router AB-0C-01");
+        assert_eq!(at(1, None).default_name("Wi-Fi"), "Wi-Fi (192.168.1.0/24)");
+        assert_eq!(at(1, None).default_name(" "), "Network (192.168.1.0/24)");
     }
 
     #[test]

@@ -31,6 +31,7 @@ mod settings;
 pub mod setup;
 mod ssh;
 mod table;
+mod tags;
 mod top;
 mod widgets;
 
@@ -91,6 +92,10 @@ enum Cmd {
     AllSeen,
     Accept,
     UnacceptAll,
+    /// The tag at this place, for the picked devices.
+    ToggleTag(usize),
+    NewTag,
+    ManageTags,
     Exit,
 }
 
@@ -115,9 +120,12 @@ pub struct App {
     properties: Option<Properties>,
     route: Option<route::RouteWindow>,
     map: Option<map::MapWindow>,
+    /// The network's name being typed in the corner; true until the box has the keyboard.
+    renaming: Option<(String, bool)>,
     /// The last "yes, that map is this network's", so it isn't asked again.
     confirmed_site: Option<(crate::map::site::Network, String)>,
     ssh: Option<ssh::SshAsk>,
+    new_tag: Option<tags::NewTag>,
     settings: Option<Settings>,
     show: Show,
     /// How many devices each filter has.
@@ -126,6 +134,10 @@ pub struct App {
     find: String,
     note: String,
     hidden: bool,
+    /// Windows started NetScan, so the tray icon shows whatever the settings say.
+    at_startup: bool,
+    /// The window still has to go to the tray it starts in.
+    start_hidden: bool,
     /// The look has changed and is applied with the next frame.
     repaint_look: bool,
     /// Whether Windows is light or dark.
@@ -172,8 +184,18 @@ pub fn visible(st: &State, cfg: &Config) -> Vec<Device> {
     let mut v: Vec<Device> = st
         .devices
         .iter()
-        .filter(|d| (lo..=hi).contains(&d.ip) && (d.active || !cfg.only_active))
+        .filter(|d| {
+            let here = match &st.viewing {
+                Some(v) => d.nets.iter().any(|n| v.keys.contains(n)),
+                None => (lo..=hi).contains(&d.ip) && st.on_site(d),
+            };
+            here && (d.active || !cfg.only_active)
+        })
         .cloned()
+        .map(|mut d| {
+            d.tags = crate::tags::names_of(&cfg.tags, &d.mac);
+            d
+        })
         .collect();
     v.sort_by(|a, b| {
         let o = compare(a, b, cfg.sort).then(a.ip.cmp(&b.ip));
@@ -342,6 +364,7 @@ impl App {
         shot: Option<PathBuf>,
         open: Option<String>,
         typed: Option<String>,
+        at_startup: bool,
     ) -> Self {
         look(&cc.egui_ctx);
         let _ = s.ctx.set(cc.egui_ctx.clone());
@@ -352,11 +375,13 @@ impl App {
         let cfg = s.config().clone();
         use_look(&cc.egui_ctx, &cfg, shot.is_some());
         let (tell, edited) = mpsc::channel();
+        let start_hidden = shot.is_none() && (at_startup || (cfg.tray && cfg.start_in_tray));
         if shot.is_none() {
             win::start_tray(&s);
-            win::tray_show(cfg.tray);
-            if cfg.tray && cfg.start_in_tray {
-                // A minimized window goes to the tray (see `logic`), and the tray icon brings it back.
+            win::tray_show(cfg.tray || at_startup);
+            win::update_startup_command();
+            if start_hidden {
+                // Once minimized it goes to the tray (see `logic`), and the tray icon brings it back.
                 cc.egui_ctx
                     .send_viewport_cmd(ViewportCommand::Minimized(true));
             }
@@ -386,8 +411,10 @@ impl App {
             properties: None,
             route: None,
             map: None,
+            renaming: None,
             confirmed_site: None,
             ssh: None,
+            new_tag: None,
             settings: None,
             show: Show::All,
             counts: [0; Show::EVERY.len()],
@@ -395,6 +422,8 @@ impl App {
             find: typed.unwrap_or_default(),
             note: String::new(),
             hidden: false,
+            at_startup,
+            start_hidden,
             zoom: 1.0,
             wheel: 0.0,
             mini: None,
@@ -422,6 +451,7 @@ impl App {
             Some("updates") => app.open_settings(Page::Updates),
             Some("shortcuts") => app.open_settings(Page::Keys),
             Some("files") => app.open_settings(Page::Files),
+            Some("tags") => app.open_settings(Page::Tags),
             Some("log") => app.open_settings(Page::Log),
             Some("setting") => {
                 app.open_settings(Page::General);
@@ -440,6 +470,11 @@ impl App {
             Some("maptree") => {
                 app.open_map();
                 app.map_hierarchy();
+            }
+            Some("newtag") => {
+                app.rebuild();
+                app.select_only(0);
+                app.ask_new_tag();
             }
             Some("issues" | "problems") => app.show = Show::Problems,
             Some("issue" | "problem") => {
@@ -477,7 +512,7 @@ impl App {
         self.repaint_look = true;
         if self.s.live {
             let _ = store::save_config(&self.cfg);
-            win::tray_show(self.cfg.tray);
+            win::tray_show(self.cfg.tray || self.at_startup);
         }
     }
 
@@ -690,21 +725,28 @@ impl App {
             }
             Cmd::AllSeen => self.mark_seen(|_| true),
             Cmd::Accept => self.accept_issues(),
+            Cmd::ToggleTag(at) => self.toggle_tag(at),
+            Cmd::NewTag => self.ask_new_tag(),
+            Cmd::ManageTags => self.open_settings(Page::Tags),
             Cmd::UnacceptAll => {
                 self.cfg.accepted.clear();
                 self.push();
                 engine::recheck(&self.s);
             }
             Cmd::CheckUpdate => update::check_now(ctx.clone(), update::Source::of(&self.cfg)),
-            Cmd::DownloadUpdate if update::can_install(&update::Source::of(&self.cfg)) => {
+            Cmd::DownloadUpdate if update::can_install() => {
                 update::download_now(ctx.clone(), update::Source::of(&self.cfg))
             }
-            Cmd::DownloadUpdate => win::open(&update::releases_page(&self.cfg.repository)),
+            Cmd::DownloadUpdate => win::open(&update::releases_page()),
             Cmd::InstallUpdate => {
                 update::relaunch();
+                win::quit();
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
-            Cmd::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Cmd::Exit => {
+                win::quit();
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
         }
     }
 
@@ -818,11 +860,14 @@ impl App {
             || self.settings.is_some()
             || self.route.is_some()
             || self.map.is_some()
-            || self.ssh.is_some();
+            || self.ssh.is_some()
+            || self.new_tag.is_some();
         let hit = |m: Modifiers, k: Key| {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
         };
         if hit(Modifiers::NONE, Key::Escape)
+            && self.renaming.take().is_none()
+            && self.new_tag.take().is_none()
             && self.ssh.take().is_none()
             && self.route.take().is_none()
             && !self.leave_map()
@@ -873,6 +918,7 @@ impl App {
             (ctrl, Key::A, Cmd::SelectAll),
             (ctrl, Key::D, Cmd::SelectNone),
             (ctrl, Key::T, Cmd::Star),
+            (ctrl, Key::G, Cmd::NewTag),
             (none, Key::Enter, Cmd::Properties),
             (none, Key::F2, Cmd::Properties),
         ] {
@@ -917,6 +963,7 @@ impl App {
         self.properties_dialog(ctx);
         self.route_dialog(ctx);
         self.ssh_dialog(ctx);
+        self.new_tag_dialog(ctx);
     }
 
     /// Takes the picture for `--screenshot` once the list has settled.
@@ -969,8 +1016,14 @@ fn snap(st: &State) -> Snap {
                 .as_secs_f32()
                 .ceil() as u64
         }),
+        // Two spaces part the two lines of the corner.
         network: st.adapter.as_ref().map_or(String::new(), |a| {
-            format!("{}  {}/{}", a.name, net::ip_str(a.ip), a.prefix)
+            let address = format!("{}/{}", net::ip_str(a.ip), a.prefix);
+            if st.site_name.is_empty() {
+                format!("{}  {address}", a.name)
+            } else {
+                format!("{}  {} \u{b7} {address}", st.site_name, a.name)
+            }
         }),
     }
 }
@@ -1000,12 +1053,18 @@ impl eframe::App for App {
             self.note = "Settings read again from the file".to_owned();
         }
         self.mini_wishes(ctx);
-        // With the tray icon on, minimizing means going to the tray.
-        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
-        if minimized && self.cfg.tray && !self.hidden {
+        // Asking for the download asked for the install too.
+        if matches!(update::status(), Status::Ready(..)) {
+            self.run(ctx, Cmd::InstallUpdate);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && self.cfg.tray && !win::quitting() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             win::hide_main();
         }
-        self.hidden = minimized;
+        self.hidden = ctx.input(|i| i.viewport().minimized == Some(true));
+        if self.hidden && std::mem::take(&mut self.start_hidden) {
+            win::hide_main();
+        }
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {

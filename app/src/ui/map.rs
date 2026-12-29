@@ -2,6 +2,7 @@
 
 use super::widgets::*;
 use super::*;
+use crate::engine;
 use crate::map::layout::LINE_H;
 use crate::map::layout::{self, Layout};
 use crate::map::live::{Pinger, State};
@@ -10,6 +11,7 @@ use crate::map::{
     self, Edit, Editor, Entry, Kind, Loaded, Merged, NodeId, Seen, Site, SiteFile, Vlan,
 };
 use crate::net::Mac;
+use crate::tags::Tag;
 use std::collections::HashMap;
 
 /// Room kept around everything when the map is fitted to the window.
@@ -27,6 +29,12 @@ pub struct MapWindow {
     file: Option<SiteFile>,
     /// The network the map was opened for; it is saved as this map's on the next edit.
     network: Option<Network>,
+    /// The file name of the saved map shown.
+    stem: Option<String>,
+    /// Picked by hand and not this network's: saving it must not tie it to this network.
+    elsewhere: bool,
+    /// The saved maps, for the menu: file name and name.
+    maps: Vec<(String, String)>,
     /// A saved map that may be this network's: its file name and its name, waiting for a yes.
     question: Option<(String, String)>,
     /// Why the map shown is not the saved one, or what went wrong last.
@@ -56,6 +64,8 @@ pub struct MapWindow {
     focus: Option<NodeId>,
     /// Cards carry the colour of their VLAN (the setting, read each frame).
     colour_vlans: bool,
+    /// The user's tags, for the colours of the chips (read each frame).
+    tags: Vec<Tag>,
     /// The live ping; off every time the window is opened, and off again when it closes.
     live: Option<Pinger>,
     ask: Option<Ask>,
@@ -75,6 +85,7 @@ struct Grab {
 
 enum AskKind {
     NewHub(Kind),
+    NameMap,
     Rename(NodeId),
     Address(NodeId),
     /// "10 Guests": the number and the name.
@@ -120,6 +131,8 @@ pub enum Tone {
     Normal,
     Mono,
     Faint,
+    /// The names of the device's tags, with commas between.
+    Tags,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -159,6 +172,34 @@ impl Facts {
             },
         }
     }
+}
+
+/// A last line on the card of every tagged device. A switch or access point made from a
+/// found device no longer has its MAC address in its name, so it is known by its address.
+fn add_tag_lines(
+    lines: &mut HashMap<NodeId, Vec<Line>>,
+    entries: &[Entry],
+    devices: &[Device],
+    tags: &[Tag],
+) {
+    for e in entries {
+        let device = devices
+            .iter()
+            .find(|d| NodeId::from_mac(&d.mac) == e.id)
+            .or_else(|| {
+                let hub = e.kind != Kind::Device;
+                devices.iter().find(|d| hub && e.ip == Some(d.ip))
+            });
+        let names = device.map_or_else(Vec::new, |d| crate::tags::names_of(tags, &d.mac));
+        if let Some(card) = lines.get_mut(&e.id).filter(|_| !names.is_empty()) {
+            card.push(line(names.join(", "), Tone::Tags));
+        }
+    }
+}
+
+/// The names on a line of tags.
+fn tag_names(l: &Line) -> Vec<String> {
+    l.text.split(", ").map(str::to_owned).collect()
 }
 
 /// The lines of a card: the first row always, then what is switched on.
@@ -250,6 +291,7 @@ impl MapWindow {
         cfg: &Config,
         network: Option<&Network>,
         confirmed: Option<&(Network, String)>,
+        new_name: String,
     ) -> (Self, Option<String>) {
         let mut sites = map::sites();
         sites.sort_by_key(|(stem, _)| *stem != cfg.map_last_site);
@@ -278,18 +320,17 @@ impl MapWindow {
         {
             let mut w = Self::with(site, Some(file), notice);
             w.network = network.cloned();
+            w.stem = Some(stem.clone());
+            w.maps = names(&sites);
             return (w, Some(stem.clone()));
         }
-        let name = match network {
-            Some(n) if !sites.is_empty() => n.name(),
-            _ => "Home".to_owned(),
-        };
         let fresh = Site {
-            name,
+            name: new_name,
             ..Site::default()
         };
         let mut w = Self::with(fresh, None, notice);
         w.network = network.cloned();
+        w.maps = names(&sites);
         if let Choice::Ask(stem) = choice {
             w.question = sites
                 .into_iter()
@@ -304,6 +345,9 @@ impl MapWindow {
             editor: Editor::new(site),
             file,
             network: None,
+            stem: None,
+            elsewhere: false,
+            maps: Vec::new(),
             question: None,
             notice,
             pan: Vec2::ZERO,
@@ -320,6 +364,7 @@ impl MapWindow {
             confirm: None,
             focus: None,
             colour_vlans: true,
+            tags: Vec::new(),
             live: None,
             ask: None,
             grab: None,
@@ -367,6 +412,15 @@ impl MapWindow {
         }
         Self::with(site, None, String::new())
     }
+}
+
+fn names(sites: &[(String, Site)]) -> Vec<(String, String)> {
+    let mut list: Vec<(String, String)> = sites
+        .iter()
+        .map(|(stem, site)| (stem.clone(), site.name.clone()))
+        .collect();
+    list.sort_by_key(|(_, name)| name.to_lowercase());
+    list
 }
 
 /// The node an edit is about, when it changes one that may not be on the map yet.
@@ -456,10 +510,29 @@ impl App {
         self.map = Some(w);
     }
 
+    /// The map that is open reads the saved maps again, after they changed outside it.
+    pub(super) fn reload_map(&mut self) {
+        if let Some(view) = self.map.as_ref().map(|w| w.view) {
+            let mut w = self.site_window();
+            w.view = view;
+            self.map = Some(w);
+        }
+    }
+
     /// A window on the map of the network the PC is on now.
     fn site_window(&mut self) -> MapWindow {
         let network = self.s.state().network.clone();
-        let (w, stem) = MapWindow::open(&self.cfg, network.as_ref(), self.confirmed_site.as_ref());
+        // The name the rest of the app shows for this network.
+        let mut new_name = self.s.state().site_name.clone();
+        if new_name.is_empty() {
+            new_name = "New map".to_owned();
+        }
+        let (w, stem) = MapWindow::open(
+            &self.cfg,
+            network.as_ref(),
+            self.confirmed_site.as_ref(),
+            new_name,
+        );
         if let Some(stem) = stem
             && self.cfg.map_last_site != stem
         {
@@ -467,6 +540,41 @@ impl App {
             self.push();
         }
         w
+    }
+
+    /// Shows another saved map in place of the one that is open.
+    fn switch_map(&mut self, w: &mut MapWindow, stem: &str) {
+        let Some(file) = SiteFile::named(stem) else {
+            return;
+        };
+        let Loaded::Site(site) = file.load() else {
+            w.notice = "That map could not be read.".to_owned();
+            return;
+        };
+        let network = w.network.clone();
+        let own = network
+            .as_ref()
+            .is_some_and(|n| site::choose(&map::sites(), n) == Choice::Known(stem.to_owned()));
+        let (view, maps) = (w.view, std::mem::take(&mut w.maps));
+        *w = MapWindow::with(site, Some(file), String::new());
+        (w.view, w.maps, w.network) = (view, maps, network);
+        w.stem = Some(stem.to_owned());
+        w.elsewhere = !own;
+    }
+
+    /// Makes the map on screen the one of the network the PC is on.
+    fn use_for_network(&mut self, w: &mut MapWindow) {
+        let (Some(stem), true) = (w.stem.clone(), w.network.is_some()) else {
+            return;
+        };
+        let saved = engine::join_network(&self.s, &stem);
+        self.switch_map(w, &stem);
+        if !saved {
+            w.notice = "The map could not be saved.".to_owned();
+        } else {
+            self.cfg.map_last_site = stem;
+            self.push();
+        }
     }
 
     /// The person says the saved map in question is this network's.
@@ -493,13 +601,14 @@ impl App {
             let taken: Vec<String> = map::sites().into_iter().map(|(s, _)| s).collect();
             let stem = map::unique_stem(&map::file_stem(&w.editor.site.name), &taken);
             w.file = SiteFile::named(&stem);
+            w.stem = Some(stem.clone());
             self.cfg.map_last_site = stem;
             self.push();
         }
         // An edit on a new map while the question is open answers it with no.
         w.question = None;
         let mut site = w.editor.site.clone();
-        if let Some(network) = &w.network {
+        if let Some(network) = w.network.as_ref().filter(|_| !w.elsewhere) {
             site::claim(&mut site, network);
         }
         if let Some(file) = &w.file
@@ -507,6 +616,8 @@ impl App {
         {
             w.notice = "The map could not be saved.".to_owned();
         }
+        w.maps = names(&map::sites());
+        engine::refresh_site(&self.s);
     }
 
     /// Changes the "Your text" of a found device.
@@ -641,8 +752,20 @@ impl App {
         let router = w.network.as_ref().and_then(|n| n.router);
         let (devices, merged) = {
             let state = self.s.state();
-            let merged = map::merge(&w.editor.site, &seen_from(&state.devices, router));
-            (state.devices.clone(), merged)
+            // Only the devices of the map's own site; the demo has no networks.
+            let keys = if w.elsewhere {
+                site::keys_of(&w.editor.site)
+            } else {
+                state.site.clone()
+            };
+            let devices: Vec<Device> = state
+                .devices
+                .iter()
+                .filter(|d| keys.is_empty() || d.nets.iter().any(|n| keys.contains(n)))
+                .cloned()
+                .collect();
+            let merged = map::merge(&w.editor.site, &seen_from(&devices, router));
+            (devices, merged)
         };
         let facts: HashMap<NodeId, Facts> = devices
             .iter()
@@ -665,6 +788,9 @@ impl App {
                 )
             })
             .collect();
+        if self.cfg.map_show_tags {
+            add_tag_lines(&mut lines, &merged.entries, &devices, &self.cfg.tags);
+        }
         if let Some(live) = &w.live {
             // "3/4 up" in place of "4 devices".
             for e in merged.entries.iter().filter(|e| e.kind.is_parent()) {
@@ -696,6 +822,7 @@ impl App {
             w.focus = None;
         }
         w.colour_vlans = self.cfg.map_color_vlans;
+        w.tags.clone_from(&self.cfg.tags);
         let root = w.focus.clone().unwrap_or_else(NodeId::router);
         let placed = layout::layout(
             &merged,
@@ -721,12 +848,14 @@ impl App {
         let mut acts: Vec<Act> = Vec::new();
         let mut toggle_live = false;
         let mut same_site = false;
+        let mut picked = None;
         let mut fields = self.cfg.map_card_fields.clone();
+        let mut show_tags = self.cfg.map_show_tags;
         panel(ui.painter(), main);
         ui.scope_builder(egui::UiBuilder::new().max_rect(main.shrink(14.0)), |ui| {
             ui.horizontal(|ui| {
                 heading_beta(ui, map::NAME, SUBHEAD);
-                muted(ui, &w.editor.site.name);
+                picked = site_menu(ui, &mut w);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     done = close_button(ui);
                     ui.add_space(8.0);
@@ -744,7 +873,14 @@ impl App {
                 });
             });
             ui.add_space(4.0);
-            command_bar(ui, &mut w, &mut acts, &mut toggle_live, &mut fields);
+            command_bar(
+                ui,
+                &mut w,
+                &mut acts,
+                &mut toggle_live,
+                &mut fields,
+                &mut show_tags,
+            );
             same_site = site_question(ui, &mut w);
             breadcrumb(ui, &mut w, &merged);
             ui.add_space(6.0);
@@ -785,12 +921,18 @@ impl App {
                 self.properties = Some(Properties::new(&d, &self.s, ctx));
             }
         }
+        match picked {
+            Some(Pick::Map(stem)) => self.switch_map(&mut w, &stem),
+            Some(Pick::UseHere) => self.use_for_network(&mut w),
+            None => {}
+        }
         if same_site {
             self.confirm_site(&mut w);
         }
         self.apply_acts(&mut w, acts);
-        if fields != self.cfg.map_card_fields {
+        if fields != self.cfg.map_card_fields || show_tags != self.cfg.map_show_tags {
             self.cfg.map_card_fields = fields;
+            self.cfg.map_show_tags = show_tags;
             self.push();
         }
         let view = match w.view {
@@ -864,6 +1006,7 @@ fn command_bar(
     acts: &mut Vec<Act>,
     toggle_live: &mut bool,
     fields: &mut Vec<String>,
+    show_tags: &mut bool,
 ) {
     ui.horizontal(|ui| {
         let add = button(ui, Some(ic::NEW), "Add", Look::Primary);
@@ -885,7 +1028,7 @@ fn command_bar(
         }
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             let more = icon_button(ui, true, ic::MORE, "More");
-            egui::Popup::menu(&more).show(|ui| map_menu(ui, w, fields));
+            egui::Popup::menu(&more).show(|ui| map_menu(ui, w, fields, show_tags));
             ui.add_space(8.0);
             ui.label(RichText::new("Live ping").font(body(-1.0)));
             if live_switch(ui, w.live.is_some()).clicked() {
@@ -896,6 +1039,49 @@ fn command_bar(
 }
 
 /// What can be put on the map by hand.
+/// What was chosen in the menu of maps.
+enum Pick {
+    Map(String),
+    UseHere,
+}
+
+/// The name of the map; opens the list of maps.
+fn site_menu(ui: &mut Ui, w: &mut MapWindow) -> Option<Pick> {
+    let mut pick = None;
+    let open = button(ui, Some(ic::DOWN), &w.editor.site.name, Look::Secondary);
+    egui::Popup::menu(&open).show(|ui| {
+        for (stem, name) in &w.maps {
+            let shown = w.stem.as_ref() == Some(stem);
+            if ui.selectable_label(shown, name).clicked() && !shown {
+                pick = Some(Pick::Map(stem.clone()));
+                ui.close();
+            }
+        }
+        if !w.maps.is_empty() {
+            ui.separator();
+        }
+        if ui.button("Rename this map...").clicked() {
+            w.ask = Some(Ask {
+                kind: AskKind::NameMap,
+                text: w.editor.site.name.clone(),
+                focus: true,
+            });
+            ui.close();
+        }
+        if w.elsewhere
+            && w.network.is_some()
+            && ui.button("Use this map for this network").clicked()
+        {
+            pick = Some(Pick::UseHere);
+            ui.close();
+        }
+    });
+    if w.elsewhere && w.network.is_some() {
+        muted(ui, "not this network");
+    }
+    pick
+}
+
 fn add_menu(ui: &mut Ui, w: &mut MapWindow) {
     let mut ask = None;
     for (label, kind) in [("Switch", Kind::Switch), ("Access point", Kind::Ap)] {
@@ -917,7 +1103,7 @@ fn add_menu(ui: &mut Ui, w: &mut MapWindow) {
 }
 
 /// The commands needed now and then.
-fn map_menu(ui: &mut Ui, w: &mut MapWindow, fields: &mut Vec<String>) {
+fn map_menu(ui: &mut Ui, w: &mut MapWindow, fields: &mut Vec<String>, tags: &mut bool) {
     ui.menu_button("Card shows", |ui| {
         for (key, label) in map::CARD_FIELDS {
             let mut on = fields.iter().any(|f| f == key);
@@ -928,6 +1114,7 @@ fn map_menu(ui: &mut Ui, w: &mut MapWindow, fields: &mut Vec<String>) {
                 }
             }
         }
+        ui.checkbox(tags, "Tags");
     });
     ui.separator();
     if ui.button("Unsort all devices...").clicked() {
@@ -1031,6 +1218,7 @@ fn ask_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>)
     let (label, hint) = match &ask.kind {
         AskKind::NewHub(Kind::Ap) => ("Name of the access point", "such as Lounge"),
         AskKind::NewHub(_) => ("Name of the switch", "such as Office"),
+        AskKind::NameMap => ("Name of the map", "such as Home"),
         AskKind::Rename(_) => ("New name", "a name or note"),
         AskKind::Address(_) => (
             "Address of the switch",
@@ -1094,6 +1282,7 @@ fn ask_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec<Act>)
                 parent: Some(parent),
             }));
         }
+        AskKind::NameMap => acts.push(Act::Edit(Edit::RenameSite { name: text })),
         AskKind::Rename(id) => {
             let by_mac = id.mac_text().is_some();
             acts.push(if by_mac {
@@ -1504,8 +1693,16 @@ fn tray(
                             .show(ui, |ui| {
                                 ui.set_width(TRAY_WIDTH - 24.0);
                                 for l in lines.get(&e.id).map_or(&[][..], Vec::as_slice) {
+                                    if l.tone == Tone::Tags {
+                                        let size = vec2(ui.available_width(), 20.0);
+                                        let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                                        let names = tag_names(l);
+                                        let p = ui.painter();
+                                        tags::chips(p, r, 0.0, &w.tags, &names, !e.seen, 1.0);
+                                        continue;
+                                    }
                                     let (font, colour) = match l.tone {
-                                        Tone::Title => (bold(-1.0), pal::text()),
+                                        Tone::Title | Tone::Tags => (bold(-1.0), pal::text()),
                                         Tone::StandIn | Tone::Faint => (body(-2.0), pal::faint()),
                                         Tone::Normal => (body(-2.0), pal::muted()),
                                         Tone::Mono => {
@@ -1962,6 +2159,7 @@ fn canvas(
             stripe,
             selected: w.selected.as_ref() == Some(&c.id),
             target: over.as_ref() == Some(&c.id),
+            tags: &w.tags,
         };
         paint_card(&p, r, z, e, c, lines.get(&c.id), mark);
     }
@@ -2108,7 +2306,9 @@ fn card_menu(
 
 /// How a card is marked.
 #[derive(Clone, Copy)]
-struct Mark {
+struct Mark<'a> {
+    /// The user's tags, for the colours of the chips on it.
+    tags: &'a [Tag],
     /// The colour of its VLAN, as a stripe on its left edge.
     stripe: Option<Color32>,
     /// The answer of the live ping, when it is on.
@@ -2297,8 +2497,17 @@ fn paint_card(
         let count = if z < SMALL { 1 } else { shown.len() };
         let top = r.center().y - count as f32 * LINE_H * z / 2.0 + LINE_H / 2.0 * z;
         for (i, l) in shown.iter().take(count).enumerate() {
+            if l.tone == Tone::Tags {
+                let row = Rect::from_center_size(
+                    pos2(r.center().x, top + LINE_H * z * i as f32),
+                    vec2(r.width(), LINE_H * z),
+                );
+                let cell = row.with_max_x(r.right() - 11.0 * z);
+                tags::chips(&clip, cell, 40.0 * z, mark.tags, &tag_names(l), !e.seen, z);
+                continue;
+            }
             let (font, colour) = match l.tone {
-                Tone::Title => (bold(-1.0), ink(pal::text())),
+                Tone::Title | Tone::Tags => (bold(-1.0), ink(pal::text())),
                 Tone::StandIn => (body(-1.0), pal::faint()),
                 Tone::Normal => (body(-2.0), ink(pal::muted())),
                 Tone::Mono => (FontId::monospace(pal::size() - 3.0), ink(pal::muted())),

@@ -47,7 +47,7 @@ Details: standards/testing.md.
 - Checks: `python ../app-standards/scripts/appkit.py check` (both feature sets: default, and `--no-default-features` without updater and installer).
 - Unsafe code is allowed only in `win.rs`, `net.rs` and `install.rs`.
 - The exe installs itself when its name contains "setup"; `--uninstall --silent` removes it. Never run the install test on your own PC: it replaces the installed copy.
-- Updates install only from `update::REPO`; another repo set in Settings is shown, never installed. Keep it that way.
+- Updates come only from `update::REPO`; no setting changes the address. Keep it that way.
 - Screenshots and GIF: `python scripts/pictures.py` with `--demo` data only. Never commit pictures of a real network (`.gitignore` blocks `app/shots/`).
 - Maker names: `python -I scripts/make_oui.py <oui.csv> app/assets/oui.bin`.
 - Settings page order is tested in `ui/settings.rs`; it is the order all three apps follow.
