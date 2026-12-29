@@ -55,6 +55,8 @@ shows how well each one is connected, and can tell you when one appears or drops
   answers on SSH
 - **Alerts:** sounds and tray messages, or your own commands (beta), when a device appears or leaves
 - **Monitored devices:** star the devices you care about, and get alerts only for those
+- **Tags:** label devices with your own coloured tags, several per device, from the right-click
+  menu; they show in the list and on the map
 - **New devices** (beta): a filter for devices never seen before, and alerts only for those
 - **Issues** (beta): a filter for two devices on one address, a router whose hardware
   address changed, one device on several addresses, and devices that changed address
@@ -84,6 +86,7 @@ current session only.
 | `F5` / `F8` | Scan / stop |
 | `Enter`, or double-click | Open a device |
 | `Ctrl+T`, or click its star | Monitor a device |
+| `Ctrl+G` | Tag the selected devices |
 | `Ctrl+B` | Side list: names or only icons |
 | `Ctrl+M` | Mini monitor (also in the tray menu) |
 | Right-click the device | Copy IP or MAC address |

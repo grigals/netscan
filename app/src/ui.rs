@@ -31,6 +31,7 @@ mod settings;
 pub mod setup;
 mod ssh;
 mod table;
+mod tags;
 mod top;
 mod widgets;
 
@@ -91,6 +92,10 @@ enum Cmd {
     AllSeen,
     Accept,
     UnacceptAll,
+    /// The tag at this place, for the picked devices.
+    ToggleTag(usize),
+    NewTag,
+    ManageTags,
     Exit,
 }
 
@@ -120,6 +125,7 @@ pub struct App {
     /// The last "yes, that map is this network's", so it isn't asked again.
     confirmed_site: Option<(crate::map::site::Network, String)>,
     ssh: Option<ssh::SshAsk>,
+    new_tag: Option<tags::NewTag>,
     settings: Option<Settings>,
     show: Show,
     /// How many devices each filter has.
@@ -186,6 +192,10 @@ pub fn visible(st: &State, cfg: &Config) -> Vec<Device> {
             here && (d.active || !cfg.only_active)
         })
         .cloned()
+        .map(|mut d| {
+            d.tags = crate::tags::names_of(&cfg.tags, &d.mac);
+            d
+        })
         .collect();
     v.sort_by(|a, b| {
         let o = compare(a, b, cfg.sort).then(a.ip.cmp(&b.ip));
@@ -404,6 +414,7 @@ impl App {
             renaming: None,
             confirmed_site: None,
             ssh: None,
+            new_tag: None,
             settings: None,
             show: Show::All,
             counts: [0; Show::EVERY.len()],
@@ -440,6 +451,7 @@ impl App {
             Some("updates") => app.open_settings(Page::Updates),
             Some("shortcuts") => app.open_settings(Page::Keys),
             Some("files") => app.open_settings(Page::Files),
+            Some("tags") => app.open_settings(Page::Tags),
             Some("log") => app.open_settings(Page::Log),
             Some("setting") => {
                 app.open_settings(Page::General);
@@ -458,6 +470,11 @@ impl App {
             Some("maptree") => {
                 app.open_map();
                 app.map_hierarchy();
+            }
+            Some("newtag") => {
+                app.rebuild();
+                app.select_only(0);
+                app.ask_new_tag();
             }
             Some("issues" | "problems") => app.show = Show::Problems,
             Some("issue" | "problem") => {
@@ -708,6 +725,9 @@ impl App {
             }
             Cmd::AllSeen => self.mark_seen(|_| true),
             Cmd::Accept => self.accept_issues(),
+            Cmd::ToggleTag(at) => self.toggle_tag(at),
+            Cmd::NewTag => self.ask_new_tag(),
+            Cmd::ManageTags => self.open_settings(Page::Tags),
             Cmd::UnacceptAll => {
                 self.cfg.accepted.clear();
                 self.push();
@@ -840,12 +860,14 @@ impl App {
             || self.settings.is_some()
             || self.route.is_some()
             || self.map.is_some()
-            || self.ssh.is_some();
+            || self.ssh.is_some()
+            || self.new_tag.is_some();
         let hit = |m: Modifiers, k: Key| {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
         };
         if hit(Modifiers::NONE, Key::Escape)
             && self.renaming.take().is_none()
+            && self.new_tag.take().is_none()
             && self.ssh.take().is_none()
             && self.route.take().is_none()
             && !self.leave_map()
@@ -896,6 +918,7 @@ impl App {
             (ctrl, Key::A, Cmd::SelectAll),
             (ctrl, Key::D, Cmd::SelectNone),
             (ctrl, Key::T, Cmd::Star),
+            (ctrl, Key::G, Cmd::NewTag),
             (none, Key::Enter, Cmd::Properties),
             (none, Key::F2, Cmd::Properties),
         ] {
@@ -940,6 +963,7 @@ impl App {
         self.properties_dialog(ctx);
         self.route_dialog(ctx);
         self.ssh_dialog(ctx);
+        self.new_tag_dialog(ctx);
     }
 
     /// Takes the picture for `--screenshot` once the list has settled.

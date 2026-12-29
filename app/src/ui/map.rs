@@ -11,6 +11,7 @@ use crate::map::{
     self, Edit, Editor, Entry, Kind, Loaded, Merged, NodeId, Seen, Site, SiteFile, Vlan,
 };
 use crate::net::Mac;
+use crate::tags::Tag;
 use std::collections::HashMap;
 
 /// Room kept around everything when the map is fitted to the window.
@@ -63,6 +64,8 @@ pub struct MapWindow {
     focus: Option<NodeId>,
     /// Cards carry the colour of their VLAN (the setting, read each frame).
     colour_vlans: bool,
+    /// The user's tags, for the colours of the chips (read each frame).
+    tags: Vec<Tag>,
     /// The live ping; off every time the window is opened, and off again when it closes.
     live: Option<Pinger>,
     ask: Option<Ask>,
@@ -128,6 +131,8 @@ pub enum Tone {
     Normal,
     Mono,
     Faint,
+    /// The names of the device's tags, with commas between.
+    Tags,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -167,6 +172,34 @@ impl Facts {
             },
         }
     }
+}
+
+/// A last line on the card of every tagged device. A switch or access point made from a
+/// found device no longer has its MAC address in its name, so it is known by its address.
+fn add_tag_lines(
+    lines: &mut HashMap<NodeId, Vec<Line>>,
+    entries: &[Entry],
+    devices: &[Device],
+    tags: &[Tag],
+) {
+    for e in entries {
+        let device = devices
+            .iter()
+            .find(|d| NodeId::from_mac(&d.mac) == e.id)
+            .or_else(|| {
+                let hub = e.kind != Kind::Device;
+                devices.iter().find(|d| hub && e.ip == Some(d.ip))
+            });
+        let names = device.map_or_else(Vec::new, |d| crate::tags::names_of(tags, &d.mac));
+        if let Some(card) = lines.get_mut(&e.id).filter(|_| !names.is_empty()) {
+            card.push(line(names.join(", "), Tone::Tags));
+        }
+    }
+}
+
+/// The names on a line of tags.
+fn tag_names(l: &Line) -> Vec<String> {
+    l.text.split(", ").map(str::to_owned).collect()
 }
 
 /// The lines of a card: the first row always, then what is switched on.
@@ -331,6 +364,7 @@ impl MapWindow {
             confirm: None,
             focus: None,
             colour_vlans: true,
+            tags: Vec::new(),
             live: None,
             ask: None,
             grab: None,
@@ -754,6 +788,9 @@ impl App {
                 )
             })
             .collect();
+        if self.cfg.map_show_tags {
+            add_tag_lines(&mut lines, &merged.entries, &devices, &self.cfg.tags);
+        }
         if let Some(live) = &w.live {
             // "3/4 up" in place of "4 devices".
             for e in merged.entries.iter().filter(|e| e.kind.is_parent()) {
@@ -785,6 +822,7 @@ impl App {
             w.focus = None;
         }
         w.colour_vlans = self.cfg.map_color_vlans;
+        w.tags.clone_from(&self.cfg.tags);
         let root = w.focus.clone().unwrap_or_else(NodeId::router);
         let placed = layout::layout(
             &merged,
@@ -812,6 +850,7 @@ impl App {
         let mut same_site = false;
         let mut picked = None;
         let mut fields = self.cfg.map_card_fields.clone();
+        let mut show_tags = self.cfg.map_show_tags;
         panel(ui.painter(), main);
         ui.scope_builder(egui::UiBuilder::new().max_rect(main.shrink(14.0)), |ui| {
             ui.horizontal(|ui| {
@@ -834,7 +873,14 @@ impl App {
                 });
             });
             ui.add_space(4.0);
-            command_bar(ui, &mut w, &mut acts, &mut toggle_live, &mut fields);
+            command_bar(
+                ui,
+                &mut w,
+                &mut acts,
+                &mut toggle_live,
+                &mut fields,
+                &mut show_tags,
+            );
             same_site = site_question(ui, &mut w);
             breadcrumb(ui, &mut w, &merged);
             ui.add_space(6.0);
@@ -884,8 +930,9 @@ impl App {
             self.confirm_site(&mut w);
         }
         self.apply_acts(&mut w, acts);
-        if fields != self.cfg.map_card_fields {
+        if fields != self.cfg.map_card_fields || show_tags != self.cfg.map_show_tags {
             self.cfg.map_card_fields = fields;
+            self.cfg.map_show_tags = show_tags;
             self.push();
         }
         let view = match w.view {
@@ -959,6 +1006,7 @@ fn command_bar(
     acts: &mut Vec<Act>,
     toggle_live: &mut bool,
     fields: &mut Vec<String>,
+    show_tags: &mut bool,
 ) {
     ui.horizontal(|ui| {
         let add = button(ui, Some(ic::NEW), "Add", Look::Primary);
@@ -980,7 +1028,7 @@ fn command_bar(
         }
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             let more = icon_button(ui, true, ic::MORE, "More");
-            egui::Popup::menu(&more).show(|ui| map_menu(ui, w, fields));
+            egui::Popup::menu(&more).show(|ui| map_menu(ui, w, fields, show_tags));
             ui.add_space(8.0);
             ui.label(RichText::new("Live ping").font(body(-1.0)));
             if live_switch(ui, w.live.is_some()).clicked() {
@@ -1055,7 +1103,7 @@ fn add_menu(ui: &mut Ui, w: &mut MapWindow) {
 }
 
 /// The commands needed now and then.
-fn map_menu(ui: &mut Ui, w: &mut MapWindow, fields: &mut Vec<String>) {
+fn map_menu(ui: &mut Ui, w: &mut MapWindow, fields: &mut Vec<String>, tags: &mut bool) {
     ui.menu_button("Card shows", |ui| {
         for (key, label) in map::CARD_FIELDS {
             let mut on = fields.iter().any(|f| f == key);
@@ -1066,6 +1114,7 @@ fn map_menu(ui: &mut Ui, w: &mut MapWindow, fields: &mut Vec<String>) {
                 }
             }
         }
+        ui.checkbox(tags, "Tags");
     });
     ui.separator();
     if ui.button("Unsort all devices...").clicked() {
@@ -1644,8 +1693,16 @@ fn tray(
                             .show(ui, |ui| {
                                 ui.set_width(TRAY_WIDTH - 24.0);
                                 for l in lines.get(&e.id).map_or(&[][..], Vec::as_slice) {
+                                    if l.tone == Tone::Tags {
+                                        let size = vec2(ui.available_width(), 20.0);
+                                        let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                                        let names = tag_names(l);
+                                        let p = ui.painter();
+                                        tags::chips(p, r, 0.0, &w.tags, &names, !e.seen, 1.0);
+                                        continue;
+                                    }
                                     let (font, colour) = match l.tone {
-                                        Tone::Title => (bold(-1.0), pal::text()),
+                                        Tone::Title | Tone::Tags => (bold(-1.0), pal::text()),
                                         Tone::StandIn | Tone::Faint => (body(-2.0), pal::faint()),
                                         Tone::Normal => (body(-2.0), pal::muted()),
                                         Tone::Mono => {
@@ -2102,6 +2159,7 @@ fn canvas(
             stripe,
             selected: w.selected.as_ref() == Some(&c.id),
             target: over.as_ref() == Some(&c.id),
+            tags: &w.tags,
         };
         paint_card(&p, r, z, e, c, lines.get(&c.id), mark);
     }
@@ -2248,7 +2306,9 @@ fn card_menu(
 
 /// How a card is marked.
 #[derive(Clone, Copy)]
-struct Mark {
+struct Mark<'a> {
+    /// The user's tags, for the colours of the chips on it.
+    tags: &'a [Tag],
     /// The colour of its VLAN, as a stripe on its left edge.
     stripe: Option<Color32>,
     /// The answer of the live ping, when it is on.
@@ -2437,8 +2497,17 @@ fn paint_card(
         let count = if z < SMALL { 1 } else { shown.len() };
         let top = r.center().y - count as f32 * LINE_H * z / 2.0 + LINE_H / 2.0 * z;
         for (i, l) in shown.iter().take(count).enumerate() {
+            if l.tone == Tone::Tags {
+                let row = Rect::from_center_size(
+                    pos2(r.center().x, top + LINE_H * z * i as f32),
+                    vec2(r.width(), LINE_H * z),
+                );
+                let cell = row.with_max_x(r.right() - 11.0 * z);
+                tags::chips(&clip, cell, 40.0 * z, mark.tags, &tag_names(l), !e.seen, z);
+                continue;
+            }
             let (font, colour) = match l.tone {
-                Tone::Title => (bold(-1.0), ink(pal::text())),
+                Tone::Title | Tone::Tags => (bold(-1.0), ink(pal::text())),
                 Tone::StandIn => (body(-1.0), pal::faint()),
                 Tone::Normal => (body(-2.0), ink(pal::muted())),
                 Tone::Mono => (FontId::monospace(pal::size() - 3.0), ink(pal::muted())),

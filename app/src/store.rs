@@ -21,11 +21,12 @@ pub enum Col {
     Ping,
     Reliability,
     History,
+    Tags,
 }
 
 impl Col {
     /// In the order of the enum: a column's number is its place here.
-    pub const ALL: [Col; 13] = [
+    pub const ALL: [Col; 14] = [
         Col::Ip,
         Col::Name,
         Col::Mac,
@@ -39,6 +40,7 @@ impl Col {
         Col::Ping,
         Col::Reliability,
         Col::History,
+        Col::Tags,
     ];
 
     pub fn title(self) -> &'static str {
@@ -56,6 +58,7 @@ impl Col {
             Col::Ping => "Ping",
             Col::Reliability => "Reliability",
             Col::History => "History",
+            Col::Tags => "Tags",
         }
     }
 
@@ -73,6 +76,7 @@ impl Col {
             Col::Ping => 64.0,
             Col::Reliability => 80.0,
             Col::History => 98.0,
+            Col::Tags => 150.0,
         }
     }
 }
@@ -152,6 +156,8 @@ pub struct Config {
     pub new_only: bool,
     /// MAC or IP addresses.
     pub watch: Vec<String>,
+    /// The user's own tags and the devices that carry them.
+    pub tags: Vec<crate::tags::Tag>,
     /// Issues the user knows about and leaves as they are.
     pub accepted: Vec<crate::problems::Accepted>,
     /// The user name each device was last opened with over SSH.
@@ -189,6 +195,8 @@ pub struct Config {
     pub map_group_vlans: bool,
     /// Map Builder: devices not seen right now stay on the map, greyed.
     pub map_show_unseen: bool,
+    /// Map Builder: cards show the tags of their device.
+    pub map_show_tags: bool,
     /// File name (without .json) of the site shown last.
     pub map_last_site: String,
     /// How the map was laid out last: `star`, `down` or `across`.
@@ -243,6 +251,7 @@ impl Default for Config {
             watch_only: false,
             new_only: false,
             watch: Vec::new(),
+            tags: Vec::new(),
             accepted: Vec::new(),
             ssh_users: Vec::new(),
             command_new: String::new(),
@@ -265,6 +274,7 @@ impl Default for Config {
             map_color_vlans: true,
             map_group_vlans: false,
             map_show_unseen: true,
+            map_show_tags: true,
             map_last_site: String::new(),
             map_view: "star".to_owned(),
             grid_lines: false,
@@ -321,8 +331,15 @@ pub fn show_column(cols: &mut [ColumnSetup], at: usize, on: bool) -> bool {
 pub fn default_columns() -> Vec<ColumnSetup> {
     let mut order = Col::ALL.to_vec();
     // The connection is shown right after the maker.
-    let tail = order.split_off(Col::Ping as usize);
-    order.splice(Col::Info as usize..Col::Info as usize, tail);
+    let mut tail = order.split_off(Col::Ping as usize);
+    // Tags belong next to the name.
+    tail.retain(|c| *c != Col::Tags);
+    order.insert(Col::Name as usize + 1, Col::Tags);
+    let info = order
+        .iter()
+        .position(|c| *c == Col::Info)
+        .unwrap_or(order.len());
+    order.splice(info..info, tail);
     order
         .into_iter()
         .map(|col| ColumnSetup {
@@ -416,6 +433,8 @@ pub struct Device {
     pub ssh: Option<u16>,
     /// The networks it was seen on; see `map::site::Network::key`.
     pub nets: Vec<String>,
+    /// Names of its tags, filled in for the list from the settings.
+    pub tags: Vec<String>,
 }
 
 impl Device {
@@ -531,6 +550,7 @@ impl Device {
                 .iter()
                 .map(|s| if *s == Sample::Miss { '.' } else { '#' })
                 .collect(),
+            Col::Tags => self.tags.join(", "),
         }
     }
 }
@@ -741,6 +761,7 @@ fn tidy(mut c: Config) -> Config {
         }
     }
     c.watch = watch;
+    crate::tags::tidy(&mut c.tags);
     c.tint = c.tint.min(100);
     c.size = c.size.clamp(*SIZES.start(), *SIZES.end());
     c.mini_at = c.mini_at.filter(|at| at.iter().all(|v| v.is_finite()));
@@ -819,6 +840,7 @@ pub fn load_devices() -> Vec<Device> {
                 ports: Vec::new(),
                 ssh: None,
                 nets: s.nets,
+                tags: Vec::new(),
             })
         })
         .collect()

@@ -7,6 +7,7 @@ use crate::net::{self, Adapter, Mac};
 use crate::problems::{self, Log};
 use crate::saved::{self, Saved, Viewing};
 use crate::store::{self, Config, Device, Sample};
+use crate::tags::Tag;
 use crate::win::Change;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -273,6 +274,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
             // The router and the little server take SSH, so the menu can be shown.
             ssh: matches!(host, 1 | 20).then_some(net::SSH_PORTS[0]),
             nets: Vec::new(),
+            tags: Vec::new(),
         };
         for k in 0..store::HISTORY as u32 {
             d.push_sample(if misses >> k & 1 == 1 {
@@ -290,6 +292,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
         .take(2)
         .map(|d| net::mac_str(&d.mac))
         .collect();
+    let sample_tags: Vec<Mac> = devices.iter().map(|d| d.mac).collect();
     let adapter = Adapter {
         name: "Ethernet".into(),
         ip: base + 10,
@@ -310,7 +313,11 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
     };
     Arc::new(Shared {
         state: Mutex::new(st),
-        config: Mutex::new(Config { watch, ..config }),
+        config: Mutex::new(Config {
+            watch,
+            tags: demo_tags(&sample_tags),
+            ..config
+        }),
         generation: AtomicU64::new(1),
         stop: AtomicBool::new(false),
         ctx: OnceLock::new(),
@@ -320,6 +327,30 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
         names: Mutex::new(names),
         journal: Mutex::default(),
     })
+}
+
+/// Made-up tags for pictures, on the devices with these places in the sample.
+fn demo_tags(macs: &[Mac]) -> Vec<Tag> {
+    let made: [(&str, &str, &[usize]); 3] = [
+        ("server", "#3CCB9B", &[0, 2]),
+        ("iot", "#F2A65A", &[2, 5, 7]),
+        ("family", "#9B7BFF", &[3, 4]),
+    ];
+    made.into_iter()
+        .map(|(name, color, places)| {
+            let mut tag = Tag {
+                name: name.to_owned(),
+                color: color.to_owned(),
+                devices: Vec::new(),
+            };
+            let on: Vec<Mac> = places
+                .iter()
+                .filter_map(|i| macs.get(*i).copied())
+                .collect();
+            crate::tags::give(&mut tag, &on);
+            tag
+        })
+        .collect()
 }
 
 /// Two made-up problems, so pictures of the list show some.
@@ -861,6 +892,7 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
                     ports: Vec::new(),
                     ssh: None,
                     nets: Vec::new(),
+                    tags: Vec::new(),
                 });
                 st.devices.len() - 1
             }
@@ -1103,6 +1135,7 @@ mod tests {
             name: String::new(),
             info: String::new(),
             user: user.into(),
+            tags: Vec::new(),
             first: 10 + ip as u64,
             last: 20,
             count,
@@ -1196,7 +1229,7 @@ mod tests {
     fn new_columns_sit_after_the_maker() {
         let c: Vec<_> = store::default_columns().iter().map(|c| c.col).collect();
         assert_eq!(
-            c[3..7],
+            c[4..8],
             [
                 store::Col::Company,
                 store::Col::Ping,

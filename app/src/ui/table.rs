@@ -175,6 +175,23 @@ impl App {
                         {
                             resp.clone().on_hover_text_at_pointer(&p.text);
                         }
+                        if c.col == Col::Tags {
+                            let faded = !row.dev.active;
+                            tags::chips(
+                                painter,
+                                cell,
+                                left,
+                                &self.cfg.tags,
+                                &row.dev.tags,
+                                faded,
+                                1.0,
+                            );
+                            if over && !row.dev.tags.is_empty() {
+                                resp.clone()
+                                    .on_hover_text_at_pointer(&row.cells[c.col as usize]);
+                            }
+                            continue;
+                        }
                         if c.col == Col::History {
                             history_strip(painter, cell, &row.dev);
                             continue;
@@ -229,7 +246,9 @@ impl App {
                             issue: row.dev.problem.as_ref().map(|p| p.kind),
                             ssh: row.dev.active && row.dev.ssh.is_some(),
                         };
-                        row_menu(ui, &about, cmds)
+                        let macs: Vec<Mac> = picked().map(|r| r.dev.mac).collect();
+                        let items = tags::menu_items(&self.cfg.tags, &macs);
+                        row_menu(ui, &about, &items, cmds)
                     });
                 }
                 if scroll_to && let Some(i) = cursor {
@@ -505,7 +524,10 @@ impl App {
         let widest = self
             .rows
             .iter()
-            .map(|r| measure(&r.cells[col as usize]))
+            .map(|r| match col {
+                Col::Tags => tags::chips_width(ui, &r.dev.tags),
+                _ => measure(&r.cells[col as usize]),
+            })
             .fold(measure(col.title()), f32::max);
         self.cfg.columns[ci].width =
             ((widest + if first { z.first + 12.0 } else { 20.0 }) / z.wide).clamp(24.0, 600.0);
@@ -595,7 +617,7 @@ struct RowMenu {
     ssh: bool,
 }
 
-fn row_menu(ui: &mut Ui, about: &RowMenu, cmds: &mut Vec<Cmd>) {
+fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mut Vec<Cmd>) {
     let RowMenu {
         active,
         mac_on,
@@ -623,6 +645,17 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, cmds: &mut Vec<Cmd>) {
     item(ui, ssh, "Connect With SSH...", "", Cmd::Ssh);
     let wake = item(ui, true, "Wake Up (Wake-on-LAN)", "", Cmd::Wake);
     widgets::beta(ui.painter(), wake.right_center() - vec2(6.0, 0.0));
+    ui.separator();
+    tags::menu(ui, tag_items, cmds);
+    let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
+        if ui
+            .add_enabled(on, Button::new(text).shortcut_text(key))
+            .clicked()
+        {
+            cmds.push(c);
+            ui.close();
+        }
+    };
     ui.separator();
     item(ui, true, "Copy IP Address", "", Cmd::CopyIp);
     item(ui, true, "Copy MAC Address", "", Cmd::CopyMac);
