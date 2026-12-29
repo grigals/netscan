@@ -643,7 +643,7 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mu
     widgets::beta(ui.painter(), route.right_center() - vec2(6.0, 0.0));
     item(ui, active, "Open In Web Browser", "", Cmd::Browser);
     item(ui, ssh, "Connect With SSH...", "", Cmd::Ssh);
-    item(ui, true, "Wake Up", "", Cmd::Wake);
+    item(ui, true, "Wake-on-LAN", "", Cmd::Wake);
     ui.separator();
     tags::menu(ui, tag_items, cmds);
     copy_menu(ui, cmds);
