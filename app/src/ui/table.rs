@@ -244,7 +244,6 @@ impl App {
                             fresh: picked().any(|r| r.dev.fresh),
                             any_new: self.counts[Show::New as usize] > 0,
                             issue: row.dev.problem.as_ref().map(|p| p.kind),
-                            ssh: row.dev.active && row.dev.ssh.is_some(),
                         };
                         let macs: Vec<Mac> = picked().map(|r| r.dev.mac).collect();
                         let items = tags::menu_items(&self.cfg.tags, &macs);
@@ -613,8 +612,6 @@ struct RowMenu {
     any_new: bool,
     /// The issue of the right-clicked device, if it has one.
     issue: Option<crate::problems::Kind>,
-    /// An SSH server answered on the right-clicked device.
-    ssh: bool,
 }
 
 fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mut Vec<Cmd>) {
@@ -625,7 +622,6 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mu
         fresh,
         any_new,
         issue,
-        ssh,
     } = *about;
     ui.set_min_width(220.0);
     let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
@@ -641,7 +637,7 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mu
     let route = item(ui, true, "Trace Route (MTR)...", "", Cmd::Route);
     widgets::beta(ui.painter(), route.right_center() - vec2(6.0, 0.0));
     item(ui, active, "Open In Web Browser", "", Cmd::Browser);
-    item(ui, ssh, "Connect With SSH...", "", Cmd::Ssh);
+    item(ui, true, "Connect With SSH", "", Cmd::Ssh);
     item(ui, true, "Wake-on-LAN", "", Cmd::Wake);
     ui.separator();
     tags::menu(ui, tag_items, cmds);
