@@ -638,7 +638,6 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mu
         r.rect
     };
     item(ui, true, "Properties", "Alt+Enter", Cmd::Properties);
-    item(ui, true, "Set User Text...", "F2", Cmd::Properties);
     let route = item(ui, true, "Trace Route (MTR)...", "", Cmd::Route);
     widgets::beta(ui.painter(), route.right_center() - vec2(6.0, 0.0));
     item(ui, active, "Open In Web Browser", "", Cmd::Browser);
