@@ -8,6 +8,7 @@ use crate::networks::Finder;
 use crate::saved::Saved;
 use crate::speedtest;
 use crate::store::{Glass, NetworkSetup, Theme};
+use crate::tags;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -17,6 +18,7 @@ pub enum Page {
     Scanning,
     Notifications,
     Watch,
+    Tags,
     Commands,
     Log,
     Map,
@@ -29,7 +31,7 @@ pub enum Page {
 /// Page, icon, name, what it is for, and whether it is still hardly tested. The order is the
 /// one all grigals apps share: General, Appearance, the app's own pages, Shortcuts, Backup and
 /// files, Updates, About.
-const PAGES: [(Page, char, &str, &str, bool); 13] = [
+const PAGES: [(Page, char, &str, &str, bool); 14] = [
     (
         Page::General,
         ic::SETTINGS,
@@ -70,6 +72,13 @@ const PAGES: [(Page, char, &str, &str, bool); 13] = [
         ic::STAR,
         "Monitored devices",
         "The devices you care about",
+        false,
+    ),
+    (
+        Page::Tags,
+        ic::TAG,
+        "Tags",
+        "Your own labels for devices",
         false,
     ),
     (
@@ -124,7 +133,7 @@ const PAGES: [(Page, char, &str, &str, bool); 13] = [
 ];
 
 /// The settings that can be looked for. The keys of the Shortcuts page come from `KEYS`.
-const TITLES: [(Page, &[&str]); 13] = [
+const TITLES: [(Page, &[&str]); 14] = [
     (
         Page::General,
         &["Start with Windows", "Close to tray", "Start in the tray"],
@@ -179,6 +188,7 @@ const TITLES: [(Page, &[&str]); 13] = [
         Page::Watch,
         &["Alert me about monitored devices", "IP or MAC address"],
     ),
+    (Page::Tags, &["Add a tag"]),
     (
         Page::Commands,
         &["A new device appears", "A device disconnects"],
@@ -206,6 +216,7 @@ const TITLES: [(Page, &[&str]); 13] = [
         &[
             "Colour cards by VLAN",
             "Show devices that are away",
+            "Show tags on cards",
             "Ask every",
             "Down after",
         ],
@@ -241,11 +252,12 @@ const FIELD_WIDTH: f32 = 200.0;
 const OLDER_WIDTH: f32 = 140.0;
 
 /// What a key does, and the key; a line without a key starts a group.
-const KEYS: [(&str, &str); 20] = [
+const KEYS: [(&str, &str); 21] = [
     ("Devices", ""),
     ("Scan / stop", "F5 / F8"),
     ("Open a device", "Enter, F2 or Alt+Enter"),
     ("Monitor a device", "Ctrl+T"),
+    ("Tag the selected devices", "Ctrl+G"),
     ("Select all / none", "Ctrl+A / Ctrl+D"),
     ("Copy whole rows", "Ctrl+C"),
     ("Save the selected devices", "Ctrl+S"),
@@ -316,6 +328,12 @@ pub struct Settings {
     command_new: String,
     command_gone: String,
     watch: String,
+    /// The name of a tag being added.
+    new_tag: String,
+    /// The tag being renamed, and what is typed so far.
+    tag_name: Option<(usize, String)>,
+    /// Delete was clicked once on this tag and waits to be confirmed.
+    deleting_tag: Option<usize>,
     /// The earlier version picked in the list.
     older: String,
     pub(super) find: String,
@@ -363,6 +381,9 @@ impl App {
             command_new: self.cfg.command_new.clone(),
             command_gone: self.cfg.command_gone.clone(),
             watch: String::new(),
+            new_tag: String::new(),
+            tag_name: None,
+            deleting_tag: None,
             older: String::new(),
             find: String::new(),
             find_focus: false,
@@ -397,7 +418,8 @@ impl App {
     /// Leaving the page also takes over text that is still being typed.
     pub(super) fn close_settings(&mut self) {
         if let Some(mut set) = self.settings.take() {
-            let dirty = self.take_commands(&set) | self.take_range(&mut set);
+            let dirty =
+                self.take_commands(&set) | self.take_range(&mut set) | self.take_tag_name(&mut set);
             if dirty {
                 self.apply();
             }
@@ -512,6 +534,7 @@ impl App {
                                 Page::Scanning => self.scanning(ui, &mut set),
                                 Page::Notifications => self.notifications(ui, &mut set),
                                 Page::Watch => self.watch_list(ui, &mut set),
+                                Page::Tags => self.tag_list(ui, &mut set),
                                 Page::Commands => self.commands(ui, &mut set),
                                 Page::Log => self.activity_log(ui, &mut set),
                                 Page::Map => self.map_settings(ui),
@@ -527,7 +550,9 @@ impl App {
         );
         if was != set.page {
             (set.listed, set.asking, set.failed) = (None, None, false);
-            dirty |= self.take_commands(&set) | self.take_range(&mut set);
+            set.deleting_tag = None;
+            dirty |=
+                self.take_commands(&set) | self.take_range(&mut set) | self.take_tag_name(&mut set);
         }
         if dirty {
             self.apply();
@@ -1177,6 +1202,111 @@ impl App {
         d
     }
 
+    /// Takes the typed name, unless it is empty or another tag has it.
+    fn take_tag_name(&mut self, set: &mut Settings) -> bool {
+        let Some((at, name)) = set.tag_name.take() else {
+            return false;
+        };
+        let before = self.cfg.tags.get(at).map(|t| t.name.clone());
+        tags::rename(&mut self.cfg.tags, at, &name)
+            && before != self.cfg.tags.get(at).map(|t| t.name.clone())
+    }
+
+    fn tag_list(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
+        let mut d = false;
+        muted(
+            ui,
+            "Right-click devices in the list and choose Tags to give or take them.",
+        );
+        ui.add_space(8.0);
+        group(ui, |ui| {
+            row(ui, "Add a tag", "", |ui| {
+                let name = tags::clean_name(&set.new_tag);
+                let add = ui.add_enabled(name.is_some(), Button::new("Add")).clicked();
+                let r = ui.add(
+                    TextEdit::singleline(&mut set.new_tag)
+                        .desired_width(170.0)
+                        .char_limit(tags::NAME_LONGEST)
+                        .hint_text("such as server or iot"),
+                );
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                if add || enter && name.is_some() {
+                    let color = super::tags::next_color(&self.cfg.tags);
+                    d |= tags::add(&mut self.cfg.tags, &set.new_tag, &color).is_some();
+                    set.new_tag.clear();
+                }
+            });
+        });
+        section(ui, "Your tags");
+        let mut delete = None;
+        let mut leaving = false;
+        group(ui, |ui| {
+            if self.cfg.tags.is_empty() {
+                row(ui, "Nothing yet", "", |_| {});
+            }
+            for i in 0..self.cfg.tags.len() {
+                let tag = &self.cfg.tags[i];
+                let typed = set.tag_name.as_ref().filter(|(at, _)| *at == i);
+                let mut name = typed.map_or_else(|| tag.name.clone(), |(_, t)| t.clone());
+                let taken = tags::position(&self.cfg.tags, name.trim()).is_some_and(|o| o != i);
+                let hint = match tag.devices.len() {
+                    _ if taken => "Another tag has this name".to_owned(),
+                    1 => "1 device".to_owned(),
+                    n => format!("{n} devices"),
+                };
+                let title = tag.name.clone();
+                ui.push_id(("tag", i), |ui| {
+                    row(ui, &title, &hint, |ui| {
+                        let sure = set.deleting_tag == Some(i);
+                        let label = if sure { "Really delete" } else { "Delete" };
+                        if ui.button(label).clicked() {
+                            if sure {
+                                delete = Some(i);
+                            } else {
+                                set.deleting_tag = Some(i);
+                            }
+                        }
+                        let r = ui
+                            .add(
+                                TextEdit::singleline(&mut name)
+                                    .desired_width(150.0)
+                                    .char_limit(tags::NAME_LONGEST),
+                            )
+                            .on_hover_text("Rename");
+                        r.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::TextInput,
+                                true,
+                                "Name of the tag",
+                            )
+                        });
+                        if r.changed() {
+                            set.tag_name = Some((i, name.clone()));
+                        }
+                        leaving |= r.lost_focus();
+                        let (picked, other) =
+                            super::tags::color_choice(ui, &mut self.cfg.tags[i].color);
+                        d |= picked;
+                        set.colouring |= other;
+                    });
+                });
+            }
+        });
+        if leaving {
+            d |= self.take_tag_name(set);
+        }
+        if let Some(i) = delete {
+            self.cfg.tags.remove(i);
+            (set.tag_name, set.deleting_tag) = (None, None);
+            d = true;
+        }
+        if set.colouring && !ui.input(|i| i.pointer.any_down()) {
+            set.colouring = false;
+            d = true;
+        }
+        d
+    }
+
     fn commands(&mut self, ui: &mut Ui, set: &mut Settings) -> bool {
         let mut left = false;
         group(ui, |ui| {
@@ -1225,6 +1355,12 @@ impl App {
                 "Show devices that are away",
                 "Faded, so the map keeps its shape",
                 &mut self.cfg.map_show_unseen,
+            );
+            d |= toggle_row(
+                ui,
+                "Show tags on cards",
+                "The tags of a device, in their colours",
+                &mut self.cfg.map_show_tags,
             );
         });
         section(ui, "Live ping");

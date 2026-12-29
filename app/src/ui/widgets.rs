@@ -63,6 +63,7 @@ pub mod ic {
     pub const TV: char = '\u{E7F4}';
     pub const CHIP: char = '\u{E950}';
     pub const DEVICE: char = '\u{E839}';
+    pub const TAG: char = '\u{E8EC}';
 }
 
 // ---------------------------------------------------------------- backdrop

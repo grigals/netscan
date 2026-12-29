@@ -17,6 +17,7 @@ mod saved;
 mod speedtest;
 mod ssh;
 mod store;
+mod tags;
 mod ui;
 mod update;
 mod win;
