@@ -2282,15 +2282,7 @@ fn card_menu(
                 },
             })
         };
-        if device && ui.button("Mark as Wi-Fi mobile").clicked() {
-            acts.push(Act::Edit(Edit::SetMobile {
-                id: e.id.clone(),
-                mobile: true,
-            }));
-            acts.push(link(map::Medium::Wifi));
-            done = true;
-        }
-        if !wifi && ui.button("Mark as Wi-Fi").clicked() {
+        if !wifi && ui.button("Mark as Wi-Fi connection").clicked() {
             acts.push(link(map::Medium::Wifi));
             done = true;
         }
