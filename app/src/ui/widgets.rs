@@ -388,6 +388,29 @@ fn focus_ring(p: &Painter, r: Rect, round: f32) {
 
 pub fn icon_button(ui: &mut Ui, on: bool, glyph: char, tip: &str) -> Response {
     let size = if glyph == ic::CLOSE { 10.0 } else { 15.0 };
+    drawn_button(ui, on, tip, |p, c, ink| icon_at(p, c, glyph, size, ink))
+}
+
+/// An icon button with two chevrons pointing apart; the icon font has no such sign.
+pub fn expand_button(ui: &mut Ui, on: bool, tip: &str) -> Response {
+    drawn_button(ui, on, tip, |p, c, ink| {
+        let stroke = Stroke::new(1.3, ink);
+        for way in [-1.0, 1.0] {
+            let tip = c + vec2(0.0, way * 7.0);
+            let ends = vec2(5.0, -way * 4.5);
+            p.line_segment([tip, tip + ends], stroke);
+            p.line_segment([tip, tip + vec2(-ends.x, ends.y)], stroke);
+        }
+    })
+}
+
+/// The square, hover and tooltip of an icon button; `draw` paints its sign.
+fn drawn_button(
+    ui: &mut Ui,
+    on: bool,
+    tip: &str,
+    draw: impl FnOnce(&Painter, Pos2, Color32),
+) -> Response {
     let (r, resp) = ui.allocate_exact_size(
         Vec2::splat(34.0),
         if on { Sense::click() } else { Sense::hover() },
@@ -402,7 +425,7 @@ pub fn icon_button(ui: &mut Ui, on: bool, glyph: char, tip: &str) -> Response {
         (_, true) => pal::text(),
         _ => pal::muted(),
     };
-    icon_at(ui.painter(), r.center(), glyph, size, ink);
+    draw(ui.painter(), r.center(), ink);
     resp.on_hover_text(tip)
 }
 

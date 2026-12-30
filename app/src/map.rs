@@ -753,7 +753,7 @@ pub enum Orphans {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reset {
-    /// Dragged places and collapsed switches are forgotten; the structure stays.
+    /// Dragged places are forgotten; the structure and collapsed switches stay.
     Layout,
     /// Every device is not sorted again; switches and VLANs stay.
     Unsort,
@@ -1259,7 +1259,6 @@ impl Site {
             Reset::Layout => {
                 for n in &mut self.nodes {
                     n.pos = None;
-                    n.collapsed = false;
                 }
             }
             Reset::Unsort => {
@@ -2567,7 +2566,7 @@ mod tests {
         })
         .unwrap();
         site.apply(Edit::Reset(Reset::Layout)).unwrap();
-        assert!(site.node(&s).unwrap().pos.is_none() && !site.node(&s).unwrap().collapsed);
+        assert!(site.node(&s).unwrap().pos.is_none() && site.node(&s).unwrap().collapsed);
         assert_eq!(site.node(&a).unwrap().parent(), Some(&s));
         site.apply(Edit::Reset(Reset::Unsort)).unwrap();
         assert!(site.node(&a).unwrap().uplinks.is_empty() && site.node(&s).is_some());
