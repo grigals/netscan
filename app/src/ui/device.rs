@@ -121,6 +121,8 @@ pub struct Properties {
     user: String,
     /// The name of a tag being made.
     new_tag: String,
+    /// The window with the icons is open.
+    pub choosing_icon: bool,
     live: Live,
 }
 
@@ -140,6 +142,7 @@ impl Properties {
             key: d.key(),
             user: d.user.clone(),
             new_tag: String::new(),
+            choosing_icon: false,
             live,
         }
     }
@@ -157,7 +160,9 @@ impl App {
             .iter()
             .find(|d| d.key() == p.key)
             .cloned();
-        let Some(dev) = dev else { return };
+        let Some(mut dev) = dev else { return };
+        let chosen = crate::icons::chosen(&self.cfg.icons, &dev.mac);
+        dev.icon = chosen.map(|c| c.glyph);
         let v: Vec<Option<u32>> = p.live.samples();
         let (mut done, mut left, mut watch, mut trace) = (false, false, false, false);
         let frame = egui::Frame::window(&ctx.global_style())
@@ -174,8 +179,18 @@ impl App {
                     .min_scrolled_height((room.y - 60.0).max(120.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+                            let (r, hit) =
+                                ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+                            hit.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, "Change icon")
+                            });
                             tile(ui.painter(), r, &dev);
+                            if hit.has_focus() {
+                                let ring = Stroke::new(1.5, pal::accent());
+                                ui.painter()
+                                    .rect_stroke(r, 8.0, ring, egui::StrokeKind::Outside);
+                            }
+                            p.choosing_icon |= hit.on_hover_text("Change icon").clicked();
                             heading(ui, &name_of(&dev), SUBHEAD);
                             let state = if !dev.active {
                                 "Offline"
@@ -246,6 +261,10 @@ impl App {
                                         self.s.changed();
                                     }
                                 });
+                                detail(ui, "Icon", |ui| {
+                                    let title = chosen.map_or("Automatic", |c| c.title);
+                                    p.choosing_icon |= ui.button(title).clicked();
+                                });
                                 let ui = &mut col[1];
                                 ui.spacing_mut().item_spacing.y = 0.0;
                                 let rest = [
@@ -267,6 +286,12 @@ impl App {
                         card(ui, |ui| self.device_tags(ui, &dev.mac, &mut p.new_tag));
                     });
             });
+        if p.choosing_icon {
+            let current = chosen.map(|c| c.key);
+            if let Some(key) = self.icon_window(ctx, &mut p.choosing_icon, current) {
+                self.set_icon(&[dev.mac], key);
+            }
+        }
         if watch {
             self.toggle_watch(&dev);
         }
@@ -279,6 +304,43 @@ impl App {
         if !done {
             self.properties = Some(p);
         }
+    }
+}
+
+impl App {
+    /// The window with every icon to pick from; picking one closes it.
+    fn icon_window(
+        &mut self,
+        ctx: &egui::Context,
+        open: &mut bool,
+        current: Option<&str>,
+    ) -> Option<Option<&'static str>> {
+        let (mut picked, mut cancel) = (None, false);
+        let frame = egui::Frame::window(&ctx.global_style())
+            .fill(pal::solid())
+            .inner_margin(egui::Margin::same(14));
+        dialog(ctx, "Choose Icon")
+            .title_bar(false)
+            .frame(frame)
+            // It stays above the device window, whichever is clicked.
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let room = ctx.content_rect().size();
+                ui.set_width((room.x - 60.0).clamp(320.0, 600.0));
+                ui.horizontal(|ui| {
+                    heading(ui, "Choose Icon", SUBHEAD);
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        cancel = close_button(ui);
+                    });
+                });
+                ui.add_space(8.0);
+                ScrollArea::vertical()
+                    .max_height((room.y - 120.0).max(120.0))
+                    .min_scrolled_height((room.y - 120.0).max(120.0))
+                    .show(ui, |ui| picked = icon_grid(ui, current, true));
+            });
+        *open = !cancel && picked.is_none();
+        picked
     }
 }
 

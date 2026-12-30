@@ -47,7 +47,12 @@ fn size(devices: usize) -> Vec2 {
 impl Mini {
     fn devices(&self) -> Vec<Device> {
         let watch = self.s.config().watch.clone();
-        watched(&self.s.state().devices, &watch)
+        let mut list = watched(&self.s.state().devices, &watch);
+        let icons = &self.s.config().icons;
+        for d in &mut list {
+            d.icon = crate::icons::chosen(icons, &d.mac).map(|c| c.glyph);
+        }
+        list
     }
 
     /// The last pings of each device; starts and stops asking as devices come and go.

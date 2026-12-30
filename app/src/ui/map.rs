@@ -64,6 +64,8 @@ pub struct MapWindow {
     colour_vlans: bool,
     /// The user's tags, for the colours of the chips (read each frame).
     tags: Vec<Tag>,
+    /// The icons the user chose, by MAC address.
+    icons: std::collections::BTreeMap<String, String>,
     /// The live ping; off every time the window is opened, and off again when it closes.
     live: Option<Pinger>,
     ask: Option<Ask>,
@@ -362,6 +364,7 @@ impl MapWindow {
             focus: None,
             colour_vlans: true,
             tags: Vec::new(),
+            icons: Default::default(),
             live: None,
             ask: None,
             grab: None,
@@ -819,6 +822,7 @@ impl App {
         }
         w.colour_vlans = self.cfg.map_color_vlans;
         w.tags.clone_from(&self.cfg.tags);
+        w.icons.clone_from(&self.cfg.icons);
         let root = w.focus.clone().unwrap_or_else(NodeId::router);
         let placed = layout::layout(
             &merged,
@@ -2149,6 +2153,12 @@ fn canvas(
             selected: w.selected.as_ref() == Some(&c.id),
             target: over.as_ref() == Some(&c.id),
             tags: &w.tags,
+            glyph: e
+                .id
+                .mac_text()
+                .and_then(crate::net::parse_mac)
+                .and_then(|m| crate::icons::chosen(&w.icons, &m))
+                .map(|c| c.glyph),
         };
         paint_card(&p, r, z, e, c, lines.get(&c.id), mark);
         if e.kind.is_hub() && (c.hidden > 0 || branches.contains(&c.id)) {
@@ -2379,6 +2389,8 @@ struct Mark<'a> {
     selected: bool,
     /// A dragged card would land on it.
     target: bool,
+    /// The icon the user chose, drawn in place of the card's own.
+    glyph: Option<char>,
 }
 
 /// The colour that says what a card is.
@@ -2523,17 +2535,15 @@ fn paint_card(
         14.0 * z,
         pal::alpha(tone, if dark { 55 } else { 34 }),
     );
-    paint_icon(
-        p,
-        badge,
-        z,
-        e,
-        if e.seen {
-            tone
-        } else {
-            tone.gamma_multiply(0.5)
-        },
-    );
+    let ink = if e.seen {
+        tone
+    } else {
+        tone.gamma_multiply(0.5)
+    };
+    match mark.glyph {
+        Some(glyph) => icon_at(p, badge, glyph, 15.0 * z, ink),
+        None => paint_icon(p, badge, z, e, ink),
+    }
     if let Some(colour) = mark.stripe {
         let bar = Rect::from_min_max(
             pos2(r.left() + 1.0 * z, r.top() + 9.0 * z),

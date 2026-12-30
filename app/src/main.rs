@@ -5,6 +5,7 @@ mod bench;
 mod crash;
 mod engine;
 mod export;
+mod icons;
 #[cfg(feature = "installer")]
 mod install;
 mod journal;

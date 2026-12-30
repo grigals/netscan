@@ -275,6 +275,7 @@ pub fn start_demo_with(config: Config) -> Arc<Shared> {
             ssh: matches!(host, 1 | 20).then_some(net::SSH_PORTS[0]),
             nets: Vec::new(),
             tags: Vec::new(),
+            icon: None,
         };
         for k in 0..store::HISTORY as u32 {
             d.push_sample(if misses >> k & 1 == 1 {
@@ -893,6 +894,7 @@ fn found(s: &Arc<Shared>, n: u64, adapter: &Adapter, ip: u32, mac: Mac, rtt: Opt
                     ssh: None,
                     nets: Vec::new(),
                     tags: Vec::new(),
+                    icon: None,
                 });
                 st.devices.len() - 1
             }
@@ -1136,6 +1138,7 @@ mod tests {
             info: String::new(),
             user: user.into(),
             tags: Vec::new(),
+            icon: None,
             first: 10 + ip as u64,
             last: 20,
             count,
