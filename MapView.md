@@ -326,7 +326,7 @@ Rules:
 
 **Reset.** A **Reset** entry in the toolbar's more-menu with three levels. Each asks first and says what will be lost:
 
-1. **Reset layout:** forget dragged positions and collapsed state. The structure stays.
+1. **Reset layout:** forget dragged positions. The structure and collapsed switches stay.
 2. **Unsort devices:** every device back to Uncategorised. Switches, APs and VLANs stay.
 3. **Reset everything:** delete the site's switches, VLANs and sorting, back to the starter view.
 
