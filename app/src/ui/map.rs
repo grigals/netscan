@@ -377,6 +377,21 @@ impl MapWindow {
         self.confirm.take().is_some() | self.ask.take().is_some() || picked
     }
 
+    /// What Delete does: the picked cards that hang from something go to Uncategorised.
+    fn unplace_picked(&self, merged: &Merged) -> Vec<Act> {
+        let picked = if self.multi.len() > 1 {
+            self.multi.as_slice()
+        } else {
+            self.selected.as_slice()
+        };
+        merged
+            .entries
+            .iter()
+            .filter(|e| e.parent.is_some() && picked.contains(&e.id))
+            .map(|e| Act::Edit(place_edit(e, None)))
+            .collect()
+    }
+
     /// A made-up map for the pictures: two switches with some of the devices.
     fn demo(devices: &[Device]) -> Self {
         let mut site = Site {
@@ -838,6 +853,15 @@ impl App {
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Y)))
         {
             self.apply_acts(&mut w, vec![Act::Redo]);
+        }
+        // Not while typing, where Delete belongs to the text, or while a question is open.
+        if !ctx.egui_wants_keyboard_input()
+            && w.ask.is_none()
+            && w.confirm.is_none()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete))
+        {
+            let acts = w.unplace_picked(&merged);
+            self.apply_acts(&mut w, acts);
         }
 
         let mut done = false;
@@ -2736,6 +2760,21 @@ mod tests {
             }
             acts
         }
+    }
+
+    #[test]
+    fn delete_moves_only_the_picked_card_to_uncategorised() {
+        let mut bench = Bench::new();
+        let hub = bench.hubs()[0].clone();
+        let (merged, _) = bench.places();
+        assert!(bench.w.unplace_picked(&merged).is_empty());
+        bench.w.selected = Some(NodeId::router());
+        assert!(bench.w.unplace_picked(&merged).is_empty());
+        bench.w.selected = Some(hub.clone());
+        assert!(matches!(
+            bench.w.unplace_picked(&merged).as_slice(),
+            [Act::Edit(Edit::Place { id, parent: None, .. })] if *id == hub
+        ));
     }
 
     #[test]

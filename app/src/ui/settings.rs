@@ -252,7 +252,7 @@ const FIELD_WIDTH: f32 = 200.0;
 const OLDER_WIDTH: f32 = 140.0;
 
 /// What a key does, and the key; a line without a key starts a group.
-const KEYS: [(&str, &str); 21] = [
+const KEYS: [(&str, &str); 22] = [
     ("Devices", ""),
     ("Scan / stop", "F5 / F8"),
     ("Open a device", "Enter, F2 or Alt+Enter"),
@@ -270,6 +270,7 @@ const KEYS: [(&str, &str); 21] = [
     ("Icons only in the side list", "Ctrl+B"),
     ("Mini monitor", "Ctrl+M"),
     ("Map Builder", "Ctrl+Shift+M"),
+    ("Move a map card to Uncategorised", "Delete"),
     ("Settings", ""),
     ("Open Settings", "Ctrl+Comma or F9"),
     ("Find a setting", "Ctrl+F"),
