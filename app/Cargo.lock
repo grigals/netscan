@@ -1599,7 +1599,7 @@ dependencies = [
 
 [[package]]
 name = "netscan"
-version = "0.18.2-beta.1"
+version = "0.18.2-beta.2"
 dependencies = [
  "eframe",
  "png",
