@@ -94,13 +94,15 @@ struct Slot<'a> {
 }
 
 struct Tree<'a> {
+    /// The card in the middle: it shows its branch even when that is collapsed.
+    root: &'a NodeId,
     kids: HashMap<&'a NodeId, Vec<&'a Entry>>,
     weight: HashMap<&'a NodeId, f32>,
     below: HashMap<&'a NodeId, usize>,
 }
 
 impl<'a> Tree<'a> {
-    fn new(merged: &'a Merged, show_unseen: bool) -> Self {
+    fn new(merged: &'a Merged, root: &'a NodeId, show_unseen: bool) -> Self {
         let mut kids: HashMap<&NodeId, Vec<&Entry>> = HashMap::new();
         for e in merged.entries.iter().filter(|e| show_unseen || e.seen) {
             if let Some(p) = &e.parent {
@@ -111,6 +113,7 @@ impl<'a> Tree<'a> {
             list.sort_by_key(|e| order(e));
         }
         Self {
+            root,
             kids,
             weight: HashMap::new(),
             below: HashMap::new(),
@@ -118,10 +121,14 @@ impl<'a> Tree<'a> {
     }
 
     fn children(&self, e: &Entry) -> &[&'a Entry] {
-        if e.collapsed {
+        if self.is_folded(e) {
             return &[];
         }
         self.kids.get(&e.id).map_or(&[], Vec::as_slice)
+    }
+
+    fn is_folded(&self, e: &Entry) -> bool {
+        e.collapsed && e.id != *self.root
     }
 
     /// How much room a card and what hangs below it want: a switch is as wide as its devices.
@@ -167,7 +174,7 @@ impl<'a> Tree<'a> {
             entry: e,
             angle: (from + to) / 2.0,
             depth,
-            hidden: if e.collapsed {
+            hidden: if self.is_folded(e) {
                 self.below.get(&e.id).copied().unwrap_or(0)
             } else {
                 0
@@ -371,7 +378,7 @@ pub fn layout(merged: &Merged, opts: &Options, size: impl Fn(&Entry) -> [f32; 2]
     let Some(root) = merged.entries.iter().find(|e| e.id == opts.root) else {
         return Layout::default();
     };
-    let mut tree = Tree::new(merged, opts.show_unseen);
+    let mut tree = Tree::new(merged, &root.id, opts.show_unseen);
     tree.weigh(root, &mut HashSet::new(), 0);
     tree.count_below(root, &mut HashSet::new());
     if opts.mode != Mode::Radial {
@@ -724,6 +731,26 @@ mod tests {
         // The same map with half of the devices gone from the network.
         let half: Vec<Seen> = seen.iter().step_by(2).cloned().collect();
         assert_eq!(tree(&all), tree(&layout(&merge(&site, &half), &o, size)));
+    }
+
+    #[test]
+    fn a_collapsed_switch_still_shows_its_branch_when_in_focus() {
+        let mut site = Site::default();
+        let hub = add_hub(&mut site, "Desk", &NodeId::router());
+        let device = put(&mut site, 1, &hub);
+        site.apply(Edit::SetCollapsed {
+            id: hub.clone(),
+            collapsed: true,
+        })
+        .unwrap();
+        let options = Options {
+            mode: Mode::Radial,
+            root: hub,
+            show_unseen: true,
+            show_unsorted: false,
+        };
+        let placed = layout(&merge(&site, &[]), &options, |_| card_size(2));
+        assert!(placed.card(&device).is_some());
     }
 
     #[test]

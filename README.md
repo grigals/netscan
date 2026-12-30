@@ -62,7 +62,7 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Issues** (beta): a filter for two devices on one address, a router whose hardware
   address changed, one device on several addresses, and devices that changed address
 - **Map Builder** (beta): draw your network as a tree of router, switches, access points and
-  devices; VLANs, live ping on the cards, focus on one switch, and undo
+  devices; VLANs, live ping on the cards, collapsible branches, focus on one switch, and undo
 - **Activity log:** devices joining, leaving and moving, one text file a day, kept as long as you choose
 - **Other networks:** can list further networks your router is on; scanning them is not there yet
 - **Mini monitor**: a small window in a corner with the live ping of the devices you monitor
