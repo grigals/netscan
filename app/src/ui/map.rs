@@ -17,9 +17,8 @@ use std::collections::{HashMap, HashSet};
 /// Room kept around everything when the map is fitted to the window.
 const FIT_MARGIN: f32 = 40.0;
 const ZOOM: std::ops::RangeInclusive<f32> = 0.2..=2.0;
-/// Below this the cards show their name only; below `LABELS`, nothing.
-const SMALL: f32 = 0.4;
-const LABELS: f32 = 0.3;
+/// Below this zoom a card's own text is too small to read: it becomes one large label.
+const READABLE: f32 = 0.75;
 const HINT: &str = "Drag a device onto a switch to sort it, or drag a card to move it.";
 const TRAY_WIDTH: f32 = 190.0;
 
@@ -2114,6 +2113,13 @@ fn canvas(
             p.add(egui::Shape::line(pts, Stroke::new(1.2, pal::faint())));
         }
     }
+    // The icon the user chose for a device, if any.
+    let glyph_of = |e: &Entry| {
+        e.id.mac_text()
+            .and_then(crate::net::parse_mac)
+            .and_then(|m| crate::icons::chosen(&w.icons, &m))
+            .map(|c| c.glyph)
+    };
     let mut clicked = None;
     let branches: HashSet<&NodeId> = placed.links.iter().map(|l| &l.from).collect();
     for c in &placed.cards {
@@ -2153,12 +2159,7 @@ fn canvas(
             selected: w.selected.as_ref() == Some(&c.id),
             target: over.as_ref() == Some(&c.id),
             tags: &w.tags,
-            glyph: e
-                .id
-                .mac_text()
-                .and_then(crate::net::parse_mac)
-                .and_then(|m| crate::icons::chosen(&w.icons, &m))
-                .map(|c| c.glyph),
+            glyph: glyph_of(e),
         };
         paint_card(&p, r, z, e, c, lines.get(&c.id), mark);
         if e.kind.is_hub() && (c.hidden > 0 || branches.contains(&c.id)) {
@@ -2173,6 +2174,32 @@ fn canvas(
                 w.selected = Some(c.id.clone());
             }
         }
+    }
+    // Zoomed out, the card under the mouse is shown whole beside it.
+    if z < READABLE
+        && w.grab.is_none()
+        && let Some(q) = resp.hover_pos()
+        && let Some(id) = hit(q, None, &None)
+        && let (Some(e), Some(c)) = (entries.get(&id), place.get(&id))
+    {
+        let size = vec2(c.size[0], c.size[1]);
+        let mut full = Rect::from_min_size(q + vec2(16.0, 16.0), size);
+        if full.right() > rect.right() {
+            full = full.translate(vec2(-size.x - 32.0, 0.0));
+        }
+        if full.bottom() > rect.bottom() {
+            full = full.translate(vec2(0.0, -size.y - 32.0));
+        }
+        let mark = Mark {
+            tags: &w.tags,
+            stripe: None,
+            status: w.live.as_ref().and_then(|l| e.ip.map(|ip| l.state(ip))),
+            suspect: false,
+            selected: false,
+            target: false,
+            glyph: glyph_of(e),
+        };
+        paint_card(&p, full, 1.0, e, c, lines.get(&id), mark);
     }
     if resp.clicked() {
         w.selected = clicked;
@@ -2528,71 +2555,157 @@ fn paint_card(
     } else {
         p.rect_stroke(r, radius, edge, StrokeKind::Inside);
     }
-    // The badge: what it is, in a soft disc of its own colour.
-    let badge = pos2(r.left() + 21.0 * z, r.center().y);
-    p.circle_filled(
-        badge,
-        14.0 * z,
-        pal::alpha(tone, if dark { 55 } else { 34 }),
-    );
-    let ink = if e.seen {
-        tone
-    } else {
-        tone.gamma_multiply(0.5)
-    };
-    match mark.glyph {
-        Some(glyph) => icon_at(p, badge, glyph, 15.0 * z, ink),
-        None => paint_icon(p, badge, z, e, ink),
-    }
-    if let Some(colour) = mark.stripe {
-        let bar = Rect::from_min_max(
-            pos2(r.left() + 1.0 * z, r.top() + 9.0 * z),
-            pos2(r.left() + 4.0 * z, r.bottom() - 9.0 * z),
-        );
-        p.rect_filled(bar, 1.5 * z, colour);
-    }
-    if mark.suspect {
-        let at = pos2(r.right() - 9.0 * z, r.top() + 10.0 * z);
-        p.circle_stroke(at, 4.0 * z, Stroke::new(1.5, pal::amber()));
-    }
-    if let Some(state) = mark.status {
-        status_mark(p, pos2(r.right() - 9.0 * z, r.top() + 10.0 * z), z, state);
-    }
-    if z >= LABELS {
-        let ink = |c: Color32| if e.seen { c } else { c.gamma_multiply(0.5) };
-        let clip = p.with_clip_rect(Rect::from_min_max(
-            pos2(r.left() + 38.0 * z, r.top()),
-            pos2(r.right() - 16.0 * z, r.bottom()),
-        ));
-        let shown = lines.map_or(&[][..], Vec::as_slice);
-        let count = if z < SMALL { 1 } else { shown.len() };
-        let top = r.center().y - count as f32 * LINE_H * z / 2.0 + LINE_H / 2.0 * z;
-        for (i, l) in shown.iter().take(count).enumerate() {
-            if l.tone == Tone::Tags {
-                let row = Rect::from_center_size(
-                    pos2(r.center().x, top + LINE_H * z * i as f32),
-                    vec2(r.width(), LINE_H * z),
-                );
-                let cell = row.with_max_x(r.right() - 11.0 * z);
-                tags::chips(&clip, cell, 40.0 * z, mark.tags, &tag_names(l), !e.seen, z);
-                continue;
-            }
-            let (font, colour) = match l.tone {
-                Tone::Title | Tone::Tags => (bold(-1.0), ink(pal::text())),
-                Tone::StandIn => (body(-1.0), pal::faint()),
-                Tone::Normal => (body(-2.0), ink(pal::muted())),
-                Tone::Mono => (FontId::monospace(pal::size() - 3.0), ink(pal::muted())),
-                Tone::Faint => (body(-2.0), pal::faint()),
-            };
-            let font = FontId::new(font.size * z, font.family);
-            clip.text(
-                pos2(r.left() + 40.0 * z, top + LINE_H * z * i as f32),
-                Align2::LEFT_CENTER,
-                &l.text,
-                font,
-                colour,
-            );
+    if z < READABLE {
+        if let Some(colour) = mark.stripe {
+            let bar = Rect::from_min_size(r.left_top(), vec2(3.0, r.height()));
+            p.rect_filled(bar, 1.5, colour);
         }
+        paint_label(p, r, e, &mark);
+    } else {
+        // The badge: what it is, in a soft disc of its own colour.
+        let badge = pos2(r.left() + 21.0 * z, r.center().y);
+        p.circle_filled(
+            badge,
+            14.0 * z,
+            pal::alpha(tone, if dark { 55 } else { 34 }),
+        );
+        let ink = if e.seen {
+            tone
+        } else {
+            tone.gamma_multiply(0.5)
+        };
+        match mark.glyph {
+            Some(glyph) => icon_at(p, badge, glyph, 15.0 * z, ink),
+            None => paint_icon(p, badge, z, e, ink),
+        }
+        if let Some(colour) = mark.stripe {
+            let bar = Rect::from_min_max(
+                pos2(r.left() + 1.0 * z, r.top() + 9.0 * z),
+                pos2(r.left() + 4.0 * z, r.bottom() - 9.0 * z),
+            );
+            p.rect_filled(bar, 1.5 * z, colour);
+        }
+        if mark.suspect {
+            let at = pos2(r.right() - 9.0 * z, r.top() + 10.0 * z);
+            p.circle_stroke(at, 4.0 * z, Stroke::new(1.5, pal::amber()));
+        }
+        if let Some(state) = mark.status {
+            status_mark(p, pos2(r.right() - 9.0 * z, r.top() + 10.0 * z), z, state);
+        }
+        {
+            let ink = |c: Color32| if e.seen { c } else { c.gamma_multiply(0.5) };
+            let clip = p.with_clip_rect(Rect::from_min_max(
+                pos2(r.left() + 38.0 * z, r.top()),
+                pos2(r.right() - 16.0 * z, r.bottom()),
+            ));
+            let shown = lines.map_or(&[][..], Vec::as_slice);
+            let count = shown.len();
+            let top = r.center().y - count as f32 * LINE_H * z / 2.0 + LINE_H / 2.0 * z;
+            for (i, l) in shown.iter().take(count).enumerate() {
+                if l.tone == Tone::Tags {
+                    let row = Rect::from_center_size(
+                        pos2(r.center().x, top + LINE_H * z * i as f32),
+                        vec2(r.width(), LINE_H * z),
+                    );
+                    let cell = row.with_max_x(r.right() - 11.0 * z);
+                    tags::chips(&clip, cell, 40.0 * z, mark.tags, &tag_names(l), !e.seen, z);
+                    continue;
+                }
+                let (font, colour) = match l.tone {
+                    Tone::Title | Tone::Tags => (bold(-1.0), ink(pal::text())),
+                    Tone::StandIn => (body(-1.0), pal::faint()),
+                    Tone::Normal => (body(-2.0), ink(pal::muted())),
+                    Tone::Mono => (FontId::monospace(pal::size() - 3.0), ink(pal::muted())),
+                    Tone::Faint => (body(-2.0), pal::faint()),
+                };
+                let font = FontId::new(font.size * z, font.family);
+                clip.text(
+                    pos2(r.left() + 40.0 * z, top + LINE_H * z * i as f32),
+                    Align2::LEFT_CENTER,
+                    &l.text,
+                    font,
+                    colour,
+                );
+            }
+        }
+    }
+}
+
+/// What a zoomed-out card says, the most wanted first: its name, or its MAC address if it
+/// has none, and then its IP address. Each comes whole, followed by a shorter form of it.
+fn label_texts(e: &Entry) -> [Option<(Tone, [String; 2])>; 2] {
+    let mac = e.id.mac_text().filter(|_| e.placeholder);
+    let first = match mac.map(str::to_uppercase) {
+        // The second half tells devices of one maker apart.
+        Some(mac) => {
+            let end = mac.get(9..).unwrap_or(&mac).to_owned();
+            (Tone::Mono, [mac, end])
+        }
+        None => (Tone::Title, [e.name.clone(), e.name.clone()]),
+    };
+    let ip = e.ip.map(|ip| {
+        let [_, _, c, d] = ip.to_be_bytes();
+        (Tone::Normal, [net::ip_str(ip), format!(".{c}.{d}")])
+    });
+    [Some(first), ip]
+}
+
+/// How far two lines may reach past a card before the second is left out.
+const LINE_SLACK: f32 = 3.0;
+
+/// The text of a zoomed-out card, from the left, in the same fonts as at full size.
+/// A line that the card has no height for is left out.
+fn paint_label(p: &Painter, r: Rect, e: &Entry, mark: &Mark) {
+    let status = mark.status;
+    let ink = |c: Color32| if e.seen { c } else { c.gamma_multiply(0.5) };
+    let icon = if r.width() >= 120.0 { 24.0 } else { 0.0 };
+    if icon > 0.0 {
+        let at = pos2(r.left() + 14.0, r.center().y);
+        let colour = ink(kind_colour(e));
+        match mark.glyph {
+            Some(glyph) => icon_at(p, at, glyph, 12.0, colour),
+            None => paint_icon(p, at, 0.8, e, colour),
+        }
+    }
+    let dot = if status.is_some() { 10.0 } else { 0.0 };
+    let left = r.left() + 5.0 + icon;
+    let width = (r.right() - 3.0 - dot - left).max(8.0);
+    let mut lines = Vec::new();
+    let mut tall = 0.0;
+    for (tone, [whole, short]) in label_texts(e).into_iter().flatten() {
+        let (font, colour) = match tone {
+            Tone::Mono => (FontId::monospace(pal::size() - 3.0), pal::muted()),
+            Tone::Normal => (body(-2.0), pal::muted()),
+            _ => (bold(-1.0), pal::text()),
+        };
+        let colour = ink(colour);
+        let layout = |text: String| {
+            let mut job = egui::text::LayoutJob::simple_singleline(text, font.clone(), colour);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+            p.layout_job(job)
+        };
+        let mut text = layout(whole);
+        if text.elided {
+            text = layout(short);
+        }
+        if !lines.is_empty() && tall + text.size().y > r.height() + LINE_SLACK {
+            break;
+        }
+        tall += text.size().y;
+        lines.push((text, colour));
+    }
+    let clip = p.with_clip_rect(r.expand(LINE_SLACK / 2.0));
+    let mut at = pos2(left, r.center().y - tall / 2.0);
+    for (text, colour) in lines {
+        let height = text.size().y;
+        clip.galley(at, text, colour);
+        at.y += height;
+    }
+    if let Some(state) = status {
+        status_mark(p, pos2(r.right() - 7.0, r.center().y), 0.6, state);
+    } else if mark.suspect {
+        let at = pos2(r.right() - 7.0, r.center().y);
+        p.circle_stroke(at, 3.0, Stroke::new(1.5, pal::amber()));
     }
 }
 
@@ -2627,6 +2740,17 @@ mod tests {
 
     fn texts(lines: &[Line]) -> Vec<&str> {
         lines.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_zoomed_out_card_leads_with_the_name_or_else_the_mac() {
+        let named = entry(&Site::default(), seen("tab-9f3a", "Kids' tablet"));
+        let [first, second] = label_texts(&named);
+        assert_eq!(first.unwrap().1[0], "Kids' tablet");
+        assert_eq!(second.unwrap().1, ["192.168.1.20", ".1.20"]);
+        let nameless = entry(&Site::default(), seen("", ""));
+        let [first, _] = label_texts(&nameless);
+        assert_eq!(first.unwrap().1, ["02-00-00-00-00-01", "00-00-01"]);
     }
 
     #[test]
