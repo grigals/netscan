@@ -4,7 +4,7 @@
 
 # NetScan
 
-### Untangle your web.
+### Debug and untangle your LAN.
 
 A fast network scanner and watcher for Windows: see every device on your local network,
 how well each one is connected, and how it all fits together.
