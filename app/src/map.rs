@@ -753,7 +753,7 @@ pub enum Orphans {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reset {
-    /// Dragged places and collapsed switches are forgotten; the structure stays.
+    /// Dragged places are forgotten; the structure and collapsed switches stay.
     Layout,
     /// Every device is not sorted again; switches and VLANs stay.
     Unsort,
@@ -1259,7 +1259,6 @@ impl Site {
             Reset::Layout => {
                 for n in &mut self.nodes {
                     n.pos = None;
-                    n.collapsed = false;
                 }
             }
             Reset::Unsort => {
@@ -1358,7 +1357,7 @@ pub struct Seen {
     pub ip: Option<u32>,
     /// The name the network gives it.
     pub name: String,
-    /// "Your text" of the list, a name or a note. It wins over every other name.
+    /// "Friendly name" of the list, a name or a note. It wins over every other name.
     pub friendly: String,
     /// Never seen before it joined, and not looked at since.
     pub fresh: bool,
@@ -1449,7 +1448,7 @@ impl Merged {
 }
 
 /// What to put in the first row of a card, and whether that is only a stand-in.
-/// Your text wins, then the name given on the map (a switch, a manual device), then the name
+/// The friendly name wins, then the name given on the map (a switch, a manual device), then the name
 /// the network gives, then the one last seen. A device with none of them is "Unnamed device".
 fn first_row(
     friendly: &str,
@@ -2567,7 +2566,7 @@ mod tests {
         })
         .unwrap();
         site.apply(Edit::Reset(Reset::Layout)).unwrap();
-        assert!(site.node(&s).unwrap().pos.is_none() && !site.node(&s).unwrap().collapsed);
+        assert!(site.node(&s).unwrap().pos.is_none() && site.node(&s).unwrap().collapsed);
         assert_eq!(site.node(&a).unwrap().parent(), Some(&s));
         site.apply(Edit::Reset(Reset::Unsort)).unwrap();
         assert!(site.node(&a).unwrap().uplinks.is_empty() && site.node(&s).is_some());

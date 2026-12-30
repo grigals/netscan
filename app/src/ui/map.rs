@@ -65,6 +65,8 @@ pub struct MapWindow {
     tags: Vec<Tag>,
     /// The icons the user chose, by MAC address.
     icons: std::collections::BTreeMap<String, String>,
+    /// The icon the list shows for each device the scan found.
+    guessed: HashMap<NodeId, char>,
     /// The live ping; off every time the window is opened, and off again when it closes.
     live: Option<Pinger>,
     ask: Option<Ask>,
@@ -103,7 +105,7 @@ struct Ask {
 /// What the user did in this frame; applied after drawing.
 enum Act {
     Edit(Edit),
-    /// The "Your text" of a found device: one name everywhere.
+    /// The "Friendly name" of a found device: one name everywhere.
     UserText(NodeId, String),
     Undo,
     Redo,
@@ -364,6 +366,7 @@ impl MapWindow {
             colour_vlans: true,
             tags: Vec::new(),
             icons: Default::default(),
+            guessed: HashMap::new(),
             live: None,
             ask: None,
             grab: None,
@@ -377,6 +380,21 @@ impl MapWindow {
         let picked = self.selected.take().is_some() || !self.multi.is_empty();
         self.multi.clear();
         self.confirm.take().is_some() | self.ask.take().is_some() || picked
+    }
+
+    /// What Delete does: the picked cards that hang from something go to Uncategorised.
+    fn unplace_picked(&self, merged: &Merged) -> Vec<Act> {
+        let picked = if self.multi.len() > 1 {
+            self.multi.as_slice()
+        } else {
+            self.selected.as_slice()
+        };
+        merged
+            .entries
+            .iter()
+            .filter(|e| e.parent.is_some() && picked.contains(&e.id))
+            .map(|e| Act::Edit(place_edit(e, None)))
+            .collect()
     }
 
     /// A made-up map for the pictures: two switches with some of the devices.
@@ -444,6 +462,33 @@ fn place_edit(e: &Entry, parent: Option<NodeId>) -> Edit {
         parent,
         label: (e.kind == Kind::Device && !e.placeholder).then(|| e.name.clone()),
     }
+}
+
+/// What each found device seems to be, by the same guess as the list and the device window.
+fn guessed_icons(devices: &[Device]) -> HashMap<NodeId, char> {
+    devices
+        .iter()
+        .map(|d| (NodeId::from_mac(&d.mac), device_icon(d)))
+        .collect()
+}
+
+/// The icon of a card: the one the user chose, else what a found device seems to be. None
+/// leaves the drawing for its kind.
+fn card_glyph(
+    e: &Entry,
+    icons: &std::collections::BTreeMap<String, String>,
+    guessed: &HashMap<NodeId, char>,
+) -> Option<char> {
+    e.id.mac_text()
+        .and_then(crate::net::parse_mac)
+        .and_then(|m| crate::icons::chosen(icons, &m))
+        .map(|c| c.glyph)
+        .or_else(|| {
+            guessed
+                .get(&e.id)
+                .copied()
+                .filter(|_| e.kind == Kind::Device)
+        })
 }
 
 /// `router` is the current router's address: one remembered from another network is only a device here.
@@ -619,7 +664,7 @@ impl App {
         engine::refresh_site(&self.s);
     }
 
-    /// Changes the "Your text" of a found device.
+    /// Changes the "Friendly name" of a found device.
     fn set_user_text(&self, id: &NodeId, text: &str) {
         let mut state = self.s.state();
         if let Some(d) = state
@@ -822,6 +867,7 @@ impl App {
         w.colour_vlans = self.cfg.map_color_vlans;
         w.tags.clone_from(&self.cfg.tags);
         w.icons.clone_from(&self.cfg.icons);
+        w.guessed = guessed_icons(&devices);
         let root = w.focus.clone().unwrap_or_else(NodeId::router);
         let placed = layout::layout(
             &merged,
@@ -841,6 +887,15 @@ impl App {
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Y)))
         {
             self.apply_acts(&mut w, vec![Act::Redo]);
+        }
+        // Not while typing, where Delete belongs to the text, or while a question is open.
+        if !ctx.egui_wants_keyboard_input()
+            && w.ask.is_none()
+            && w.confirm.is_none()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete))
+        {
+            let acts = w.unplace_picked(&merged);
+            self.apply_acts(&mut w, acts);
         }
 
         let mut done = false;
@@ -1025,16 +1080,10 @@ fn command_bar(
         if icon_button(ui, true, ic::ARRANGE, arrange).clicked() {
             acts.push(Act::Reset(map::Reset::Layout));
         }
-        ui.separator();
         let folded = w.editor.site.nodes.iter().any(|n| n.collapsed);
-        ui.add_enabled_ui(folded, |ui| {
-            if button(ui, None, "Expand all", Look::Secondary)
-                .on_hover_text("Show every collapsed branch again")
-                .clicked()
-            {
-                acts.push(Act::Edit(Edit::ExpandAll));
-            }
-        });
+        if expand_button(ui, folded, "Expand all: show every collapsed branch again").clicked() {
+            acts.push(Act::Edit(Edit::ExpandAll));
+        }
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             let more = icon_button(ui, true, ic::MORE, "More");
             egui::Popup::menu(&more).show(|ui| map_menu(ui, w, fields, show_tags));
@@ -2113,13 +2162,7 @@ fn canvas(
             p.add(egui::Shape::line(pts, Stroke::new(1.2, pal::faint())));
         }
     }
-    // The icon the user chose for a device, if any.
-    let glyph_of = |e: &Entry| {
-        e.id.mac_text()
-            .and_then(crate::net::parse_mac)
-            .and_then(|m| crate::icons::chosen(&w.icons, &m))
-            .map(|c| c.glyph)
-    };
+    let glyph_of = |e: &Entry| card_glyph(e, &w.icons, &w.guessed);
     let mut clicked = None;
     let branches: HashSet<&NodeId> = placed.links.iter().map(|l| &l.from).collect();
     for c in &placed.cards {
@@ -2328,8 +2371,9 @@ fn card_menu(
             acts.push(link(map::Medium::Wifi));
             done = true;
         }
-        if wifi && ui.button("Mark as wired").clicked() {
-            acts.push(link(map::Medium::Wired));
+        // A device that moves around is drawn dashed too, so wired has to take that off.
+        if (wifi || e.mobile) && ui.button("Mark as wired").clicked() {
+            acts.extend(wired(e));
             done = true;
         }
     }
@@ -2400,6 +2444,24 @@ fn branch_toggle(
         p.line_segment([at - arm, at + arm], Stroke::new(1.5, tone));
     }
     resp.on_hover_text(tip).clicked()
+}
+
+/// Plugged in with a cable: the link says so, and the device no longer counts as moving around.
+fn wired(e: &Entry) -> Vec<Act> {
+    let mut acts = vec![Act::Edit(Edit::SetLink {
+        id: e.id.clone(),
+        link: map::Link {
+            medium: map::Medium::Wired,
+            ..map::Link::default()
+        },
+    })];
+    if e.mobile {
+        acts.push(Act::Edit(Edit::SetMobile {
+            id: e.id.clone(),
+            mobile: false,
+        }));
+    }
+    acts
 }
 
 /// How a card is marked.
@@ -2738,6 +2800,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_card_has_the_icon_the_device_window_shows() {
+        let s = crate::engine::start_demo();
+        let mut phone = s.state().devices[0].clone();
+        (phone.is_router, phone.mac) = (false, [2, 0, 0, 0, 0, 1]);
+        phone.name = "Android_EXAMPLE".into();
+        let e = entry(&Site::default(), seen(&phone.name, ""));
+        let guessed = guessed_icons(std::slice::from_ref(&phone));
+        let glyph = card_glyph(&e, &Default::default(), &guessed);
+        assert_eq!(glyph, Some(device_icon(&phone)));
+        assert_eq!(glyph, Some(crate::ui::widgets::ic::PHONE));
+    }
+
     fn texts(lines: &[Line]) -> Vec<&str> {
         lines.iter().map(|l| l.text.as_str()).collect()
     }
@@ -2943,6 +3018,42 @@ mod tests {
             }
             acts
         }
+    }
+
+    #[test]
+    fn marking_a_moving_device_as_wired_stops_it_moving() {
+        let mut bench = Bench::new();
+        let (merged, _) = bench.places();
+        let mut e = merged
+            .entries
+            .iter()
+            .find(|e| e.kind == Kind::Device && e.parent.is_some())
+            .unwrap()
+            .clone();
+        e.mobile = true;
+        for act in wired(&e) {
+            let Act::Edit(edit) = act else {
+                panic!("only edits")
+            };
+            bench.w.editor.apply(edit).unwrap();
+        }
+        let node = bench.w.editor.site.node(&e.id).unwrap();
+        assert!(!node.mobile && node.uplinks[0].medium == map::Medium::Wired);
+    }
+
+    #[test]
+    fn delete_moves_only_the_picked_card_to_uncategorised() {
+        let mut bench = Bench::new();
+        let hub = bench.hubs()[0].clone();
+        let (merged, _) = bench.places();
+        assert!(bench.w.unplace_picked(&merged).is_empty());
+        bench.w.selected = Some(NodeId::router());
+        assert!(bench.w.unplace_picked(&merged).is_empty());
+        bench.w.selected = Some(hub.clone());
+        assert!(matches!(
+            bench.w.unplace_picked(&merged).as_slice(),
+            [Act::Edit(Edit::Place { id, parent: None, .. })] if *id == hub
+        ));
     }
 
     #[test]

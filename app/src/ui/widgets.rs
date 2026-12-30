@@ -58,7 +58,17 @@ pub mod ic {
     pub const LAPTOP: char = '\u{E7F8}';
     pub const PHONE: char = '\u{E8EA}';
     pub const PRINTER: char = '\u{E749}';
-    pub const CAMERA: char = '\u{E722}';
+    pub const SWITCH: char = '\u{E8CE}';
+    pub const TABLET: char = '\u{E70A}';
+    pub const VIDEO_CAMERA: char = '\u{E714}';
+    pub const IOT: char = '\u{F22C}';
+    pub const ACCESS_POINT: char = '\u{E704}';
+    pub const SMART_HOME: char = '\u{E80F}';
+    pub const THERMOSTAT: char = '\u{E9CA}';
+    pub const LIGHT: char = '\u{EA80}';
+    pub const PLUG: char = '\u{E95F}';
+    pub const SPEAKER: char = '\u{E7F5}';
+    pub const CONSOLE: char = '\u{E7FC}';
     pub const METER: char = '\u{E945}';
     pub const TV: char = '\u{E7F4}';
     pub const CHIP: char = '\u{E950}';
@@ -388,6 +398,29 @@ fn focus_ring(p: &Painter, r: Rect, round: f32) {
 
 pub fn icon_button(ui: &mut Ui, on: bool, glyph: char, tip: &str) -> Response {
     let size = if glyph == ic::CLOSE { 10.0 } else { 15.0 };
+    drawn_button(ui, on, tip, |p, c, ink| icon_at(p, c, glyph, size, ink))
+}
+
+/// An icon button with two chevrons pointing apart; the icon font has no such sign.
+pub fn expand_button(ui: &mut Ui, on: bool, tip: &str) -> Response {
+    drawn_button(ui, on, tip, |p, c, ink| {
+        let stroke = Stroke::new(1.3, ink);
+        for way in [-1.0, 1.0] {
+            let tip = c + vec2(0.0, way * 7.0);
+            let ends = vec2(5.0, -way * 4.5);
+            p.line_segment([tip, tip + ends], stroke);
+            p.line_segment([tip, tip + vec2(-ends.x, ends.y)], stroke);
+        }
+    })
+}
+
+/// The square, hover and tooltip of an icon button; `draw` paints its sign.
+fn drawn_button(
+    ui: &mut Ui,
+    on: bool,
+    tip: &str,
+    draw: impl FnOnce(&Painter, Pos2, Color32),
+) -> Response {
     let (r, resp) = ui.allocate_exact_size(
         Vec2::splat(34.0),
         if on { Sense::click() } else { Sense::hover() },
@@ -402,7 +435,7 @@ pub fn icon_button(ui: &mut Ui, on: bool, glyph: char, tip: &str) -> Response {
         (_, true) => pal::text(),
         _ => pal::muted(),
     };
-    icon_at(ui.painter(), r.center(), glyph, size, ink);
+    draw(ui.painter(), r.center(), ink);
     resp.on_hover_text(tip)
 }
 
@@ -1066,26 +1099,179 @@ pub fn toggle_row(ui: &mut Ui, title: &str, hint: &str, on: &mut bool) -> bool {
 
 // ---------------------------------------------------------------- devices
 
-/// Words that tell what a device is; short ones must stand alone.
-const SIGNS: [(char, &[&str]); 8] = [
+/// Words that tell what a device is; short ones must stand alone. They are looked for in
+/// everything known about it, count for more than its maker, and the first that fits wins.
+const SIGNS: [(char, &[&str]); 16] = [
     (ic::PRINTER, &["print", "brother", "epson", "canon"]),
     (
-        ic::CAMERA,
-        &["camera", "uniview", "hikvision", "dahua", "reolink"],
+        ic::VIDEO_CAMERA,
+        &[
+            "camera",
+            "ipcam",
+            "nvr",
+            "uniview",
+            "hikvision",
+            "dahua",
+            "reolink",
+        ],
     ),
-    (ic::METER, &["meter", "homewizard", "shelly", "inverter"]),
-    (ic::TV, &["tv", "chromecast", "roku", "sonos"]),
+    (
+        ic::SMART_HOME,
+        &["homeassistant", "home-assistant", "hassio", "openhab"],
+    ),
+    (ic::METER, &["meter", "homewizard", "inverter"]),
+    (ic::THERMOSTAT, &["thermostat"]),
+    (
+        ic::ACCESS_POINT,
+        &["access point", "archer", "ec230", "eap"],
+    ),
+    (ic::TV, &["tv", "chromecast", "roku"]),
+    (ic::SPEAKER, &["sonos", "homepod", "speaker"]),
+    (ic::CONSOLE, &["playstation", "xbox", "nintendo"]),
+    (ic::TABLET, &["ipad"]),
     (ic::PHONE, &["phone", "pixel", "galaxy", "android"]),
     (ic::LAPTOP, &["macbook", "laptop"]),
     (
         ic::PC,
-        &["desktop", "server", "nas", "synology", "dell", "computer"],
+        &[
+            "desktop", "server", "nas", "synology", "imac", "mac-mini", "macmini", "computer",
+        ],
+    ),
+    (ic::CHIP, &["sensor", "raspberry", "arduino"]),
+    (
+        ic::PLUG,
+        &["plug", "socket", "kp105", "kp115", "hs100", "hs110"],
     ),
     (
-        ic::CHIP,
-        &["sensor", "esp", "espressif", "raspberry", "tuya", "arduino"],
+        ic::IOT,
+        &[
+            "shelly",
+            "sonoff",
+            "tasmota",
+            "tuya",
+            "esp",
+            "espressif",
+            "vacuum",
+            "roborock",
+            "washmachine",
+            "slzb",
+            "eport",
+        ],
     ),
 ];
+
+/// What the devices of a maker most likely are, when nothing else tells. Each entry is
+/// whole words of the maker's name, and the first that fits wins: the phone or network
+/// side of a company stands before its computers or TVs.
+const MAKERS: [(char, &[&str]); 10] = [
+    (
+        ic::SWITCH,
+        &[
+            "tp link",
+            "ubiquiti",
+            "routerboard com",
+            "mikrotik",
+            "netgear",
+            "d link",
+            "zyxel",
+            "cisco",
+            "aruba",
+            "ruckus",
+            "juniper",
+            "tenda",
+            "mercusys",
+            "linksys",
+            "teltonika",
+            "draytek",
+            "fortinet",
+            "asus network",
+            "huawei technologies",
+        ],
+    ),
+    (
+        ic::VIDEO_CAMERA,
+        &[
+            "hikvision",
+            "ezviz",
+            "dahua",
+            "uniview",
+            "reolink",
+            "axis communications",
+            "hanwha vision",
+            "vivotek",
+            "tiandy",
+            "amcrest",
+        ],
+    ),
+    (
+        ic::PHONE,
+        &[
+            "apple",
+            "samsung electronics",
+            "xiaomi",
+            "oppo",
+            "vivo mobile",
+            "oneplus",
+            "motorola mobility",
+            "huawei device",
+            "honor device",
+            "realme",
+            "hmd global",
+            "nothing technology",
+            "fairphone",
+            "lenovo mobile",
+            "microsoft mobile",
+            "lg electronics mobile",
+        ],
+    ),
+    (
+        ic::PC,
+        &[
+            "dell",
+            "lenovo",
+            "lcfc",
+            "hewlett packard",
+            "hp inc",
+            "acer",
+            "asustek",
+            "micro star",
+            "giga byte",
+            "intel corporate",
+            "microsoft",
+            "fujitsu",
+        ],
+    ),
+    (
+        ic::PRINTER,
+        &[
+            "kyocera",
+            "ricoh",
+            "xerox",
+            "lexmark",
+            "pantum",
+            "konica minolta",
+            "zebra technologies",
+        ],
+    ),
+    (ic::TV, &["lg electronics", "vizio", "hisense", "vestel"]),
+    (ic::CONSOLE, &["nintendo", "sony interactive"]),
+    (ic::THERMOSTAT, &["danfoss", "netatmo", "tado"]),
+    (ic::LIGHT, &["signify", "philips lighting", "yeelink"]),
+    (ic::IOT, &["aqara", "lumi united", "itead", "high flying"]),
+];
+
+fn maker_icon(vendor: &str) -> Option<char> {
+    let lower = vendor.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let spaced = format!(" {} ", words.join(" "));
+    MAKERS
+        .iter()
+        .find(|(_, makers)| makers.iter().any(|m| spaced.contains(&format!(" {m} "))))
+        .map(|(glyph, _)| *glyph)
+}
 
 /// What a device seems to be, by what is known about it.
 pub fn device_icon(d: &Device) -> char {
@@ -1096,7 +1282,8 @@ pub fn device_icon(d: &Device) -> char {
     if d.is_router {
         return ic::ROUTER;
     }
-    let known = format!("{} {} {} {}", d.user, d.name, d.info, net::vendor(&d.mac)).to_lowercase();
+    let vendor = net::vendor(&d.mac);
+    let known = format!("{} {} {} {vendor}", d.user, d.name, d.info).to_lowercase();
     let words = known.split(|c: char| !c.is_alphanumeric());
     let says = |sign: &&str| {
         if sign.len() < SHORT {
@@ -1108,7 +1295,10 @@ pub fn device_icon(d: &Device) -> char {
     if let Some((glyph, _)) = SIGNS.iter().find(|(_, signs)| signs.iter().any(says)) {
         return *glyph;
     }
-    if d.is_self { ic::PC } else { ic::DEVICE }
+    if d.is_self {
+        return ic::PC;
+    }
+    maker_icon(vendor).unwrap_or(ic::DEVICE)
 }
 
 pub fn state_colour(d: &Device) -> Color32 {
@@ -1246,13 +1436,52 @@ mod tests {
                 icon("Garage meter"),
                 icon("sensor-attic")
             ),
-            (ic::CAMERA, ic::METER, ic::CHIP)
+            (ic::VIDEO_CAMERA, ic::METER, ic::CHIP)
         );
         let mut plain = devices[0].clone();
         (plain.is_router, plain.mac, plain.name) = (false, [2, 0, 0, 0, 0, 1], "atvise".into());
         assert_eq!(device_icon(&plain), ic::DEVICE);
         plain.icon = Some(ic::TV);
         assert_eq!(device_icon(&plain), ic::TV);
+    }
+
+    #[test]
+    fn a_maker_tells_what_an_unnamed_device_likely_is() {
+        for (vendor, glyph) in [
+            ("TP-LINK TECHNOLOGIES CO.,LTD.", ic::SWITCH),
+            ("Routerboard.com", ic::SWITCH),
+            ("Dell Inc.", ic::PC),
+            ("ASUSTek COMPUTER INC.", ic::PC),
+            ("Apple, Inc.", ic::PHONE),
+            ("Lenovo Mobile Communication Technology Ltd.", ic::PHONE),
+            ("HUAWEI TECHNOLOGIES CO.,LTD", ic::SWITCH),
+            ("Huawei Device Co., Ltd.", ic::PHONE),
+            ("Zhejiang Uniview Technologies Co.,Ltd.", ic::VIDEO_CAMERA),
+            ("LG Electronics (Mobile Communications)", ic::PHONE),
+            ("LG Electronics", ic::TV),
+            ("Danfoss A/S", ic::THERMOSTAT),
+        ] {
+            assert_eq!(maker_icon(vendor), Some(glyph), "{vendor}");
+        }
+        assert_eq!(maker_icon("DellKing Industrial Co., Ltd"), None);
+    }
+
+    #[test]
+    fn what_a_name_says_counts_for_more_than_the_maker() {
+        let s = crate::engine::start_demo();
+        let mut d = s.state().devices[0].clone();
+        (d.is_router, d.is_self, d.icon) = (false, false, None);
+        (d.user, d.info, d.mac) = (String::new(), String::new(), [2, 0, 0, 0, 0, 1]);
+        for (name, glyph) in [
+            ("homeassistant", ic::SMART_HOME),
+            ("Plug-001", ic::PLUG),
+            ("shellyplus1", ic::IOT),
+            ("Archer C50", ic::ACCESS_POINT),
+            ("HW-energysocket homewizard", ic::METER),
+        ] {
+            d.name = name.into();
+            assert_eq!(device_icon(&d), glyph, "{name}");
+        }
     }
 
     #[test]

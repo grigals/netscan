@@ -1,24 +1,13 @@
-> [!NOTE]
-> **DEVELOPER NOTE**
->
-> This is my attempt to re-write a modern vibe coded alternative to a network scanner tool I use for debugging a large network.
-> First try in working with Rust as per latest trends.
->
-> Feel free to submit ideas or a PR.
-
-
-
-
 <div align="center">
 
 <img src="app/assets/icon/colour/png/icon-128.png" width="96" height="96" alt="">
 
 # NetScan
 
-**Every device on your network, at a glance.**
+### Debug and untangle your LAN.
 
-A fast network device watcher for Windows: it lists every device on your local network,
-shows how well each one is connected, and can tell you when one appears or drops off.
+A fast network scanner and watcher for Windows: see every device on your local network,
+how well each one is connected, and how it all fits together.
 
 [![MIT licence](https://img.shields.io/badge/licence-MIT-5B8CFF)](LICENSE)
 [![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-5B8CFF)](#install)
@@ -43,39 +32,61 @@ shows how well each one is connected, and can tell you when one appears or drops
 
 </details>
 
+> [!NOTE]
+> **DEVELOPER NOTE**
+>
+> This is my attempt to re-write a modern vibe coded alternative to a network scanner tool I use for debugging a large network.
+> First try in working with Rust as per latest trends.
+>
+> Feel free to submit ideas or a PR.
+
 ## What it does
+
+### Find
 
 - **Fast:** scans about 1,000 addresses in a few seconds
 - **Every device:** IP and MAC address, name, maker, first and last seen, and your own note
+- **Sort it out:** pick from 37 icons when the guess is wrong, and label devices with your own
+  coloured tags
+- **Known networks:** each network's devices are kept apart, and you can name or forget a network
+- **Export:** text, CSV, tab-separated, HTML, XML or JSON
+
+### Map
+
+- **Map Builder** (beta): draw your network as a tree of router, switches, access points and
+  devices, with Wi-Fi links, VLANs, live ping on the cards, collapsible branches, focus on one
+  switch, and undo
+
+### Watch
+
 - **Connection quality:** ping time, reliability and history over the last 20 scans; unstable devices turn amber
+- **Alerts:** sounds and tray messages, or your own commands (beta), when a device appears or leaves
+- **Monitored devices:** star the devices you care about, and get alerts only for those
+- **New devices** (beta): a filter for devices never seen before, and alerts only for those
+- **Activity log:** devices joining, leaving and moving, one text file a day, kept as long as you choose
+- **Mini monitor:** a small window in a corner with the live ping of the devices you monitor
+- **Stays out of the way:** can close to the tray and start with Windows
+
+### Troubleshoot
+
+- **Issues** (beta): a filter for two devices on one address, a router whose hardware
+  address changed, one device on several addresses, and devices that changed address
 - **Live ping:** double-click a device for a graph with average, best, worst, jitter and lost answers
 - **Trace route** (beta): every router on the way to a device or any address, with loss and
   times per router, refreshed each second like MTR
-- **Open on a device:** its web page in your browser, or an SSH session in a terminal
-- **Alerts:** sounds and tray messages, or your own commands (beta), when a device appears or leaves
-- **Monitored devices:** star the devices you care about, and get alerts only for those
-- **Icons:** NetScan guesses what each device is; if it guesses wrong, pick one of 36 icons in
-  a window opened by clicking the icon there, or with `Change Icon` in the right-click menu. `Automatic` goes back to the guess.
-- **Tags:** label devices with your own coloured tags, several per device, from the right-click
-  menu; they show in the list and on the map
-- **New devices** (beta): a filter for devices never seen before, and alerts only for those
-- **Issues** (beta): a filter for two devices on one address, a router whose hardware
-  address changed, one device on several addresses, and devices that changed address
-- **Map Builder** (beta): draw your network as a tree of router, switches, access points and
-  devices; VLANs, live ping on the cards, collapsible branches, focus on one switch, and undo
-- **Activity log:** devices joining, leaving and moving, one text file a day, kept as long as you choose
-- **Other networks:** can list further networks your router is on; scanning them is not there yet
-- **Mini monitor**: a small window in a corner with the live ping of the devices you monitor
-- **Wake-on-LAN:** right-click a device and choose Wake-on-LAN to send it a magic packet
+- **Reach a device:** open its web page, start an SSH session, or send Wake-on-LAN
+- **Internet speed** (beta): off until you turn it on; tests download, upload, latency and jitter
+  against Cloudflare every 30 minutes to once a day, logs each result and skips metered
+  connections
+- **Other networks:** lists further networks your router is on; scanning them is not there yet
+
+### Fits in
+
 - **Looks at home on Windows:** light and dark, your accent colour, and Acrylic or Mica glass (Windows 11 22H2 or newer)
 - **Your columns:** drag a heading to move its column, right-click it to hide or show columns
-- **Export:** text, CSV, tab-separated, HTML, XML or JSON
-- **Internet speed** (beta): when you turn it on, tests download and upload speed, latency and
-  jitter against Cloudflare every 30 minutes to once a day, and writes each result to the
-  activity log; skipped on metered connections
 - **Private:** nothing leaves your PC except the update check, which can be turned off, and
-  the speed test, which is off until you turn it on. A speed test moves up to 48 MB to and
-  from `speed.cloudflare.com`, which sees your IP address
+  the speed test. A speed test moves up to 48 MB to and from `speed.cloudflare.com`, which
+  sees your IP address
 
 A device turns red after four missed scans in a row. Connection history covers the
 current session only.
