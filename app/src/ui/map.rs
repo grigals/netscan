@@ -12,7 +12,7 @@ use crate::map::{
 };
 use crate::net::Mac;
 use crate::tags::Tag;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Room kept around everything when the map is fitted to the window.
 const FIT_MARGIN: f32 = 40.0;
@@ -64,6 +64,8 @@ pub struct MapWindow {
     colour_vlans: bool,
     /// The user's tags, for the colours of the chips (read each frame).
     tags: Vec<Tag>,
+    /// The icons the user chose, by MAC address.
+    icons: std::collections::BTreeMap<String, String>,
     /// The live ping; off every time the window is opened, and off again when it closes.
     live: Option<Pinger>,
     ask: Option<Ask>,
@@ -362,6 +364,7 @@ impl MapWindow {
             focus: None,
             colour_vlans: true,
             tags: Vec::new(),
+            icons: Default::default(),
             live: None,
             ask: None,
             grab: None,
@@ -819,6 +822,7 @@ impl App {
         }
         w.colour_vlans = self.cfg.map_color_vlans;
         w.tags.clone_from(&self.cfg.tags);
+        w.icons.clone_from(&self.cfg.icons);
         let root = w.focus.clone().unwrap_or_else(NodeId::router);
         let placed = layout::layout(
             &merged,
@@ -1022,6 +1026,16 @@ fn command_bar(
         if icon_button(ui, true, ic::ARRANGE, arrange).clicked() {
             acts.push(Act::Reset(map::Reset::Layout));
         }
+        ui.separator();
+        let folded = w.editor.site.nodes.iter().any(|n| n.collapsed);
+        ui.add_enabled_ui(folded, |ui| {
+            if button(ui, None, "Expand all", Look::Secondary)
+                .on_hover_text("Show every collapsed branch again")
+                .clicked()
+            {
+                acts.push(Act::Edit(Edit::ExpandAll));
+            }
+        });
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             let more = icon_button(ui, true, ic::MORE, "More");
             egui::Popup::menu(&more).show(|ui| map_menu(ui, w, fields, show_tags));
@@ -1395,16 +1409,8 @@ fn selection_bar(ui: &mut Ui, w: &mut MapWindow, merged: &Merged, acts: &mut Vec
                     focus: true,
                 });
             }
-            let label = if e.collapsed {
-                "Show its devices"
-            } else {
-                "Hide its devices"
-            };
-            if ui.button(label).clicked() {
-                acts.push(Act::Edit(Edit::SetCollapsed {
-                    id: e.id.clone(),
-                    collapsed: !e.collapsed,
-                }));
+            if ui.button(branch_label(e)).clicked() {
+                acts.push(toggle_branch(e));
             }
             if ui
                 .button("Delete")
@@ -2109,6 +2115,7 @@ fn canvas(
         }
     }
     let mut clicked = None;
+    let branches: HashSet<&NodeId> = placed.links.iter().map(|l| &l.from).collect();
     for c in &placed.cards {
         let Some(e) = entries.get(&c.id) else {
             continue;
@@ -2146,8 +2153,26 @@ fn canvas(
             selected: w.selected.as_ref() == Some(&c.id),
             target: over.as_ref() == Some(&c.id),
             tags: &w.tags,
+            glyph: e
+                .id
+                .mac_text()
+                .and_then(crate::net::parse_mac)
+                .and_then(|m| crate::icons::chosen(&w.icons, &m))
+                .map(|c| c.glyph),
         };
         paint_card(&p, r, z, e, c, lines.get(&c.id), mark);
+        if e.kind.is_hub() && (c.hidden > 0 || branches.contains(&c.id)) {
+            let at = if placed.across {
+                r.right_center()
+            } else {
+                r.center_bottom() + vec2(0.0, 4.0 * z) // clear of the text
+            };
+            let near = mark.selected || resp.hover_pos().is_some_and(|q| r.contains(q));
+            if branch_toggle(ui, &p, at, z, e, c.hidden, near) {
+                acts.push(toggle_branch(e));
+                w.selected = Some(c.id.clone());
+            }
+        }
     }
     if resp.clicked() {
         w.selected = clicked;
@@ -2224,6 +2249,10 @@ fn card_menu(
         *details = Some(e.id.clone());
         done = true;
     }
+    if e.kind.is_hub() && ui.button(branch_label(e)).clicked() {
+        acts.push(toggle_branch(e));
+        done = true;
+    }
     ui.menu_button("Put under", |ui| {
         for (id, name) in parents {
             if e.parent.as_ref() == Some(id) {
@@ -2282,6 +2311,70 @@ fn card_menu(
     }
 }
 
+fn branch_label(e: &Entry) -> &'static str {
+    if e.collapsed {
+        "Expand branch"
+    } else {
+        "Collapse branch"
+    }
+}
+
+fn toggle_branch(e: &Entry) -> Act {
+    Act::Edit(Edit::SetCollapsed {
+        id: e.id.clone(),
+        collapsed: !e.collapsed,
+    })
+}
+
+/// The round handle where a branch leaves its switch: a minus to collapse it, or how many
+/// cards it hides, to bring them back. The minus only shows while the card is in hand.
+fn branch_toggle(
+    ui: &mut Ui,
+    p: &Painter,
+    at: Pos2,
+    z: f32,
+    e: &Entry,
+    hidden: usize,
+    near: bool,
+) -> bool {
+    let count = format!("+{hidden}");
+    let radius = (9.0 * z).max(7.0);
+    let size = if hidden > 0 {
+        pill_size(p, &count)
+    } else {
+        Vec2::splat(radius * 2.0)
+    };
+    let id = ui.scope_id().with(("branch", &e.id));
+    let resp = ui.interact(Rect::from_center_size(at, size), id, Sense::click());
+    let tip = match hidden {
+        0 => "Collapse branch".to_owned(),
+        1 => "Expand branch (1 hidden)".to_owned(),
+        n => format!("Expand branch ({n} hidden)"),
+    };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+    let hot = resp.hovered() || resp.has_focus();
+    if hidden > 0 {
+        let r = pill(
+            p,
+            at - vec2(size.x / 2.0, 0.0),
+            &count,
+            pal::on_accent(),
+            pal::accent(),
+        );
+        if hot {
+            let ring = Stroke::new(2.0, pal::alpha(pal::accent(), 110));
+            p.rect_stroke(r.expand(2.0), r.height(), ring, StrokeKind::Outside);
+        }
+    } else if near || hot {
+        let tone = if hot { pal::accent() } else { kind_colour(e) };
+        p.circle_filled(at, radius, pal::solid());
+        p.circle_stroke(at, radius, Stroke::new(1.5, tone));
+        let arm = vec2(radius * 0.5, 0.0);
+        p.line_segment([at - arm, at + arm], Stroke::new(1.5, tone));
+    }
+    resp.on_hover_text(tip).clicked()
+}
+
 /// How a card is marked.
 #[derive(Clone, Copy)]
 struct Mark<'a> {
@@ -2296,6 +2389,8 @@ struct Mark<'a> {
     selected: bool,
     /// A dragged card would land on it.
     target: bool,
+    /// The icon the user chose, drawn in place of the card's own.
+    glyph: Option<char>,
 }
 
 /// The colour that says what a card is.
@@ -2440,17 +2535,15 @@ fn paint_card(
         14.0 * z,
         pal::alpha(tone, if dark { 55 } else { 34 }),
     );
-    paint_icon(
-        p,
-        badge,
-        z,
-        e,
-        if e.seen {
-            tone
-        } else {
-            tone.gamma_multiply(0.5)
-        },
-    );
+    let ink = if e.seen {
+        tone
+    } else {
+        tone.gamma_multiply(0.5)
+    };
+    match mark.glyph {
+        Some(glyph) => icon_at(p, badge, glyph, 15.0 * z, ink),
+        None => paint_icon(p, badge, z, e, ink),
+    }
     if let Some(colour) = mark.stripe {
         let bar = Rect::from_min_max(
             pos2(r.left() + 1.0 * z, r.top() + 9.0 * z),
@@ -2500,16 +2593,6 @@ fn paint_card(
                 colour,
             );
         }
-    }
-    if c.hidden > 0 {
-        let at = pos2(r.right() - 6.0 * z, r.bottom());
-        pill(
-            p,
-            at - vec2(pill_size(p, "+9999").x, 0.0),
-            &format!("+{}", c.hidden),
-            pal::on_accent(),
-            pal::accent(),
-        );
     }
 }
 
@@ -2754,6 +2837,21 @@ mod tests {
         let at = bench.on_screen(&hub);
         bench.drag(at, at);
         assert_eq!(bench.w.selected, Some(hub));
+    }
+
+    #[test]
+    fn the_handle_under_a_switch_collapses_its_branch() {
+        let mut bench = Bench::new();
+        bench.frame(Vec::new());
+        let hub = bench.hubs()[0].clone();
+        let (_, placed) = bench.places();
+        let half = placed.card(&hub).unwrap().size[1] / 2.0;
+        let at = bench.on_screen(&hub) + vec2(0.0, half * bench.w.zoom);
+        let acts = bench.drag(at, at);
+        assert!(acts.iter().any(|a| matches!(
+            a,
+            Act::Edit(Edit::SetCollapsed { id, collapsed: true }) if *id == hub
+        )));
     }
 
     #[test]

@@ -833,6 +833,8 @@ pub enum Edit {
         id: NodeId,
         collapsed: bool,
     },
+    /// Every collapsed branch is shown again, in one step to undo.
+    ExpandAll,
     SetPos {
         id: NodeId,
         pos: Option<[f32; 2]>,
@@ -1015,6 +1017,12 @@ impl Site {
                     return Err(EditError::NotAHub);
                 }
                 node.collapsed = collapsed;
+                Ok(None)
+            }
+            Edit::ExpandAll => {
+                for n in &mut self.nodes {
+                    n.collapsed = false;
+                }
                 Ok(None)
             }
             Edit::SetPos { id, pos } => {
@@ -2519,6 +2527,27 @@ mod tests {
         let usual = Config::default();
         assert_eq!(usual.map_ping_secs, PING_SECS_USUAL);
         assert!(!usual.map_group_vlans && usual.map_color_vlans);
+    }
+
+    #[test]
+    fn expand_all_shows_every_branch_and_is_one_step_to_undo() {
+        let mut editor = Editor::new(Site::default());
+        let hubs: Vec<NodeId> = ["A", "B"]
+            .iter()
+            .map(|n| hub(&mut editor.site, n, Some(NodeId::router())))
+            .collect();
+        for id in &hubs {
+            let edit = Edit::SetCollapsed {
+                id: id.clone(),
+                collapsed: true,
+            };
+            editor.apply(edit).unwrap();
+        }
+        let collapsed = |e: &Editor| e.site.nodes.iter().filter(|n| n.collapsed).count();
+        editor.apply(Edit::ExpandAll).unwrap();
+        assert_eq!(collapsed(&editor), 0);
+        assert!(editor.undo());
+        assert_eq!(collapsed(&editor), 2);
     }
 
     #[test]

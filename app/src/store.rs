@@ -158,6 +158,8 @@ pub struct Config {
     pub watch: Vec<String>,
     /// The user's own tags and the devices that carry them.
     pub tags: Vec<crate::tags::Tag>,
+    /// Icons the user chose, by MAC address (`icons::CHOICES`).
+    pub icons: std::collections::BTreeMap<String, String>,
     /// Issues the user knows about and leaves as they are.
     pub accepted: Vec<crate::problems::Accepted>,
     pub command_new: String,
@@ -250,6 +252,7 @@ impl Default for Config {
             new_only: false,
             watch: Vec::new(),
             tags: Vec::new(),
+            icons: Default::default(),
             accepted: Vec::new(),
             command_new: String::new(),
             command_gone: String::new(),
@@ -432,6 +435,8 @@ pub struct Device {
     pub nets: Vec<String>,
     /// Names of its tags, filled in for the list from the settings.
     pub tags: Vec<String>,
+    /// The icon the user chose, filled in the same way.
+    pub icon: Option<char>,
 }
 
 impl Device {
@@ -755,6 +760,7 @@ fn tidy(mut c: Config) -> Config {
     }
     c.watch = watch;
     crate::tags::tidy(&mut c.tags);
+    crate::icons::tidy(&mut c.icons);
     c.tint = c.tint.min(100);
     c.size = c.size.clamp(*SIZES.start(), *SIZES.end());
     c.mini_at = c.mini_at.filter(|at| at.iter().all(|v| v.is_finite()));
@@ -834,6 +840,7 @@ pub fn load_devices() -> Vec<Device> {
                 ssh: None,
                 nets: s.nets,
                 tags: Vec::new(),
+                icon: None,
             })
         })
         .collect()

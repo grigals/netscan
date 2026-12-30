@@ -247,7 +247,11 @@ impl App {
                         };
                         let macs: Vec<Mac> = picked().map(|r| r.dev.mac).collect();
                         let items = tags::menu_items(&self.cfg.tags, &macs);
-                        row_menu(ui, &about, &items, cmds)
+                        let chosen = |m| crate::icons::chosen(&self.cfg.icons, m).map(|c| c.key);
+                        // Marked only when all the picked devices have the same one.
+                        let icon = macs.first().and_then(chosen);
+                        let icon = icon.filter(|i| macs.iter().all(|m| chosen(m) == Some(i)));
+                        row_menu(ui, &about, &items, icon, cmds)
                     });
                 }
                 if scroll_to && let Some(i) = cursor {
@@ -614,7 +618,13 @@ struct RowMenu {
     issue: Option<crate::problems::Kind>,
 }
 
-fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mut Vec<Cmd>) {
+fn row_menu(
+    ui: &mut Ui,
+    about: &RowMenu,
+    tag_items: &[tags::TagItem],
+    icon: Option<&str>,
+    cmds: &mut Vec<Cmd>,
+) {
     let RowMenu {
         active,
         mac_on,
@@ -641,6 +651,12 @@ fn row_menu(ui: &mut Ui, about: &RowMenu, tag_items: &[tags::TagItem], cmds: &mu
     item(ui, true, "Wake-on-LAN", "", Cmd::Wake);
     ui.separator();
     tags::menu(ui, tag_items, cmds);
+    ui.menu_button("Change Icon", |ui| {
+        if let Some(key) = widgets::icon_grid(ui, icon, false) {
+            cmds.push(Cmd::SetIcon(key));
+            ui.close();
+        }
+    });
     copy_menu(ui, cmds);
     let mut item = |ui: &mut Ui, on: bool, text: &str, key: &str, c: Cmd| {
         if ui
