@@ -46,7 +46,7 @@ how well each one is connected, and how it all fits together.
 
 - **Fast:** scans about 1,000 addresses in a few seconds
 - **Every device:** IP and MAC address, name, maker, first and last seen, and your own note
-- **Sort it out:** pick from 36 icons when the guess is wrong, and label devices with your own
+- **Sort it out:** pick from 37 icons when the guess is wrong, and label devices with your own
   coloured tags
 - **Known networks:** each network's devices are kept apart, and you can name or forget a network
 - **Export:** text, CSV, tab-separated, HTML, XML or JSON

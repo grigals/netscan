@@ -18,7 +18,7 @@ const fn choice(key: &'static str, title: &'static str, glyph: char) -> Choice {
 }
 
 /// Network gear first, then computers, things around the house and the rest.
-pub const CHOICES: [Choice; 36] = [
+pub const CHOICES: [Choice; 37] = [
     choice("router", "Router", '\u{E968}'),
     choice("switch", "Switch", '\u{E8CE}'),
     choice("access-point", "Access point", '\u{E704}'),
@@ -52,6 +52,7 @@ pub const CHOICES: [Choice; 36] = [
     choice("meter", "Power / meter", '\u{E945}'),
     choice("lock", "Lock", '\u{E72E}'),
     choice("sensor", "Sensor / board", '\u{E950}'),
+    choice("iot", "IoT device", '\u{F22C}'),
     choice("headset-vr", "VR headset", '\u{F119}'),
     choice("car", "Car", '\u{E804}'),
     choice("device", "Other device", '\u{E839}'),
