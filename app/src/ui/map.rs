@@ -1025,16 +1025,10 @@ fn command_bar(
         if icon_button(ui, true, ic::ARRANGE, arrange).clicked() {
             acts.push(Act::Reset(map::Reset::Layout));
         }
-        ui.separator();
         let folded = w.editor.site.nodes.iter().any(|n| n.collapsed);
-        ui.add_enabled_ui(folded, |ui| {
-            if button(ui, None, "Expand all", Look::Secondary)
-                .on_hover_text("Show every collapsed branch again")
-                .clicked()
-            {
-                acts.push(Act::Edit(Edit::ExpandAll));
-            }
-        });
+        if expand_button(ui, folded, "Expand all: show every collapsed branch again").clicked() {
+            acts.push(Act::Edit(Edit::ExpandAll));
+        }
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             let more = icon_button(ui, true, ic::MORE, "More");
             egui::Popup::menu(&more).show(|ui| map_menu(ui, w, fields, show_tags));
