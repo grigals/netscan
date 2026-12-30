@@ -1358,7 +1358,7 @@ pub struct Seen {
     pub ip: Option<u32>,
     /// The name the network gives it.
     pub name: String,
-    /// "Your text" of the list, a name or a note. It wins over every other name.
+    /// "Friendly name" of the list, a name or a note. It wins over every other name.
     pub friendly: String,
     /// Never seen before it joined, and not looked at since.
     pub fresh: bool,
@@ -1449,7 +1449,7 @@ impl Merged {
 }
 
 /// What to put in the first row of a card, and whether that is only a stand-in.
-/// Your text wins, then the name given on the map (a switch, a manual device), then the name
+/// The friendly name wins, then the name given on the map (a switch, a manual device), then the name
 /// the network gives, then the one last seen. A device with none of them is "Unnamed device".
 fn first_row(
     friendly: &str,

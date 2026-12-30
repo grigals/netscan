@@ -65,6 +65,8 @@ pub struct MapWindow {
     tags: Vec<Tag>,
     /// The icons the user chose, by MAC address.
     icons: std::collections::BTreeMap<String, String>,
+    /// The icon the list shows for each device the scan found.
+    guessed: HashMap<NodeId, char>,
     /// The live ping; off every time the window is opened, and off again when it closes.
     live: Option<Pinger>,
     ask: Option<Ask>,
@@ -103,7 +105,7 @@ struct Ask {
 /// What the user did in this frame; applied after drawing.
 enum Act {
     Edit(Edit),
-    /// The "Your text" of a found device: one name everywhere.
+    /// The "Friendly name" of a found device: one name everywhere.
     UserText(NodeId, String),
     Undo,
     Redo,
@@ -364,6 +366,7 @@ impl MapWindow {
             colour_vlans: true,
             tags: Vec::new(),
             icons: Default::default(),
+            guessed: HashMap::new(),
             live: None,
             ask: None,
             grab: None,
@@ -444,6 +447,33 @@ fn place_edit(e: &Entry, parent: Option<NodeId>) -> Edit {
         parent,
         label: (e.kind == Kind::Device && !e.placeholder).then(|| e.name.clone()),
     }
+}
+
+/// What each found device seems to be, by the same guess as the list and the device window.
+fn guessed_icons(devices: &[Device]) -> HashMap<NodeId, char> {
+    devices
+        .iter()
+        .map(|d| (NodeId::from_mac(&d.mac), device_icon(d)))
+        .collect()
+}
+
+/// The icon of a card: the one the user chose, else what a found device seems to be. None
+/// leaves the drawing for its kind.
+fn card_glyph(
+    e: &Entry,
+    icons: &std::collections::BTreeMap<String, String>,
+    guessed: &HashMap<NodeId, char>,
+) -> Option<char> {
+    e.id.mac_text()
+        .and_then(crate::net::parse_mac)
+        .and_then(|m| crate::icons::chosen(icons, &m))
+        .map(|c| c.glyph)
+        .or_else(|| {
+            guessed
+                .get(&e.id)
+                .copied()
+                .filter(|_| e.kind == Kind::Device)
+        })
 }
 
 /// `router` is the current router's address: one remembered from another network is only a device here.
@@ -619,7 +649,7 @@ impl App {
         engine::refresh_site(&self.s);
     }
 
-    /// Changes the "Your text" of a found device.
+    /// Changes the "Friendly name" of a found device.
     fn set_user_text(&self, id: &NodeId, text: &str) {
         let mut state = self.s.state();
         if let Some(d) = state
@@ -822,6 +852,7 @@ impl App {
         w.colour_vlans = self.cfg.map_color_vlans;
         w.tags.clone_from(&self.cfg.tags);
         w.icons.clone_from(&self.cfg.icons);
+        w.guessed = guessed_icons(&devices);
         let root = w.focus.clone().unwrap_or_else(NodeId::router);
         let placed = layout::layout(
             &merged,
@@ -2113,13 +2144,7 @@ fn canvas(
             p.add(egui::Shape::line(pts, Stroke::new(1.2, pal::faint())));
         }
     }
-    // The icon the user chose for a device, if any.
-    let glyph_of = |e: &Entry| {
-        e.id.mac_text()
-            .and_then(crate::net::parse_mac)
-            .and_then(|m| crate::icons::chosen(&w.icons, &m))
-            .map(|c| c.glyph)
-    };
+    let glyph_of = |e: &Entry| card_glyph(e, &w.icons, &w.guessed);
     let mut clicked = None;
     let branches: HashSet<&NodeId> = placed.links.iter().map(|l| &l.from).collect();
     for c in &placed.cards {
@@ -2736,6 +2761,19 @@ mod tests {
             online: true,
             router: false,
         }
+    }
+
+    #[test]
+    fn a_card_has_the_icon_the_device_window_shows() {
+        let s = crate::engine::start_demo();
+        let mut phone = s.state().devices[0].clone();
+        (phone.is_router, phone.mac) = (false, [2, 0, 0, 0, 0, 1]);
+        phone.name = "Android_EXAMPLE".into();
+        let e = entry(&Site::default(), seen(&phone.name, ""));
+        let guessed = guessed_icons(std::slice::from_ref(&phone));
+        let glyph = card_glyph(&e, &Default::default(), &guessed);
+        assert_eq!(glyph, Some(device_icon(&phone)));
+        assert_eq!(glyph, Some(crate::ui::widgets::ic::PHONE));
     }
 
     fn texts(lines: &[Line]) -> Vec<&str> {
