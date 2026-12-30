@@ -93,6 +93,8 @@ enum Cmd {
     UnacceptAll,
     /// The tag at this place, for the picked devices.
     ToggleTag(usize),
+    /// Gives the picked devices an icon; `None` goes back to the guessed one.
+    SetIcon(Option<&'static str>),
     NewTag,
     ManageTags,
     Exit,
@@ -192,6 +194,7 @@ pub fn visible(st: &State, cfg: &Config) -> Vec<Device> {
         .cloned()
         .map(|mut d| {
             d.tags = crate::tags::names_of(&cfg.tags, &d.mac);
+            d.icon = crate::icons::chosen(&cfg.icons, &d.mac).map(|c| c.glyph);
             d
         })
         .collect();
@@ -492,6 +495,11 @@ impl App {
         app
     }
 
+    fn set_icon(&mut self, macs: &[net::Mac], key: Option<&str>) {
+        crate::icons::set(&mut self.cfg.icons, macs, key);
+        self.push();
+    }
+
     /// Passes changed settings on to the scanner.
     fn push(&mut self) {
         // The small window notes itself where it is.
@@ -719,6 +727,10 @@ impl App {
             Cmd::AllSeen => self.mark_seen(|_| true),
             Cmd::Accept => self.accept_issues(),
             Cmd::ToggleTag(at) => self.toggle_tag(at),
+            Cmd::SetIcon(key) => {
+                let macs: Vec<_> = self.picked().iter().map(|d| d.mac).collect();
+                self.set_icon(&macs, key);
+            }
             Cmd::NewTag => self.ask_new_tag(),
             Cmd::ManageTags => self.open_settings(Page::Tags),
             Cmd::UnacceptAll => {
@@ -881,10 +893,11 @@ impl App {
             && !self.leave_map()
         {
             // What lies on top goes first.
-            if self.properties.is_none() {
+            if let Some(p) = self.properties.as_mut().filter(|p| p.choosing_icon) {
+                p.choosing_icon = false;
+            } else if self.properties.is_none() {
                 self.close_settings();
-            }
-            if self.properties.take().is_some() {
+            } else if self.properties.take().is_some() {
                 self.s.save(); // text that is still being typed
             }
             if !dialog && !self.find.is_empty() {

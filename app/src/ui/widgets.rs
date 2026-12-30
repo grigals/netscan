@@ -1090,6 +1090,9 @@ const SIGNS: [(char, &[&str]); 8] = [
 /// What a device seems to be, by what is known about it.
 pub fn device_icon(d: &Device) -> char {
     const SHORT: usize = 4;
+    if let Some(glyph) = d.icon {
+        return glyph;
+    }
     if d.is_router {
         return ic::ROUTER;
     }
@@ -1116,6 +1119,72 @@ pub fn state_colour(d: &Device) -> Color32 {
     } else {
         pal::green()
     }
+}
+
+/// Every icon there is as a grid of buttons, after one for the guessed icon. `current` is
+/// the key in use, if the user chose one; `named` puts each icon's name under it. Gives
+/// what was clicked.
+pub fn icon_grid(ui: &mut Ui, current: Option<&str>, named: bool) -> Option<Option<&'static str>> {
+    const PER_ROW: usize = 6;
+    let cell = if named {
+        vec2((ui.available_width() / PER_ROW as f32 - 2.0).floor(), 54.0)
+    } else {
+        Vec2::splat(32.0)
+    };
+    let mut picked = None;
+    let automatic = ui.selectable_label(current.is_none(), "Automatic");
+    if automatic.clicked() {
+        picked = Some(None);
+    }
+    ui.add_space(4.0);
+    for row in crate::icons::CHOICES.chunks(PER_ROW) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for c in row {
+                let on = current == Some(c.key);
+                let (r, hit) = ui.allocate_exact_size(cell, Sense::click());
+                hit.widget_info(|| {
+                    WidgetInfo::selected(egui::Role::RadioButton, true, on, c.title)
+                });
+                if on {
+                    ui.painter()
+                        .rect_filled(r, 8.0, pal::alpha(pal::accent(), 60));
+                } else if hit.hovered() || hit.has_focus() {
+                    ui.painter().rect_filled(r, 8.0, pal::button());
+                }
+                if on || hit.has_focus() {
+                    ui.painter().rect_stroke(
+                        r,
+                        8.0,
+                        Stroke::new(1.2, pal::accent()),
+                        StrokeKind::Inside,
+                    );
+                }
+                if named {
+                    let at = pos2(r.center().x, r.top() + 19.0);
+                    icon_at(ui.painter(), at, c.glyph, 18.0, pal::text());
+                    ui.painter().text(
+                        pos2(r.center().x, r.bottom() - 11.0),
+                        Align2::CENTER_CENTER,
+                        c.title,
+                        body(-3.0),
+                        pal::muted(),
+                    );
+                } else {
+                    icon_at(ui.painter(), r.center(), c.glyph, 16.0, pal::text());
+                }
+                let hit = if named {
+                    hit
+                } else {
+                    hit.on_hover_text(c.title)
+                };
+                if hit.clicked() {
+                    picked = Some(Some(c.key));
+                }
+            }
+        });
+    }
+    picked
 }
 
 /// The square in front of a device: what it is, in the colour of its state.
@@ -1182,6 +1251,8 @@ mod tests {
         let mut plain = devices[0].clone();
         (plain.is_router, plain.mac, plain.name) = (false, [2, 0, 0, 0, 0, 1], "atvise".into());
         assert_eq!(device_icon(&plain), ic::DEVICE);
+        plain.icon = Some(ic::TV);
+        assert_eq!(device_icon(&plain), ic::TV);
     }
 
     #[test]

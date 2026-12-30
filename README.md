@@ -54,6 +54,8 @@ shows how well each one is connected, and can tell you when one appears or drops
 - **Open on a device:** its web page in your browser, or an SSH session in a terminal
 - **Alerts:** sounds and tray messages, or your own commands (beta), when a device appears or leaves
 - **Monitored devices:** star the devices you care about, and get alerts only for those
+- **Icons:** NetScan guesses what each device is; if it guesses wrong, pick one of 36 icons in
+  a window opened by clicking the icon there, or with `Change Icon` in the right-click menu. `Automatic` goes back to the guess.
 - **Tags:** label devices with your own coloured tags, several per device, from the right-click
   menu; they show in the list and on the map
 - **New devices** (beta): a filter for devices never seen before, and alerts only for those
