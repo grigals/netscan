@@ -6,7 +6,7 @@ import pathlib
 import subprocess
 import tempfile
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 EXE = ROOT / "app" / "target" / "debug" / "netscan.exe"
@@ -52,9 +52,28 @@ def drop_shadow(canvas, window, at, dark):
     canvas.alpha_composite(window, at)
 
 
-def framed(window, dark=True):
+def framed(window, dark=False):
     canvas = desktop(dark)
     drop_shadow(canvas, window, ((SIZE[0] - window.width) // 2, (SIZE[1] - window.height) // 2), dark)
+    return canvas
+
+
+def toast(canvas):
+    """The Windows message for a new device, drawn with the words of win::announce: a real
+    one can only be had by photographing the screen."""
+    card = Image.new("RGBA", (430, 132), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(card)
+    draw.rounded_rectangle((0, 0, 429, 131), 12, fill=(249, 249, 249, 255), outline=(214, 214, 214, 255))
+    fonts = pathlib.Path("C:/Windows/Fonts")
+    bold = ImageFont.truetype(str(fonts / "seguisb.ttf"), 17)
+    plain = ImageFont.truetype(str(fonts / "segoeui.ttf"), 16)
+    icon = Image.open(ROOT / "app/assets/icon/colour/png/icon-128.png").convert("RGBA")
+    card.alpha_composite(icon.resize((20, 20), Image.LANCZOS), (18, 14))
+    draw.text((46, 14), "NetScan", font=plain, fill=(96, 96, 96))
+    draw.text((18, 46), "New device on your network", font=bold, fill=(24, 24, 24))
+    draw.text((18, 74), "HomeWizard B.V.", font=plain, fill=(70, 70, 70))
+    draw.text((18, 98), "192.168.1.31  5C-2F-AF-00-00-1F", font=plain, fill=(70, 70, 70))
+    drop_shadow(canvas, card, (SIZE[0] - card.width - 40, SIZE[1] - card.height - 40), False)
     return canvas
 
 
@@ -102,14 +121,19 @@ def gif(scenes):
     frames[0].save(DOCS / "demo.gif", save_all=True, append_images=frames[1:], duration=times, loop=0, optimize=True)
 
 
-dark = shot("dark", "--dark")
 light = shot("light")
-device = framed(shot("device", "--dark", "--dialog", "properties"))
-mini = framed(shot("mini", "--dark", "--dialog", "mini"))
-save(framed(dark), "list.png")
+device = framed(shot("device", "--dialog", "properties"))
+mini = framed(shot("mini", "--dialog", "mini"))
+net_map = framed(shot("map", "--dialog", "maptree"))
+issue = framed(shot("issue", "--dialog", "issue"))
+new = toast(framed(shot("new", "--dialog", "new")))
+save(framed(light), "list.png")
+save(net_map, "map.png")
+save(issue, "issues.png")
+save(new, "new-device.png")
 save(device, "device.png")
 save(mini, "mini.png")
-save(framed(shot("look", "--dark", "--dialog", "look")), "settings.png")
-save(themes(light, dark), "themes.png")
-typed = [framed(shot(f"type{n}", "--dark", "--type", "sensor"[:n])) for n in (2, 4, 6)]
-gif([(framed(dark), 1800), *((t, 350) for t in typed[:2]), (typed[2], 1300), (device, 2400), (mini, 2400)])
+save(framed(shot("look", "--dialog", "look")), "settings.png")
+save(themes(light, shot("dark", "--dark")), "themes.png")
+typed = [framed(shot(f"type{n}", "--type", "sensor"[:n])) for n in (2, 4, 6)]
+gif([(framed(light), 1800), *((t, 350) for t in typed[:2]), (typed[2], 1300), (device, 2400), (net_map, 2400), (mini, 2400)])

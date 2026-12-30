@@ -15,12 +15,30 @@ how well each one is connected, and how it all fits together.
 
 </div>
 
-![Searching the list, opening a device with its live ping, and the mini monitor](docs/demo.gif)
+![Searching the list, opening a device with its live ping, the map and the mini monitor](docs/demo.gif)
+
+![Device list](docs/list.png)
+
+### Map Builder (beta)
+
+Draw how your network fits together: router, switches, access points and the devices on each.
+
+![Map Builder with the network as a tree](docs/map.png)
+
+### Issues (beta)
+
+Two devices on one address, a changed address and more, explained on the device.
+
+![A device with an address conflict](docs/issues.png)
+
+### New devices and notifications
+
+A filter for devices never seen before, and a Windows message when one appears.
+
+![The New filter and the message for a new device](docs/new-device.png)
 
 <details>
 <summary>More pictures</summary>
-
-![Device list](docs/list.png)
 
 ![Device window with live ping](docs/device.png)
 
@@ -31,14 +49,6 @@ how well each one is connected, and how it all fits together.
 ![Settings](docs/settings.png)
 
 </details>
-
-> [!NOTE]
-> **DEVELOPER NOTE**
->
-> This is my attempt to re-write a modern vibe coded alternative to a network scanner tool I use for debugging a large network.
-> First try in working with Rust as per latest trends.
->
-> Feel free to submit ideas or a PR.
 
 ## What it does
 
@@ -162,6 +172,14 @@ cargo build --release --locked
 ```
 
 `--no-default-features` leaves the updater, the installer and the speed test out.
+
+> [!NOTE]
+> **DEVELOPER NOTE**
+>
+> This is my attempt to re-write a modern vibe coded alternative to a network scanner tool I use for debugging a large network.
+> First try in working with Rust as per latest trends.
+>
+> Feel free to submit ideas or a PR.
 
 ## Contributing
 

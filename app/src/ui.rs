@@ -476,6 +476,7 @@ impl App {
                 app.select_only(0);
                 app.ask_new_tag();
             }
+            Some("new") => app.show = Show::New,
             Some("issues" | "problems") => app.show = Show::Problems,
             Some("issue" | "problem") => {
                 let d = app
