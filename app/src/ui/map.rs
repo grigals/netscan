@@ -2353,8 +2353,9 @@ fn card_menu(
             acts.push(link(map::Medium::Wifi));
             done = true;
         }
-        if wifi && ui.button("Mark as wired").clicked() {
-            acts.push(link(map::Medium::Wired));
+        // A device that moves around is drawn dashed too, so wired has to take that off.
+        if (wifi || e.mobile) && ui.button("Mark as wired").clicked() {
+            acts.extend(wired(e));
             done = true;
         }
     }
@@ -2425,6 +2426,24 @@ fn branch_toggle(
         p.line_segment([at - arm, at + arm], Stroke::new(1.5, tone));
     }
     resp.on_hover_text(tip).clicked()
+}
+
+/// Plugged in with a cable: the link says so, and the device no longer counts as moving around.
+fn wired(e: &Entry) -> Vec<Act> {
+    let mut acts = vec![Act::Edit(Edit::SetLink {
+        id: e.id.clone(),
+        link: map::Link {
+            medium: map::Medium::Wired,
+            ..map::Link::default()
+        },
+    })];
+    if e.mobile {
+        acts.push(Act::Edit(Edit::SetMobile {
+            id: e.id.clone(),
+            mobile: false,
+        }));
+    }
+    acts
 }
 
 /// How a card is marked.
@@ -2981,6 +3000,27 @@ mod tests {
             }
             acts
         }
+    }
+
+    #[test]
+    fn marking_a_moving_device_as_wired_stops_it_moving() {
+        let mut bench = Bench::new();
+        let (merged, _) = bench.places();
+        let mut e = merged
+            .entries
+            .iter()
+            .find(|e| e.kind == Kind::Device && e.parent.is_some())
+            .unwrap()
+            .clone();
+        e.mobile = true;
+        for act in wired(&e) {
+            let Act::Edit(edit) = act else {
+                panic!("only edits")
+            };
+            bench.w.editor.apply(edit).unwrap();
+        }
+        let node = bench.w.editor.site.node(&e.id).unwrap();
+        assert!(!node.mobile && node.uplinks[0].medium == map::Medium::Wired);
     }
 
     #[test]
