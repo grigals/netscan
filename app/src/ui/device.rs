@@ -123,6 +123,8 @@ pub struct Properties {
     new_tag: String,
     /// The window with the icons is open.
     pub choosing_icon: bool,
+    /// Drawn at least once, so the click that opened it is over.
+    shown: bool,
     live: Live,
 }
 
@@ -143,6 +145,7 @@ impl Properties {
             user: d.user.clone(),
             new_tag: String::new(),
             choosing_icon: false,
+            shown: false,
             live,
         }
     }
@@ -168,7 +171,7 @@ impl App {
         let frame = egui::Frame::window(&ctx.global_style())
             .fill(pal::solid())
             .inner_margin(egui::Margin::same(14));
-        dialog(ctx, "Device")
+        let window = dialog(ctx, "Device")
             .title_bar(false)
             .frame(frame)
             .show(ctx, |ui| {
@@ -228,7 +231,8 @@ impl App {
                                 for c in [Col::Ip, Col::Mac] {
                                     let mut copy = false;
                                     detail(ui, c.title(), |ui| {
-                                        copy = ui.button("Copy").clicked();
+                                        let tip = format!("Copy {}", c.title());
+                                        copy = icon_button(ui, true, ic::COPY, &tip).clicked();
                                         value(ui, &dev.cell(c));
                                     });
                                     divider(ui);
@@ -241,7 +245,7 @@ impl App {
                                     detail(ui, title, |ui| value(ui, &dev.cell(c)));
                                     divider(ui);
                                 }
-                                detail(ui, "Your text", |ui| {
+                                detail(ui, "Friendly name", |ui| {
                                     let r = ui.add(
                                         TextEdit::singleline(&mut p.user)
                                             .desired_width(190.0)
@@ -260,10 +264,6 @@ impl App {
                                         }
                                         self.s.changed();
                                     }
-                                });
-                                detail(ui, "Icon", |ui| {
-                                    let title = chosen.map_or("Automatic", |c| c.title);
-                                    p.choosing_icon |= ui.button(title).clicked();
                                 });
                                 let ui = &mut col[1];
                                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -286,6 +286,10 @@ impl App {
                         card(ui, |ui| self.device_tags(ui, &dev.mac, &mut p.new_tag));
                     });
             });
+        // A click elsewhere in the app closes it, unless another window lies on top.
+        let away = window.is_some_and(|w| w.response.clicked_elsewhere());
+        done |= away && p.shown && !p.choosing_icon && self.route.is_none();
+        p.shown = true;
         if p.choosing_icon {
             let current = chosen.map(|c| c.key);
             if let Some(key) = self.icon_window(ctx, &mut p.choosing_icon, current) {

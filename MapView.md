@@ -256,7 +256,7 @@ Follow `ui.rs` for look and widgets. Cards, rounded corners, accent colour, ligh
 Every node on the diagram is a **card**. A device card shows, from the top:
 
 1. **First row**, in bold, always shown. It is the first of these that exists:
-   1. **Your text**, the name or note typed in the main list ("Your text" in device details). It wins over everything, so a friendly name or a comment replaces the hostname here.
+   1. **Friendly name**, the name or note typed in the main list ("Friendly name" in device details). It wins over everything, so a friendly name or a comment replaces the hostname here.
    2. The name given on the map (a switch, an access point, a manual device).
    3. The hostname the network gives.
    4. The name last seen, kept for a device that is away.
@@ -271,7 +271,7 @@ Every node on the diagram is a **card**. A device card shows, from the top:
 | Name | bold title, cannot be turned off | on |
 | IP | current address | on |
 | MAC | hardware address | on |
-| Hostname | the name the network gives, useful when Your text hides it | off |
+| Hostname | the name the network gives, useful when the friendly name hides it | off |
 | Vendor | maker from the MAC | off |
 | Ping time | last round trip (`6 ms`), `no reply`, `not asked`; reads `Live is off` while Live is off | off |
 | Last seen | `now`, `4 min ago`, `2 h ago` | off |
@@ -283,7 +283,7 @@ Rules:
 - **Setting.** Stored in `settings.json` as one flat field, `map_card_fields` (a list of the field names above). It is read tolerantly like every setting: unknown names are dropped, `name` is always kept, an empty or damaged list falls back to the defaults. Changes apply at once and the JSON file reloads live.
 - **Cards grow with their fields.** Height follows the number of lines, so layout must take card size into account (width fixed, height from the field count). The layout function gets the field count as an input; this is the one place status-free layout depends on a setting.
 - **The Live status mark is not a field.** When Live is on, every card gets its status mark (filled = up, ring with x = down, hollow = unknown) whatever the fields say. The "Ping time" field only adds the number.
-- **One name everywhere.** Renaming a device on the map writes **Your text** in the main list, not a second name. The map keeps its own name only for things the list does not know: switches, access points, manual devices, and a device that has been forgotten.
+- **One name everywhere.** Renaming a device on the map writes **Friendly name** in the main list, not a second name. The map keeps its own name only for things the list does not know: switches, access points, manual devices, and a device that has been forgotten.
 - **Switches and access points** have no IP unless they are managed, so their card adapts:
   - First row: the name, with a small kind icon (switch, AP, hub) and the green tint. No placeholder is needed, a hub always has a name.
   - **IP row:** the address if one was typed in (**managed**: it can be pinged and gets its own status mark with Live on). Otherwise, when the IP chip is on, a faint `no IP · unmanaged`.
@@ -383,7 +383,7 @@ Built and tested (184 tests pass), no screen yet (`mod map` is marked `allow(dea
 - `app/src/store.rs`: `JsonFile` (known text per file; settings now use it, behaviour unchanged), `maps_dir`, `write_path`, and the `map_` fields of `Config`.
 - `app/src/install.rs`: uninstall removes our files in `maps/` only.
 - Decisions made while building: kind is one flat enum (`router|switch|ap|hub|other|device`); a node that fails to parse as a whole is set aside whole (not field by field); `Reset::All` keeps set-aside entries; moving a node to a new parent keeps its medium but drops port, speed, SSID and trunk VLANs (they belonged to the old port); an address that is merged into another device cannot be placed or moved; `Edit::ChangeVlan` replaces a VLAN definition.
-- `Seen` carries both the hostname (`name`) and Your text (`friendly`); `merge` turns them into the first row (`Entry.name`, `placeholder`, `hostname`) and marks managed switches (`Entry.managed`).
+- `Seen` carries both the hostname (`name`) and the friendly name (`friendly`); `merge` turns them into the first row (`Entry.name`, `placeholder`, `hostname`) and marks managed switches (`Entry.managed`).
 - Not in step 1: the `view` block is kept as raw JSON (its fields come with the view), the ping fields are stored but unused, and `Seen` takes the IP as the app's `u32`.
 
 ## Step 2 status (`feature/map/layout`)
@@ -403,7 +403,7 @@ Built and tested (198 tests pass), still no screen: `app/src/map/layout.rs`.
 A read-only window, `app/src/ui/map.rs`, opened from the hamburger menu above Mini monitor (BETA pill, `Ctrl+Shift+M`, `Cmd::Map`; also `--open map` and `--demo` for pictures).
 
 - Shows the saved site (last used, else the first, else a new empty "Home"), its cards on a pannable and zoomable canvas ("Fit" button), and the uncategorised list at the left.
-- **Card fields** are the setting `map_card_fields` (default `ip`, `mac`), toggled with chips and applied at once. `card_lines()` builds the lines of a card (pure, tested): your text / name first, then the chosen fields; a switch shows `no IP · unmanaged` or its address, and `N devices`.
+- **Card fields** are the setting `map_card_fields` (default `ip`, `mac`), toggled with chips and applied at once. `card_lines()` builds the lines of a card (pure, tested): friendly name / name first, then the chosen fields; a switch shows `no IP · unmanaged` or its address, and `N devices`.
 - Text hides when zoomed out (name only under 55 %, nothing under 30 %).
 - Nothing is written yet: no edits, no starter-view auto-save, no Live pill, no Settings page. Those come with the next steps.
 - `mod map` keeps `#[allow(dead_code)]` until the editing steps use the rest of the model.
@@ -413,7 +413,7 @@ A read-only window, `app/src/ui/map.rs`, opened from the hamburger menu above Mi
 The window now edits the map, and saves it after every edit (the file is created by the first edit of a new map; never in `--demo`).
 
 - **Sorting:** drag a device from the Uncategorised list onto a switch card, or drag a card onto another card; or pick the card and use "Under: ..." (a combo box, so there is a keyboard route). Dropping on empty canvas keeps the card where it was let go (`SetPos`).
-- **Selection bar** (click a card): Under, Rename (devices: writes "Your text"; switches: the map name), Address (switches), Hide/Show its devices, Delete (devices go back to Uncategorised), "Moves around" (dashed link), Forget (a saved device that is away).
+- **Selection bar** (click a card): Under, Rename (devices: writes "Friendly name"; switches: the map name), Address (switches), Hide/Show its devices, Delete (devices go back to Uncategorised), "Moves around" (dashed link), Forget (a saved device that is away).
 - Toolbar: Add switch, Add access point (under the selected switch, else the router), Undo, Redo (`Ctrl+Z`, `Ctrl+Y`).
 - All edits go through `Editor::apply`, so every rule of the model is checked in one place and an error shows as a red line.
 
